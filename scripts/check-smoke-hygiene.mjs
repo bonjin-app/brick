@@ -210,7 +210,9 @@ for (const name of readdirSync(join(ROOT, "scripts"))) {
   if (!name.startsWith("smoke-") || !name.endsWith(".sh")) continue;
   readFileSync(join(ROOT, "scripts", name), "utf8").split("\n").forEach((line, i) => {
     if (/^\s*#/.test(line)) return;
-    if (!/(^|[;&|]\s*|\s)wait\s*($|;|&&|\|\|)/.test(line)) return;
+    // `$(… & … & wait)` 처럼 명령 치환을 닫는 괄호 앞의 wait 도 같다 — 처음 정규식이 `)` 를 빠뜨려 그 줄을 놓쳤고,
+    // 러너의 bash 가 바뀌자(ubuntu-26.04) 그 줄이 "not a child of this shell" 을 끝없이 찍어 로그가 수백 MB 로 불어나 러너가 끊겼다
+    if (!/(^|[;&|(]\s*|\s)wait\s*($|;|\)|&&|\|\|)/.test(line)) return;
     checked++;
     bad.push([`scripts/${name}:${i + 1}`, "wait",
       "인자 없는 wait 는 수트가 띄운 API 서버까지 기다려 끝나지 않습니다 (띄운 것의 pid 를 wait 하세요)"]);

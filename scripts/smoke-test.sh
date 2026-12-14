@@ -351,7 +351,11 @@ const { Client } = require(process.env.PG_PATH);
 JS
 PG_PATH="$ROOT/apps/api/node_modules/pg" node "$TMP/due2.cjs"
 # 동시에 두 번 부른다 — 두 인스턴스가 같은 순간에 확인하는 것과 같다
-R1="$(curl -s -b "$COOKIES" -X POST "$API/api/admin/pages/publish-due" &       curl -s -b "$COOKIES" -X POST "$API/api/admin/pages/publish-due" & wait)"
+# 띄운 두 요청의 pid 만 기다린다 — 인자 없는 wait 는 이 셸이 띄운 API 서버까지 기다린다(ubuntu-26.04 의 bash 에서는
+# 명령 치환 안에서 "not a child of this shell" 을 끝없이 찍어 러너가 끊겼다)
+R1="$(curl -s -b "$COOKIES" -X POST "$API/api/admin/pages/publish-due" & P1=$!
+      curl -s -b "$COOKIES" -X POST "$API/api/admin/pages/publish-due" & P2=$!
+      wait "$P1" "$P2")"
 check "둘이 합쳐 한 번만 연다" "$(grep -o '"published":[0-9]*' <<< "$R1" | awk -F: '{s+=$2} END {print s}')" "1"
 check "감사 기록도 한 줄뿐이다" \
   "$(curl -s -b "$COOKIES" "$API/api/audit?action=page.publish.scheduled" \
