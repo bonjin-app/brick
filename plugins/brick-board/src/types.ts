@@ -62,6 +62,9 @@ export interface BoardRow {
   category_required?: boolean;
   /** 본인인증 요구 — "" 없음 · verified 본인인증 회원만 · adult 성인만 (그누보드 bo_use_cert) */
   cert_required?: "" | "verified" | "adult";
+  /** 글 읽기 · 첨부 내려받기에 쓰는 포인트 (0 = 무료, 그누보드 bo_read_point · bo_download_point) — point-pass.ts */
+  read_point?: number;
+  download_point?: number;
   /**
    * 여분 필드 — 게시판마다 정하는 추가 입력칸 (그누보드의 `wr_1`~`wr_10`).
    *

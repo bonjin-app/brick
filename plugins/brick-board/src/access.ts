@@ -22,7 +22,7 @@ export async function selectBoard(db: Db, slug: string): Promise<BoardRow | null
     SELECT b.id, b.slug, b.title, b.description, b.read_role, b.write_role, b.comment_role, b.download_role,
            b.categories, b.page_size, b.allow_reply, b.allow_secret, b.allow_vote, b.allow_upload,
            b.max_files, b.write_interval, b.list_style, b.notify_email, b.notify_comment, b.category_required,
-           b.extra_fields, b.cert_required, b.count_delete, b.count_modify,
+           b.extra_fields, b.cert_required, b.count_delete, b.count_modify, b.read_point, b.download_point,
            ARRAY(SELECT m.user_id::text FROM board_moderators m WHERE m.board_id = b.id) AS moderator_ids,
            b.group_id, g.title AS group_title, g.read_role AS group_read_role
     FROM board_boards b LEFT JOIN board_groups g ON g.id = b.group_id

@@ -177,14 +177,16 @@ CREATE TABLE `g5_board` (
   `bo_admin` varchar(255) NOT NULL DEFAULT '',
   `bo_count_delete` tinyint(4) NOT NULL DEFAULT '1',
   `bo_count_modify` tinyint(4) NOT NULL DEFAULT '1',
+  `bo_read_point` int(11) NOT NULL DEFAULT '0',
+  `bo_download_point` int(11) NOT NULL DEFAULT '0',
   PRIMARY KEY (`bo_table`)
 ) ENGINE=MyISAM DEFAULT CHARSET=utf8;
 
 INSERT INTO `g5_board` VALUES
-('notice','community','공지사항','공지 안내입니다',1,10,2,2,15,0,0,2,'','','',1,1),
-('free','community','자유게시판','',1,2,2,2,20,1,1,2,'연락처','지역','hong',3,5),
-('secret_room','community','비밀게시판','',8,8,8,8,20,0,1,0,'','','ghost_mod',0,0),
-('empty','community','글없는게시판','',1,2,2,2,20,0,0,0,'','','',1,1);
+('notice','community','공지사항','공지 안내입니다',1,10,2,2,15,0,0,2,'','','',1,1,0,0),
+('free','community','자유게시판','',1,2,2,2,20,1,1,2,'연락처','지역','hong',3,5,-10,-20),
+('secret_room','community','비밀게시판','',8,8,8,8,20,0,1,0,'','','ghost_mod',0,0,0,0),
+('empty','community','글없는게시판','',1,2,2,2,20,0,0,0,'','','',1,1,5,0);
 
 -- ─────────────────────────────────────────────────────
 CREATE TABLE `g5_write_notice` (
@@ -254,16 +256,23 @@ CREATE TABLE `g5_point` (
   `po_point` int(11) NOT NULL DEFAULT '0',
   `po_use_point` int(11) NOT NULL DEFAULT '0',
   `po_expired` tinyint(4) NOT NULL DEFAULT '0',
+  `po_rel_table` varchar(20) NOT NULL DEFAULT '',
+  `po_rel_id` varchar(20) NOT NULL DEFAULT '',
+  `po_rel_action` varchar(100) NOT NULL DEFAULT '',
   PRIMARY KEY (`po_id`)
 ) ENGINE=MyISAM DEFAULT CHARSET=utf8;
 
+-- po_id 7~9: 이미 포인트를 내고 읽은 글·받은 첨부 — 옮긴 뒤 다시 내지 않아야 한다. 적립(+)은 이용권이 아니다
 INSERT INTO `g5_point` VALUES
-(1,'admin','2020-01-01 00:00:00','회원가입 축하',1000,0,0),
-(2,'admin','2020-02-01 00:00:00','글쓰기',100,0,0),
-(3,'admin','2020-03-01 00:00:00','상품 구매 사용',-300,300,0),
-(4,'hong','2020-01-01 00:00:00','회원가입 축하',1000,0,0),
-(5,'hong','2020-05-01 00:00:00','전액 사용',-1000,1000,0),
-(6,'staff','2020-01-01 00:00:00','회원가입 축하',500,0,0);
+(1,'admin','2020-01-01 00:00:00','회원가입 축하',1000,0,0,'','',''),
+(2,'admin','2020-02-01 00:00:00','글쓰기',100,0,0,'','',''),
+(3,'admin','2020-03-01 00:00:00','상품 구매 사용',-300,300,0,'','',''),
+(4,'hong','2020-01-01 00:00:00','회원가입 축하',1000,0,0,'','',''),
+(5,'hong','2020-05-01 00:00:00','전액 사용',-1000,1000,0,'','',''),
+(6,'staff','2020-01-01 00:00:00','회원가입 축하',500,0,0,'','',''),
+(7,'hong','2021-07-01 00:00:00','자유게시판 1 글읽기',-10,0,0,'free','1','읽기'),
+(8,'hong','2021-07-02 00:00:00','자유게시판 4 파일 다운로드',-20,0,0,'free','4','다운로드'),
+(9,'hong','2021-07-03 00:00:00','자유게시판 2 글읽기',5,0,0,'free','2','읽기');
 
 -- ─────────────────────────────────────────────────────
 -- 옮기지 않는 테이블들 — analyze 가 "안 옮긴다"고 알려야 한다

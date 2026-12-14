@@ -21,6 +21,7 @@ import { createPost, deletePosts, isBlankContent, listPosts, normalizeLinks, ref
 import { sanitizeHtml, toPlainText } from "./sanitize.js";
 import { BOARD_RESOURCE, GROUP_RESOURCE, POST_RESOURCE } from "./admin-resources.js";
 import { registerBoardBlocks } from "./blocks.js";
+import { buyPass, hasPass, passCost, requirePass, type PassKind, type PointsPort } from "./point-pass.js";
 
 /** 누구에게나 보여도 되는 글 (types.ts 의 PUBLIC_POST_SQL) */
 const PUBLIC_POST = sql.raw(PUBLIC_POST_SQL);
@@ -47,6 +48,8 @@ export default definePlugin(async (ctx) => {
       () => new BoardError(429, "비밀번호를 여러 번 틀렸습니다. 잠시 뒤 다시 시도해주세요."));
 
   const db = ctx.db as Db;
+  /** 포인트 서비스 — 사용 시점에 조회한다(활성화 순서에 의존하지 않는다). 없으면 읽기·내려받기 포인트는 무료다 */
+  const pointsPort = (): PointsPort | null => ctx.useService<PointsPort>("points");
 
   // 댓글·답글 알림 등록 + 발송기 (notify.ts)
   const notifyComment = registerCommentNotifications(ctx, db);
@@ -266,7 +269,7 @@ export default definePlugin(async (ctx) => {
   ctx.registerRoute("GET", "/posts/:id", async (req) => {
     const { rows } = await db.execute(sql`
       SELECT p.*, b.slug AS board_slug, b.title AS board_title, b.read_role, b.download_role,
-             b.allow_vote, b.allow_reply, b.count_delete, b.count_modify
+             b.allow_vote, b.allow_reply, b.count_delete, b.count_modify, b.read_point, b.download_point
       FROM board_posts p JOIN board_boards b ON b.id = p.board_id
       WHERE p.id = ${req.params.id}::uuid LIMIT 1
     `);
@@ -275,6 +278,12 @@ export default definePlugin(async (ctx) => {
 
     const { actor: user, readable } = await readPostAs(req, String(post.board_slug), secretPostRef(post), userOf(req));
     if (!readable) throw new BoardError(403, "비밀글입니다. 작성자만 열람할 수 있습니다.");
+    // 읽기 포인트를 받는 게시판 — 낸 회원만 (글쓴이·운영진은 내지 않는다)
+    const points = pointsPort();
+    await requirePass(db, passCost(post, "read", post, user, points), user, String(post.id), "read");
+    // 첨부를 받을 때 낼 포인트 — 이미 냈으면 0. 화면이 누르기 전에 값을 묻는다
+    const downloadCost = passCost(post, "download", post, user, points);
+    const downloadDue = downloadCost && !(user && (await hasPass(db, user.id, String(post.id), "download"))) ? downloadCost : 0;
 
     // 조회수는 읽기 권한을 통과한 뒤에만 올린다
     const { viewCount } = await countView(post, user, ipOf(req));
@@ -324,6 +333,7 @@ export default definePlugin(async (ctx) => {
       canModify,
       canEdit: canModify && can.edit,
       canDelete: canModify && can.delete,
+      downloadPoint: downloadDue,
     };
   });
 
@@ -336,14 +346,57 @@ export default definePlugin(async (ctx) => {
    */
   ctx.registerRoute("POST", "/posts/:id/view", async (req) => {
     const { rows } = await db.execute(sql`
-      SELECT p.id, p.author_id, p.is_secret, p.guest_password, p.thread_id, b.slug AS board_slug
+      SELECT p.id, p.author_id, p.is_secret, p.guest_password, p.thread_id, b.slug AS board_slug, b.read_point
       FROM board_posts p JOIN board_boards b ON b.id = p.board_id
       WHERE p.id = ${req.params.id}::uuid LIMIT 1
     `);
     if (!rows[0]) throw new BoardError(404, "글을 찾을 수 없습니다.");
     const { actor, readable } = await readPostAs(req, String(rows[0].board_slug), secretPostRef(rows[0]), userOf(req));
     if (!readable) throw new BoardError(403, "비밀글입니다. 작성자만 열람할 수 있습니다.");
+    // 읽기 포인트를 내지 않은 사람은 글을 읽지 않았다 — 세지 않는다
+    await requirePass(db, passCost(rows[0], "read", rows[0], actor, pointsPort()), actor, String(rows[0].id), "read");
     return await countView(rows[0], actor, ipOf(req));
+  });
+
+  /**
+   * 글 읽기 · 첨부 내려받기 포인트를 내기 — 화면이 값과 잔액을 보인 뒤 회원이 눌렀을 때만 부른다(그누보드는 여는
+   * 순간 말없이 뺀다). 한 글은 한 번만 낸다: 이미 냈으면 쓰지 않고 통과한다. 글을 읽을 수 있는 사람만(같은 관문).
+   */
+  ctx.registerRoute("POST", "/posts/:id/pass", async (req) => {
+    const kind = String((req.body as { kind?: unknown } | null)?.kind ?? "read") as PassKind;
+    if (kind !== "read" && kind !== "download") throw new BoardError(400, "알 수 없는 이용권입니다.");
+    const user = userOf(req);
+    if (!user) throw new BoardError(401, "로그인이 필요합니다.");
+    const { rows } = await db.execute(sql`
+      SELECT p.id, p.title, p.author_id, p.is_secret, p.guest_password, p.thread_id, p.file_count,
+             b.slug AS board_slug, b.title AS board_title, b.download_role, b.read_point, b.download_point
+      FROM board_posts p JOIN board_boards b ON b.id = p.board_id
+      WHERE p.id = ${req.params.id}::uuid LIMIT 1
+    `);
+    const post = rows[0];
+    if (!post) throw new BoardError(404, "글을 찾을 수 없습니다.");
+    const { actor, readable } = await readPostAs(req, String(post.board_slug), secretPostRef(post), user);
+    if (!readable) throw new BoardError(403, "비밀글입니다. 작성자만 열람할 수 있습니다.");
+    const points = pointsPort();
+    if (kind === "download") {
+      requireRole(actor, String(post.download_role), "act.download");
+      // 받을 것이 없는 글에 포인트를 쓰게 하지 않는다
+      if (!Number(post.file_count)) throw new BoardError(400, "첨부파일이 없는 글입니다.");
+      // 내려받기 전에 읽기부터 — 읽지 못한 글의 첨부를 따로 사게 두지 않는다
+      await requirePass(db, passCost(post, "read", post, actor, points), actor, String(post.id), "read");
+    }
+    const cost = passCost(post, kind, post, actor, points);
+    if (!cost || !points) return { ok: true, charged: false, cost: 0 };
+    const charged = await buyPass(db, points, {
+      userId: user.id,
+      postId: String(post.id),
+      kind,
+      cost,
+      reason: t(kind === "read" ? "pass.readReason" : "pass.downloadReason", {
+        board: String(post.board_title), title: String(post.title).slice(0, 60),
+      }),
+    });
+    return { ok: true, charged, cost: charged ? cost : 0, balance: await points.balance(user.id) };
   });
 
   /** 글 수정 */
@@ -488,7 +541,8 @@ export default definePlugin(async (ctx) => {
   /** 다운로드 — 권한 검사 후 스토리지 URL로 안내 */
   ctx.registerRoute("GET", "/files/:id", async (req) => {
     const { rows } = await db.execute(sql`
-      SELECT a.id, a.post_id, b.download_role, b.slug, p.is_secret, p.author_id, p.guest_password, p.thread_id
+      SELECT a.id, a.post_id, b.download_role, b.slug, b.read_point, b.download_point,
+             p.is_secret, p.author_id, p.guest_password, p.thread_id
       FROM board_attachments a
       JOIN board_posts p ON p.id = a.post_id
       JOIN board_boards b ON b.id = p.board_id
@@ -504,6 +558,11 @@ export default definePlugin(async (ctx) => {
      * 전에는 이 검사가 없어 첨부 주소를 아는 회원이면 남의 비밀글 첨부를 받을 수 있었다. 글 읽기와 같은 관문을 쓴다.
      */
     if (!readable) throw new BoardError(403, "비밀글의 첨부파일입니다. 작성자만 받을 수 있습니다.");
+    // 읽기 · 내려받기 포인트 — 둘 다 낸 회원만(글쓴이·운영진은 내지 않는다). 첨부 주소만 알아서 건너뛰지 못하게
+    const points = pointsPort();
+    const postId = String(rows[0].post_id);
+    await requirePass(db, passCost(rows[0], "read", rows[0], user, points), user, postId, "read");
+    await requirePass(db, passCost(rows[0], "download", rows[0], user, points), user, postId, "download");
 
     const file = await claimDownload(db, req.params.id);
     if (!file) throw new BoardError(404, "파일을 찾을 수 없습니다.");
@@ -750,7 +809,10 @@ export default definePlugin(async (ctx) => {
   ctx.registerRoute("GET", "/boards/:slug/rss", async (req) => {
     const board = await loadBoard(db, req.params.slug);
     // 비공개 게시판은 RSS를 제공하지 않는다 (로그인 없이 접근되는 경로다)
-    if (board.read_role !== "guest" || board.cert_required) throw new BoardError(403, "이 게시판은 RSS를 제공하지 않습니다.");
+    // 읽기 포인트를 받는 게시판도 — RSS 는 로그인 없이 본문을 내보낸다
+    if (board.read_role !== "guest" || board.cert_required || Number(board.read_point ?? 0) > 0) {
+      throw new BoardError(403, "이 게시판은 RSS를 제공하지 않습니다.");
+    }
     const { rows } = await db.execute(sql`
       SELECT id, title, author_name, created_at, content
       FROM board_posts WHERE board_id = ${board.id}::uuid AND is_secret = false
@@ -792,7 +854,7 @@ ${items}
              categories, page_size, allow_reply, allow_secret, allow_vote, allow_upload,
              max_files, write_interval, sort_order, is_visible,
              list_style, notify_email, notify_comment, group_id, category_required, extra_fields, cert_required,
-             count_delete, count_modify,
+             count_delete, count_modify, read_point, download_point,
              (SELECT count(*) FROM board_posts p WHERE p.board_id = b.id) AS post_count,
              (SELECT string_agg(u.email, E'\n' ORDER BY u.email) FROM board_moderators m JOIN users u ON u.id = m.user_id
                WHERE m.board_id = b.id) AS moderators
@@ -856,6 +918,8 @@ ${items}
       writeInterval: num(b.write_interval, 5, 0, 3600),
       countDelete: num(b.count_delete, 0, 0, 1000),
       countModify: num(b.count_modify, 0, 0, 1000),
+      readPoint: num(b.read_point, 0, 0, 1_000_000),
+      downloadPoint: num(b.download_point, 0, 0, 1_000_000),
       sortOrder: num(b.sort_order, 0, -9999, 9999),
       isVisible: b.is_visible !== false,
       // 목록 스킨 — 모르는 값은 기본으로 (관리 화면 select 밖에서 들어와도 안전하게)
@@ -920,7 +984,7 @@ ${items}
           categories, page_size, allow_reply, allow_secret, allow_vote, allow_upload,
           max_files, write_interval, sort_order, is_visible,
           list_style, notify_email, notify_comment, group_id, category_required, extra_fields, cert_required,
-          count_delete, count_modify
+          count_delete, count_modify, read_point, download_point
         ) VALUES (
           ${id}, ${v.slug}, ${v.title}, ${v.description}, ${v.readRole}, ${v.writeRole},
           ${v.commentRole}, ${v.downloadRole}, ${JSON.stringify(v.categories)}::jsonb, ${v.pageSize},
@@ -928,7 +992,7 @@ ${items}
           ${v.maxFiles}, ${v.writeInterval}, ${v.sortOrder}, ${v.isVisible},
           ${v.listStyle}, ${v.notifyEmail}, ${v.notifyComment}, ${v.groupId}::uuid, ${v.categoryRequired},
           ${JSON.stringify(v.extraFields)}::jsonb, ${v.certRequired},
-          ${v.countDelete}, ${v.countModify}
+          ${v.countDelete}, ${v.countModify}, ${v.readPoint}, ${v.downloadPoint}
         )
       `);
     } catch (err) {
@@ -960,7 +1024,8 @@ ${items}
           list_style = ${v.listStyle}, notify_email = ${v.notifyEmail}, notify_comment = ${v.notifyComment},
           group_id = ${v.groupId}::uuid, category_required = ${v.categoryRequired},
           extra_fields = ${JSON.stringify(v.extraFields)}::jsonb, cert_required = ${v.certRequired},
-          count_delete = ${v.countDelete}, count_modify = ${v.countModify}
+          count_delete = ${v.countDelete}, count_modify = ${v.countModify},
+          read_point = ${v.readPoint}, download_point = ${v.downloadPoint}
         WHERE id = ${req.params.id}::uuid RETURNING id
       `);
       if (!rows.length) throw new BoardError(404, "게시판을 찾을 수 없습니다.");
@@ -1227,7 +1292,9 @@ ${items}
       // 스크랩·추천은 개인의 행동 기록이다. 보존 의무가 없고 남길 이유도 없다.
       await tx.execute(sql`DELETE FROM board_scraps WHERE user_id = ${userId}::uuid`);
       await tx.execute(sql`DELETE FROM board_votes WHERE user_id = ${userId}::uuid`);
-      done.push("스크랩·추천 기록 삭제");
+      // 어느 글을 포인트를 내고 읽었는가 — 열람 기록이다
+      await tx.execute(sql`DELETE FROM board_point_passes WHERE user_id = ${userId}::uuid`);
+      done.push("스크랩·추천·열람 기록 삭제");
       return done;
     },
     async describe({ userId }) {
@@ -1345,7 +1412,9 @@ ${items}
     },
     async search({ query, viewer, offset, limit }) {
       const { rows } = await db.execute(sql`
-        SELECT p.id, p.title, p.content, p.created_at, p.thumb_url, b.slug AS board_slug, b.title AS board_title
+        SELECT p.id, p.title, p.created_at, p.thumb_url, b.slug AS board_slug, b.title AS board_title,
+               -- 읽기 포인트를 받는 글의 본문은 검색 결과의 요약으로도 내지 않는다(제목은 낸다 — 목록과 같다)
+               CASE WHEN b.read_point > 0 THEN '' ELSE p.content END AS content
         FROM board_posts p
         JOIN board_boards b ON b.id = p.board_id
         LEFT JOIN board_groups g ON g.id = b.group_id
@@ -1373,7 +1442,7 @@ ${items}
         SELECT count(*) AS n FROM board_posts p
         JOIN board_boards b ON b.id = p.board_id
         LEFT JOIN board_groups g ON g.id = b.group_id
-        WHERE ${PUBLIC_POST}
+        WHERE ${PUBLIC_POST} AND b.read_point = 0
       `);
       return Number(rows[0]?.n ?? 0);
     },
@@ -1384,7 +1453,8 @@ ${items}
         JOIN board_boards b ON b.id = p.board_id
         LEFT JOIN board_groups g ON g.id = b.group_id
         -- count 와 같은 조건 — 전에는 여기만 그룹 권한을 빠뜨려 회원 전용 그룹의 글 주소가 사이트맵에 실렸다
-        WHERE ${PUBLIC_POST}
+        -- 읽기 포인트를 받는 글은 싣지 않는다 — 검색엔진이 따라와도 로그인 안내만 본다
+        WHERE ${PUBLIC_POST} AND b.read_point = 0
         ORDER BY p.created_at, p.id
         LIMIT ${limit} OFFSET ${offset}
       `);

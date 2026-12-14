@@ -82,6 +82,8 @@ export interface RunResult {
   contents: { created: number };
   /** 추천 기록 · 위시리스트 */
   votes: { created: number };
+  /** 포인트를 내고 읽은·받은 기록 (그누보드 포인트 내역의 '읽기'·'다운로드') — 다시 내지 않게 */
+  passes: { created: number };
   wishlist: { created: number };
   points: { granted: number; total: number };
   shop: {
@@ -452,6 +454,7 @@ export class MigrateService {
       groups: { created: 0 },
       contents: { created: 0 },
       votes: { created: 0 },
+      passes: { created: 0 },
       wishlist: { created: 0 },
       points: { granted: 0, total: 0 },
       shop: { categories: 0, products: 0, options: 0, orders: 0, orderItems: 0, skipped: 0 },
@@ -634,6 +637,14 @@ export class MigrateService {
     const canModerate = await this.tableExists("board_moderators");
     const canLimitChanges = await this.columnsExist("board_boards", ["count_delete", "count_modify"]);
     let limitsDropped = false;
+    /*
+     * 글 읽기 · 첨부 내려받기 포인트(bo_read_point · bo_download_point) — 그누보드는 음수가 차감, 양수가 적립이다.
+     * Brick 은 차감만 둔다(읽기를 적립하면 새로고침으로 쌓인다): 음수는 그 크기로 옮기고 양수는 옮기지 않고 알린다.
+     */
+    const canCharge = await this.columnsExist("board_boards", ["read_point", "download_point"]);
+    let chargesDropped = false;
+    const rewardsDropped: string[] = [];
+    const cost = (v: unknown) => Math.min(1_000_000, Math.max(0, -Math.floor(Number(v ?? 0) || 0)));
     const groupAdmins = new Map<string, string>();
     for (const g of readRows(dump, `${prefix}group`, tables)) {
       const admin = String(g.gr_admin ?? "").trim();
@@ -695,6 +706,14 @@ export class MigrateService {
             WHERE id = ${boardId}::uuid
           `);
         }
+        const readCost = cost(row.bo_read_point);
+        const downloadCost = cost(row.bo_download_point);
+        if (Number(row.bo_read_point ?? 0) > 0 || Number(row.bo_download_point ?? 0) > 0) rewardsDropped.push(table);
+        if (canCharge && (readCost || downloadCost)) {
+          await this.db.execute(sql`
+            UPDATE board_boards SET read_point = ${readCost}, download_point = ${downloadCost} WHERE id = ${boardId}::uuid
+          `);
+        } else if (readCost || downloadCost) chargesDropped = true;
         result.boards.created += 1;
       }
 
@@ -717,6 +736,14 @@ export class MigrateService {
         await this.importPosts(dump, tables, writeTable, boardId, memberMap, result, plan,
           gnuExtraFields(row).map((f) => f.key), table, prefix);
       }
+    }
+    if (chargesDropped) {
+      warnings.push("게시판의 글 읽기·내려받기 포인트(bo_read_point·bo_download_point)가 있었지만 게시판 플러그인이 낡아 옮기지 못했습니다 — 플러그인을 업데이트한 뒤 게시판 설정에서 직접 지정하세요.");
+    }
+    if (rewardsDropped.length) {
+      warnings.push(
+        `게시판 ${rewardsDropped.join(", ")} 은 글 읽기·내려받기에 포인트를 적립하도록 되어 있었습니다 — Brick 은 읽기 적립을 두지 않아(새로고침으로 쌓인다) 옮기지 않았습니다.`,
+      );
     }
     if (limitsDropped) {
       warnings.push("게시판의 '댓글 달린 글 삭제·수정 제한'(bo_count_delete·bo_count_modify)이 있었지만 게시판 플러그인이 낡아 옮기지 못했습니다 — 플러그인을 업데이트한 뒤 게시판 설정에서 직접 지정하세요.");
@@ -830,6 +857,47 @@ export class MigrateService {
 
     await this.importAttachments(dump, tables, prefix, boTable, boardId, postMap, result);
     await this.importVotes(dump, tables, prefix, boTable, memberMap, postMap, result);
+    await this.importPointPasses(dump, tables, prefix, boTable, memberMap, postMap, result);
+  }
+
+  /**
+   * 이미 포인트를 내고 읽은·받은 글(`g5_point` 의 po_rel_table · po_rel_id · po_rel_action '읽기' / '다운로드').
+   *
+   * 포인트 **잔액**은 이월하지만 무엇에 썼는지를 옮기지 않으면, 그누보드에서 값을 치르고 읽은 글을 옮긴 날부터 다시
+   * 내야 한다 — 회원 입장에서는 같은 글을 두 번 산다. 낸 기록만 이용권으로 옮긴다(포인트는 이미 잔액에 반영돼 있다).
+   * 그누보드 5.x 초기 덤프처럼 그 칸이 없으면 아무것도 하지 않는다.
+   */
+  private async importPointPasses(
+    dump: string,
+    tables: Map<string, DumpTable>,
+    prefix: string,
+    boTable: string,
+    memberMap: Map<string, string>,
+    postMap: Map<string, string>,
+    result: RunResult,
+  ): Promise<void> {
+    const table = `${prefix}point`;
+    if (!boTable || !postMap.size || !tables.has(table)) return;
+    if (!(await this.tableExists("board_point_passes"))) return;
+    const KIND: Record<string, "read" | "download"> = { 읽기: "read", 다운로드: "download" };
+    let created = 0;
+    for (const row of readRows(dump, table, tables)) {
+      if (String(row.po_rel_table ?? "") !== boTable) continue;
+      const kind = KIND[String(row.po_rel_action ?? "").trim()];
+      const postId = postMap.get(String(row.po_rel_id ?? ""));
+      const userId = memberMap.get(String(row.mb_id ?? "").trim());
+      // 적립(양수)은 이용권이 아니다 — 쓴 기록만
+      if (!kind || !postId || !userId || Number(row.po_point ?? 0) >= 0) continue;
+      const { rows } = await this.db.execute(sql`
+        INSERT INTO board_point_passes (user_id, post_id, kind, points, created_at)
+        VALUES (${userId}::uuid, ${postId}::uuid, ${kind}, ${-Math.floor(Number(row.po_point))},
+                ${parseGnuDate(row.po_datetime) ?? new Date()})
+        ON CONFLICT DO NOTHING
+        RETURNING post_id
+      `);
+      created += rows.length;
+    }
+    if (created) result.passes.created += created;
   }
 
   /**

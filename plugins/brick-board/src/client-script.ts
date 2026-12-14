@@ -297,6 +297,19 @@ ${CAPTCHA_WIDGET_JS}
   function hashHue(s) { var h = 0; for (var i = 0; i < (s || '').length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0; return h % 360; }
 
   /* ── 상세: 추천 · 삭제 · 첨부 · 댓글 ───────────── */
+  // 읽기 포인트 — 값과 잔액을 본 회원이 눌렀을 때만 쓴다. 쓰고 나면 같은 주소를 다시 그린다(이번에는 본문이 온다)
+  document.querySelectorAll('[data-buy-pass]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var root = btn.closest('[data-post]');
+      if (!root) return;
+      btn.disabled = true;
+      post(API + '/posts/' + root.dataset.post + '/pass', { kind: btn.dataset.buyPass }).then(function (res) {
+        if (!res.ok) { btn.disabled = false; alert(res.data.message || ${JSON.stringify(t("pass.fail"))}); return; }
+        location.reload();
+      });
+    });
+  });
+
   var postRoot = document.querySelector('.brick-post');
   if (postRoot) {
     var postId = postRoot.dataset.post;
@@ -332,15 +345,28 @@ ${CAPTCHA_WIDGET_JS}
     });
 
     // 첨부 다운로드 — 권한은 서버가 검사하고 URL을 돌려준다
+    // 내려받기 포인트가 남아 있으면(data-download-cost) 먼저 묻고 낸다 — 한 번 내면 이 글의 첨부 전부를 받는다
     postRoot.querySelectorAll('[data-file]').forEach(function (link) {
       link.addEventListener('click', function (e) {
         e.preventDefault();
-        fetch(API + '/files/' + link.dataset.file)
-          .then(function (r) { return r.json().catch(function () { return {}; }).then(function (d) { return { ok: r.ok, d: d }; }); })
-          .then(function (r) {
-            if (!r.ok) { alert(r.d.message || ${JSON.stringify(t("file.downloadFail"))}); return; }
-            location.href = r.d.url;
-          });
+        function fetchFile() {
+          fetch(API + '/files/' + link.dataset.file)
+            .then(function (r) { return r.json().catch(function () { return {}; }).then(function (d) { return { ok: r.ok, d: d }; }); })
+            .then(function (r) {
+              if (!r.ok) { alert(r.d.message || ${JSON.stringify(t("file.downloadFail"))}); return; }
+              location.href = r.d.url;
+            });
+        }
+        var box = link.closest('[data-download-cost]');
+        if (!box) { fetchFile(); return; }
+        if (!confirm(${JSON.stringify(t("pass.downloadConfirm", { n: "__N__" }))}.replace('__N__', Number(box.dataset.downloadCost).toLocaleString()))) return;
+        post(API + '/posts/' + postId + '/pass', { kind: 'download' }).then(function (res) {
+          if (!res.ok) { alert(res.data.message || ${JSON.stringify(t("pass.fail"))}); return; }
+          box.removeAttribute('data-download-cost');
+          var note = box.querySelector('.brick-file-cost');
+          if (note) note.remove();
+          fetchFile();
+        });
       });
     });
 
@@ -549,6 +575,9 @@ const BOARD_PAGE_CSS = `
 .brick-files li{padding:3px 0}
 .brick-file-meta{color:var(--color-muted, #6c6c7a);font-size:12.5px;margin-left:6px}
 .brick-file-locked{color:var(--color-muted, #6c6c7a)}
+.brick-file-cost{margin:6px 0 4px;font-size:13px;color:var(--color-text-soft, #45454f)}
+.brick-paywall .brick-primary:disabled{opacity:.6;cursor:default}
+.brick-pass-short{color:var(--color-danger, #c9342f)}
 .brick-secret-notice{padding:40px;text-align:center;color:var(--color-text-soft, #45454f);background:var(--color-bg-soft, #f6f6f9);border-radius:var(--radius-lg, 10px)}
 .brick-post-foot{display:flex;align-items:center;gap:14px;margin-top:28px;padding-top:16px;border-top:1px solid var(--color-line, #e4e4ea);flex-wrap:wrap}
 .brick-vote{display:flex;gap:8px}
@@ -599,7 +628,7 @@ const BOARD_PAGE_CSS = `
 .brick-write-options{display:flex;gap:16px;font-size:14px;margin-bottom:12px}
 .brick-write-msg{min-height:20px;font-size:14px;margin:6px 0}
 .brick-write-actions{display:flex;gap:10px;align-items:center}
-.brick-write-actions .brick-primary{padding:11px 28px;background:var(--color-primary,#d0402c);color:var(--color-on-primary, #ffffff);border:none;border-radius:var(--radius, 6px);cursor:pointer;font-weight:700;font-size:15px}
+.brick-write-actions .brick-primary,.brick-paywall .brick-primary{padding:11px 28px;background:var(--color-primary,#d0402c);color:var(--color-on-primary, #ffffff);border:none;border-radius:var(--radius, 6px);cursor:pointer;font-weight:700;font-size:15px}
 .brick-write-actions a{padding:11px 22px;border:1px solid var(--color-line, #e4e4ea);border-radius:var(--radius, 6px);text-decoration:none;color:inherit}
 
 /* 캡차 */

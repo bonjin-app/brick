@@ -199,6 +199,15 @@ contains "지정한 수를 알린다" "$RUN" "게시판 관리자"
 contains "옮긴 회원 중에 없는 아이디는 지정하지 못했다고 말한다" "$RUN" "ghost_mod"
 check "댓글 달린 글의 삭제·수정 한도(bo_count_delete · bo_count_modify)를 옮긴다" \
   "$(psql_q "SELECT string_agg(slug || ':' || count_delete || '/' || count_modify, ',' ORDER BY slug) AS x FROM board_boards WHERE slug IN ('free','notice')")" "free:3/5,notice:1/1"
+# 글 읽기·내려받기 포인트 — 그누보드는 음수가 차감. 자료실의 값을 버리면 옮긴 날부터 유료 글이 무료가 된다
+check "글 읽기·내려받기 포인트(bo_read_point · bo_download_point)를 차감액으로 옮긴다" \
+  "$(psql_q "SELECT string_agg(slug || ':' || read_point || '/' || download_point, ',' ORDER BY slug) AS x FROM board_boards WHERE slug IN ('empty','free','notice')")" "empty:0/0,free:10/20,notice:0/0"
+contains "읽기 적립(+)은 옮기지 않고 그렇다고 말한다" "$RUN" "게시판 empty 은 글 읽기·내려받기에 포인트를 적립"
+# 그누보드에서 이미 값을 치르고 읽은 글을 옮긴 날부터 다시 내게 하지 않는다 — 적립(+) 기록은 이용권이 아니다
+contains "이미 낸 기록을 옮긴다" "$RUN" '"passes":{"created":2}'
+check "그 회원은 그 글을 읽었고 그 첨부를 받았다 (낸 값과 함께)" \
+  "$(psql_q "SELECT string_agg(p.title || ':' || pp.kind || ':' || pp.points, ',' ORDER BY pp.kind) AS x FROM board_point_passes pp JOIN board_posts p ON p.id = pp.post_id JOIN users u ON u.id = pp.user_id WHERE u.email = 'hong@old.test'")" \
+  "이미지가 있는 글:download:20,비회원이 쓴 글:read:10"
 
 contains "내용관리를 페이지로 옮긴다" "$RUN" '"contents":{"created":2}'
 check "제목" "$(psql_q "SELECT title FROM pages WHERE slug='company'")" "회사소개"

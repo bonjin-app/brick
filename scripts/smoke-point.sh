@@ -454,6 +454,134 @@ sleep 2
 check "글이 실제로 지워졌다" "$(code "$BD/posts/$LPOST")" "404"
 check "그 글에 단 다른 회원의 댓글 적립도 거둔다" "$(tbal)" "$TB0"
 
+echo "── 게시판 글 읽기 · 첨부 내려받기 포인트 (그누보드 bo_read_point · bo_download_point)"
+# 자료실·유료 정보 게시판. 그누보드는 글을 여는 순간 말없이 빼고, 비회원은 뺄 계정이 없어 공짜로 읽었다.
+# 여기서는 값을 보고 눌러야 쓰고(한 글은 한 번), 비회원은 로그인해야 읽는다. 글쓴이·운영진은 내지 않는다.
+render_html() { curl -s "$@" | python3 -c "import sys,json;print(json.load(sys.stdin).get('html',''))"; }
+# 게시판 화면 — /board/<slug>/<글> 을 그리는 페이지
+printf '{"slug":"board","title":"게시판","status":"published","blocks":[{"block":"brick-board/board","props":{}}]}' > "$TMP/router.json"
+curl -s -o /dev/null -b "$ADMIN" -X POST "$API/api/pages" -H 'content-type: application/json' --data-binary "@$TMP/router.json"
+printf '{"slug":"paid","title":"자료실","read_role":"guest","write_role":"member","comment_role":"member","download_role":"member","write_interval":0,"list_style":"webzine","allow_upload":true,"max_files":3,"read_point":30,"download_point":50}' > "$TMP/paid.json"
+curl -s -o /dev/null -b "$ADMIN" -X POST "$BD/admin/boards" -H 'content-type: application/json' --data-binary "@$TMP/paid.json"
+contains "관리 화면이 값을 저장하고 돌려준다" "$(curl -s -b "$ADMIN" "$BD/admin/boards")" '"read_point":30,"download_point":50'
+printf '{"slug":"bad","title":"음수","read_point":-5}' > "$TMP/badpt.json"
+check "음수는 받지 않는다 (적립으로 읽히지 않게)" "$(code -b "$ADMIN" -X POST "$BD/admin/boards" -H 'content-type: application/json' --data-binary "@$TMP/badpt.json")" "400"
+printf '{"title":"유료 자료","content":"<p>유료본문비밀문장</p>"}' > "$TMP/pp.json"
+PP="$(curl -s -b "$TMP/third.txt" -X POST "$BD/boards/paid/posts" -H 'content-type: application/json' --data-binary "@$TMP/pp.json" | python3 -c 'import sys,json;print(json.load(sys.stdin).get("id",""))')"
+printf 'attachment body' > "$TMP/doc.txt"
+contains "글쓴이가 첨부를 올린다" "$(curl -s -b "$TMP/third.txt" -X POST "$BD/posts/$PP/files" -F "file=@$TMP/doc.txt;type=text/plain")" '"saved":1'
+FID="$(psql_one "SELECT id FROM board_attachments WHERE post_id='$PP'")"
+
+# 비회원 — 낼 계정이 없으므로 읽지도 받지도 못한다 (그누보드는 여기서 공짜로 통과시켰다)
+check "비회원 글 API 401" "$(code "$BD/posts/$PP")" "401"
+contains "무엇이 필요한지 말한다" "$(curl -s "$BD/posts/$PP")" "30 포인트"
+G_HTML="$(render_html "$API/api/render/page?path=board%2Fpaid%2F$PP&_=$RANDOM")"
+contains "비회원 화면은 값과 로그인을 안내한다" "$G_HTML" "30 포인트를 쓰고 읽는 글입니다"
+contains "로그인 뒤 이 글로 돌아온다" "$G_HTML" "/login?next=%2Fboard%2Fpaid%2F$PP"
+absent "비회원 화면에 본문이 없다" "$G_HTML" "유료본문비밀문장"
+check "비회원 첨부 401" "$(code "$BD/files/$FID")" "401"
+
+# 회원 — 내기 전에는 본문·첨부·조회수가 없다. 여는 것만으로는 빠지지 않는다
+PB0="$(balance)"
+check "회원 글 API 402 (내기 전)" "$(code -b "$MEMBER" "$BD/posts/$PP")" "402"
+M_HTML="$(render_html -b "$MEMBER" "$API/api/render/page?path=board%2Fpaid%2F$PP&_=$RANDOM")"
+contains "값을 보이고 누르게 한다" "$M_HTML" 'data-buy-pass="read"'
+contains "잔액을 함께 보인다" "$M_HTML" "보유 포인트: $(python3 -c "print(f'{$PB0:,}')")"
+absent "내기 전 회원 화면에 본문이 없다" "$M_HTML" "유료본문비밀문장"
+absent "조회수를 세는 글 화면이 아니다 (읽지 않았다)" "$M_HTML" 'brick-post"'
+check "화면을 열기만 해서는 빠지지 않는다" "$(balance)" "$PB0"
+check "읽지 않은 글은 조회수를 세지 않는다 (402)" "$(code -b "$MEMBER" -X POST "$BD/posts/$PP/view")" "402"
+check "조회수 그대로" "$(psql_one "SELECT view_count FROM board_posts WHERE id='$PP'")" "0"
+check "읽기 전에는 첨부도 못 받는다" "$(code -b "$MEMBER" "$BD/files/$FID")" "402"
+
+contains "누르면 쓴다" "$(curl -s -b "$MEMBER" -X POST "$BD/posts/$PP/pass" -H 'content-type: application/json' -d '{"kind":"read"}')" '"charged":true'
+check "30 빠졌다" "$(balance)" "$((PB0 - 30))"
+contains "두 번 눌러도 다시 쓰지 않는다" "$(curl -s -b "$MEMBER" -X POST "$BD/posts/$PP/pass" -H 'content-type: application/json' -d '{"kind":"read"}')" '"charged":false'
+check "잔액 그대로" "$(balance)" "$((PB0 - 30))"
+check "내역에 무엇을 읽었는지 남는다" "$(psql_one "SELECT count(*) FROM point_ledger WHERE kind='spend' AND ref_type='board.read' AND ref_id='$PP' AND amount=-30 AND reason LIKE '자료실 글 읽기%'")" "1"
+PG="$(curl -s -b "$MEMBER" "$BD/posts/$PP")"
+contains "낸 뒤에는 본문을 읽는다" "$PG" "유료본문비밀문장"
+contains "첨부를 받을 때 낼 값을 미리 알린다" "$PG" '"downloadPoint":50'
+M_HTML2="$(render_html -b "$MEMBER" "$API/api/render/page?path=board%2Fpaid%2F$PP&_=$RANDOM")"
+contains "낸 뒤 화면에는 본문" "$M_HTML2" "유료본문비밀문장"
+contains "첨부 상자가 값을 들고 있어 누르면 먼저 묻는다" "$M_HTML2" 'data-download-cost="50"'
+check "다시 열어도 빠지지 않는다" "$(balance)" "$((PB0 - 30))"
+
+check "내려받기 포인트를 내기 전 402" "$(code -b "$MEMBER" "$BD/files/$FID")" "402"
+contains "내려받기를 낸다" "$(curl -s -b "$MEMBER" -X POST "$BD/posts/$PP/pass" -H 'content-type: application/json' -d '{"kind":"download"}')" '"charged":true'
+check "50 빠졌다" "$(balance)" "$((PB0 - 80))"
+contains "그 뒤로 첨부를 받는다" "$(curl -s -b "$MEMBER" "$BD/files/$FID")" '"url"'
+contains "다시 받아도 빠지지 않는다 (글 하나에 한 번)" "$(curl -s -b "$MEMBER" "$BD/files/$FID")" '"url"'
+check "잔액 그대로" "$(balance)" "$((PB0 - 80))"
+contains "낸 뒤에는 낼 값이 0" "$(curl -s -b "$MEMBER" "$BD/posts/$PP")" '"downloadPoint":0'
+
+# 글쓴이 · 운영진은 내지 않는다
+TB1="$(tbal)"
+check "글쓴이는 그냥 읽는다" "$(code -b "$TMP/third.txt" "$BD/posts/$PP")" "200"
+check "글쓴이는 그냥 받는다" "$(code -b "$TMP/third.txt" "$BD/files/$FID")" "200"
+check "운영진은 그냥 읽는다" "$(code -b "$ADMIN" "$BD/posts/$PP")" "200"
+check "글쓴이 잔액 그대로" "$(tbal)" "$TB1"
+check "그들에게는 이용권을 만들지 않는다" "$(psql_one "SELECT count(*) FROM board_point_passes WHERE post_id='$PP'")" "2"
+
+# 잔액이 모자라면 아무것도 남기지 않는다 — 이용권만 남고 포인트가 안 빠지면 공짜 길이 된다
+printf '{"email":"poor@pt.test","password":"memberpass1","agreements":{"terms":true,"privacy":true,"third_party":true},"displayName":"poor"}' > "$TMP/reg-poor.json"
+jpost "$API/api/register" "$TMP/reg-poor.json" >/dev/null
+printf '{"email":"poor@pt.test","password":"memberpass1"}' > "$TMP/l-poor.json"
+curl -s -o /dev/null -c "$TMP/poor.txt" -X POST "$API/api/auth/login" -H 'content-type: application/json' --data-binary "@$TMP/l-poor.json"
+sleep 1
+POOR_ID="$(psql_one "SELECT id FROM users WHERE email='poor@pt.test'")"
+printf '{"adjust":-%s,"reason":"시험"}' "$(curl -s -b "$TMP/poor.txt" "$PT/my" | python3 -c 'import sys,json;print(json.load(sys.stdin)["balance"] - 10)')" > "$TMP/poor-adj.json"
+curl -s -o /dev/null -b "$ADMIN" -X PUT "$PT/admin/balances/$POOR_ID" -H 'content-type: application/json' --data-binary "@$TMP/poor-adj.json"
+contains "모자라면 단추 대신 안내" "$(render_html -b "$TMP/poor.txt" "$API/api/render/page?path=board%2Fpaid%2F$PP&_=$RANDOM")" "포인트가 모자라 읽을 수 없습니다"
+POOR_RES="$(curl -s -b "$TMP/poor.txt" -X POST "$BD/posts/$PP/pass" -H 'content-type: application/json' -d '{"kind":"read"}')"
+contains "모자라면 거절하고 얼마인지 말한다" "$POOR_RES" "필요 30, 보유 10"
+check "이용권을 남기지 않는다" "$(psql_one "SELECT count(*) FROM board_point_passes WHERE user_id='$POOR_ID'")" "0"
+check "그래서 여전히 못 읽는다" "$(code -b "$TMP/poor.txt" "$BD/posts/$PP")" "402"
+
+# 두 창에서 동시에 눌러도 한 번만 쓴다 — 이용권 기본키가 먼저 받는다
+printf '{"email":"dbl@pt.test","password":"memberpass1","agreements":{"terms":true,"privacy":true,"third_party":true},"displayName":"dbl"}' > "$TMP/reg-dbl.json"
+jpost "$API/api/register" "$TMP/reg-dbl.json" >/dev/null
+printf '{"email":"dbl@pt.test","password":"memberpass1"}' > "$TMP/l-dbl.json"
+curl -s -o /dev/null -c "$TMP/dbl.txt" -X POST "$API/api/auth/login" -H 'content-type: application/json' --data-binary "@$TMP/l-dbl.json"
+sleep 1
+DBL_ID="$(psql_one "SELECT id FROM users WHERE email='dbl@pt.test'")"
+# (그냥 wait 하면 백그라운드로 띄운 API 서버까지 기다려 멈춘다 — 띄운 curl 만 기다린다)
+DBL_PIDS=""
+for i in 1 2 3 4 5; do
+  curl -s -o /dev/null -b "$TMP/dbl.txt" -X POST "$BD/posts/$PP/pass" -H 'content-type: application/json' -d '{"kind":"read"}' &
+  DBL_PIDS="$DBL_PIDS $!"
+done
+for p in $DBL_PIDS; do wait "$p"; done
+check "다섯 번 동시에 눌러도 한 번만 쓴다" "$(psql_one "SELECT coalesce(sum(amount),0) FROM point_ledger WHERE user_id='$DBL_ID' AND ref_type='board.read'")" "-30"
+
+# 본문이 새어 나가는 다른 통로 — 목록 요약 · 통합검색 요약 · RSS · 사이트맵
+L_HTML="$(render_html "$API/api/render/page?path=board%2Fpaid&_=$RANDOM")"
+contains "목록 머리에 값을 알린다 (들어가 보고서야 알지 않게)" "$L_HTML" "30 포인트를 쓰고 읽습니다"
+contains "목록에 제목은 나온다 (대조군)" "$L_HTML" "유료 자료"
+absent "웹진 목록 요약에 본문이 없다" "$L_HTML" "유료본문비밀문장"
+SR="$(curl -s -G "$API/api/search" --data-urlencode "q=유료본문비밀문장")"
+contains "통합검색은 제목을 낸다 (대조군)" "$SR" "유료 자료"
+# 응답은 검색어를 되돌려 주므로 요약 칸만 본다 — 결과 수와 요약을 따로 꺼낸다(빈 요약을 "결과 없음" 으로 읽지 않게)
+SR_N="$(python3 -c "
+import json,sys
+d=json.load(sys.stdin)
+print(sum(1 for g in d.get('groups',[]) for x in g.get('items',[]) if x.get('title')=='유료 자료'))" <<< "$SR")"
+SR_EX="$(python3 -c "
+import json,sys
+d=json.load(sys.stdin)
+print('|'.join(x.get('excerpt') or '' for g in d.get('groups',[]) for x in g.get('items',[]) if x.get('title')=='유료 자료'))" <<< "$SR")"
+check "그 결과가 있다 (요약 칸을 실제로 본다)" "$SR_N" "1"
+absent "통합검색 요약에 본문이 없다" "$SR_EX" "유료본문비밀문장"
+check "RSS 는 내지 않는다 (로그인 없이 본문을 내보낸다)" "$(code "$BD/boards/paid/rss")" "403"
+SM_IDX="$(curl -s "$API/sitemap.xml")"; SM_ALL="$SM_IDX"
+for u in $(echo "$SM_IDX" | grep -o '<loc>[^<]*</loc>' | sed -E 's#</?loc>##g; s#^https?://[^/]+##'); do SM_ALL="$SM_ALL$(curl -s "$API$u")"; done
+contains "사이트맵에 공개 글은 실린다 (대조군)" "$SM_ALL" "/board/free/"
+absent "사이트맵에 싣지 않는다 (검색엔진은 로그인 안내만 본다)" "$SM_ALL" "/board/paid/"
+
+# 탈퇴 — 어느 글을 사서 읽었는지는 열람 기록이다
+contains "탈퇴" "$(curl -s -b "$TMP/dbl.txt" -X POST "$API/api/me/withdraw" -H 'content-type: application/json' -d '{"password":"memberpass1"}')" '"ok":true'
+check "탈퇴하면 열람 기록을 지운다" "$(psql_one "SELECT count(*) FROM board_point_passes WHERE user_id='$DBL_ID'")" "0"
+
 echo "── 플러그인 비활성화 시 서비스 해제"
 # 끄기 전에 선언 화면이 열리는 것을 확인해 둔다 (끈 뒤와 대조하기 위해)
 check "끄기 전 내역 화면은 200" \
@@ -467,6 +595,8 @@ check "선언 화면도 사라짐 (404)" \
   "$(curl -s "$API/api/render/page?path=points" | /usr/bin/python3 -c 'import sys,json;print(json.load(sys.stdin).get("status"))')" "404"
 absent "회원 메뉴에서도 사라짐" "$(curl -s "$API/api/member/menu")" '"path":"/points"'
 absent "블록도 사라짐" "$(curl -s "$API/api/blocks")" "brick-point/my-point-history"
+# 포인트를 끄면 읽기·내려받기 포인트를 받을 길이 없다 — 게시판을 통째로 막지 않고 무료로 연다(그누보드의 포인트 사용 끔과 같다)
+check "포인트를 끄면 유료 글이 무료로 열린다 (막히지 않는다)" "$(code -b "$TMP/poor.txt" "$BD/posts/$PP")" "200"
 
 echo
 echo "결과: ${PASS}개 통과, ${FAIL}개 실패"

@@ -10,7 +10,8 @@ function extraOf(post: Record<string, unknown>): Record<string, unknown> {
   const raw = post.extra;
   return raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
 }
-import { t } from "./i18n.js";
+import { t, localeTag } from "./i18n.js";
+import { hasPass, passCost, type PointsPort } from "./point-pass.js";
 import {
   authorCanChange, canModifyPost, canReadSecretAsMember, commentAuthorLookup, commentState, secretPostRef,
 } from "./access.js";
@@ -85,9 +86,11 @@ export async function renderList(
   db: Db,
   board: BoardRow,
   ctx: BlockRenderContext,
-  opts: { listStyle?: string; embedded?: boolean } = {},
+  opts: { listStyle?: string; embedded?: boolean; points?: PointsPort | null } = {},
 ): Promise<string> {
   const base = `/board/${encodeURIComponent(board.slug)}`;
+  // 읽기 포인트를 받는 게시판 — 목록 요약(웹진)에 본문을 내지 않고, 머리에 값을 알린다(들어가 보고서야 알지 않게)
+  const readCost = opts.points ? Math.max(0, Number(board.read_point ?? 0)) : 0;
   // 위젯으로 끼운 목록: 제목은 h2(페이지에 이미 h1 이 있다), 검색폼은 뺀다(위젯이 아니라 화면의 일이다)
   const H = opts.embedded ? "h2" : "h1";
   // 스킨: 블록 속성이 게시판 설정보다 세다 (같은 게시판을 홈에서는 갤러리로, 목록에서는 표로)
@@ -249,7 +252,7 @@ ${all.map((p) => `    <li class="brick-webzine-item${p._notice ? " is-notice" : 
         <span class="brick-webzine-thumb">${thumb(p)}</span>
         <span class="brick-webzine-body">
           <span class="brick-webzine-title">${p._notice ? `<span class="brick-list-badge">${escapeHtml(t("list.notice"))}</span>` : ""}${p.category ? `<span class="brick-cat">${escapeHtml(p.category)}</span>` : ""}${escapeHtml(p.title)} ${flags(p)}</span>
-          <span class="brick-webzine-excerpt">${escapeHtml(String(p.excerpt ?? "").replace(/\s+/g, " ").trim())}</span>
+          ${readCost ? "" : `<span class="brick-webzine-excerpt">${escapeHtml(String(p.excerpt ?? "").replace(/\s+/g, " ").trim())}</span>`}
           ${meta(p)}
         </span>
       </a>
@@ -289,6 +292,7 @@ ${!notices.length && !items.length ? `      <tr><td colspan="${showNoticeCol ? 5
     <span class="brick-board-total">${t("list.total", { n: shownTotal })}${q ? escapeHtml(t("list.searchLabel", { q })) : ""}</span>
   </div>
   ${board.description && !q && !opts.embedded ? `<p class="brick-board-desc">${escapeHtml(board.description)}</p>` : ""}
+  ${readCost && !opts.embedded ? `<p class="brick-board-desc brick-point-note">${escapeHtml(t("pass.boardNote", { n: readCost.toLocaleString(localeTag()) }))}</p>` : ""}
 ${catNav}
 ${body}
 ${pager}
@@ -322,6 +326,7 @@ export async function renderDetail(
   postId: string,
   ctx: BlockRenderContext,
   storage?: { publicUrl(key: string): string },
+  points?: PointsPort | null,
 ): Promise<string> {
   const base = `/board/${encodeURIComponent(board.slug)}`;
   const { rows } = await db.execute(sql`
@@ -351,6 +356,44 @@ export async function renderDetail(
   <div class="brick-secret-notice">
     <p>&#128274; ${escapeHtml(t("detail.secretNotice"))}</p>
     ${!ctx.user ? `<p>${escapeHtml(t("detail.loginRetry", { link: "\u0000" })).replace("\u0000", `<a href="/login">${escapeHtml(t("common.login"))}</a>`)}</p>` : ""}
+    <p><a href="${base}">${escapeHtml(t("common.toList"))}</a></p>
+  </div>
+</div>`;
+  }
+
+  /*
+   * 읽기 포인트를 받는 게시판 — 내지 않은 사람에게는 본문·첨부·댓글을 그리지 않고 값과 잔액을 보인다.
+   * 쓰는 것은 회원이 단추를 눌렀을 때만(POST /posts/:id/pass) — 그누보드처럼 여는 순간 말없이 빼지 않는다.
+   * 비회원 화면은 캐시되지만 비회원은 언제나 이 안내를 보므로 섞이지 않는다(회원 화면은 캐시하지 않는다).
+   * 뿌리에 .brick-post 를 달지 않는다 — 조회수를 세는 스크립트가 붙지 않게(읽지 않았다).
+   */
+  const readCost = passCost(board, "read", post, viewer, points ?? null);
+  if (readCost && !(viewer && (await hasPass(db, viewer.id, postId, "read")))) {
+    ctx.setSeo?.({ title: String(post.title ?? ""), ownHeading: true });
+    const n = readCost.toLocaleString(localeTag());
+    const here = `${base}/${encodeURIComponent(postId)}`;
+    let action: string;
+    if (!viewer) {
+      action = `<p>${escapeHtml(t("detail.loginRetry", { link: "\u0000" })).replace("\u0000", `<a href="/login?next=${encodeURIComponent(here)}">${escapeHtml(t("common.login"))}</a>`)}</p>`;
+    } else {
+      const balance = await points!.balance(viewer.id);
+      action = `<p class="brick-pass-balance">${escapeHtml(t("pass.balance", { n: balance.toLocaleString(localeTag()) }))}</p>
+    ${balance >= readCost
+      ? `<p><button type="button" class="brick-primary" data-buy-pass="read">${escapeHtml(t("pass.readButton", { n }))}</button></p>`
+      : `<p class="brick-pass-short">${escapeHtml(t("pass.short"))}</p>`}`;
+    }
+    return `<div class="brick-board brick-paywall" data-board="${escapeHtml(board.slug)}" data-post="${escapeHtml(post.id)}">
+  <div class="brick-post-head">
+    ${post.category ? `<span class="brick-cat">${escapeHtml(post.category)}</span>` : ""}
+    <h1>${escapeHtml(post.title)}</h1>
+    <div class="brick-post-meta">
+      ${authorChip(post.author_name, post.author_id, post.author_avatar, "md")}
+      <time>${fullDate(post.created_at)}</time>
+    </div>
+  </div>
+  <div class="brick-secret-notice">
+    <p>${escapeHtml(t("pass.readNotice", { n }))}</p>
+    ${action}
     <p><a href="${base}">${escapeHtml(t("common.toList"))}</a></p>
   </div>
 </div>`;
@@ -453,7 +496,13 @@ ${imageFiles.map((f) => `    <figure><img src="${escapeHtml(f.url)}" alt="${esca
     WHERE c.post_id = ${postId}::uuid ORDER BY c.created_at
   `);
 
-  const canDownload = hasRole(ctx.user, board.download_role);
+  /*
+   * 내려받기 포인트 — 아직 내지 않았으면 목록 상자에 값을 달아 두고, 누르면 화면이 먼저 묻는다(그 뒤 POST /pass).
+   * 비회원은 낼 계정이 없으므로 받지 못한다 — 로그인을 안내한다. 서버도 같은 판단으로 막는다(/files/:id).
+   */
+  const downloadCost = passCost(board, "download", post, viewer, points ?? null);
+  const downloadDue = downloadCost && !(viewer && (await hasPass(db, viewer.id, postId, "download"))) ? downloadCost : 0;
+  const canDownload = hasRole(ctx.user, board.download_role) && !(downloadDue && !viewer);
   // 이미지 첨부는 아래(imagesHtml)에서 본문에 바로 그리므로 목록에는 나머지 파일만 싣는다
   const inlineKeys = new Set(
     storage
@@ -462,8 +511,9 @@ ${imageFiles.map((f) => `    <figure><img src="${escapeHtml(f.url)}" alt="${esca
   );
   const listedFiles = files.filter((f) => !inlineKeys.has(String(f.storage_key)));
   const filesHtml = listedFiles.length
-    ? `  <div class="brick-files">
+    ? `  <div class="brick-files"${downloadDue && viewer ? ` data-download-cost="${downloadDue}"` : ""}>
     <strong>${escapeHtml(t("files.heading", { n: listedFiles.length }))}</strong>
+    ${downloadDue ? `<p class="brick-file-cost">${escapeHtml(t(viewer ? "pass.downloadNotice" : "pass.downloadLogin", { n: downloadDue.toLocaleString(localeTag()) }))}</p>` : ""}
     <ul>
 ${listedFiles
   .map(

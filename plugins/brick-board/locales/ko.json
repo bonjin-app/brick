@@ -186,5 +186,21 @@
   "comment.deleted": "삭제된 댓글입니다.",
   "err.countDelete": "다른 사람의 댓글이 {n}개 이상 달린 글은 지울 수 없습니다.",
   "err.countModify": "다른 사람의 댓글이 {n}개 이상 달린 글은 고칠 수 없습니다.",
-  "err.hasReplies": "답변글이 달린 글은 지울 수 없습니다. 답변글부터 지워 주세요."
+  "err.hasReplies": "답변글이 달린 글은 지울 수 없습니다. 답변글부터 지워 주세요.",
+  "err.readPointsLogin": "이 글은 회원이 {n} 포인트를 쓰고 읽는 글입니다. 로그인해주세요.",
+  "err.downloadPointsLogin": "이 글의 첨부는 회원이 {n} 포인트를 쓰고 받습니다. 로그인해주세요.",
+  "err.readPoints": "이 글을 읽으려면 {n} 포인트를 써야 합니다. 글 화면에서 '포인트 쓰고 읽기'를 눌러주세요.",
+  "err.downloadPoints": "이 글의 첨부를 받으려면 {n} 포인트를 써야 합니다.",
+  "err.pointsShort": "포인트가 모자랍니다 (필요 {need}, 보유 {have}).",
+  "pass.readReason": "{board} 글 읽기 — {title}",
+  "pass.downloadReason": "{board} 첨부 내려받기 — {title}",
+  "pass.boardNote": "이 게시판의 글은 회원이 {n} 포인트를 쓰고 읽습니다. 한 글은 한 번만 냅니다.",
+  "pass.readNotice": "이 글은 {n} 포인트를 쓰고 읽는 글입니다. 한 번 내면 다시 내지 않습니다.",
+  "pass.balance": "보유 포인트: {n}",
+  "pass.readButton": "{n} 포인트 쓰고 읽기",
+  "pass.short": "포인트가 모자라 읽을 수 없습니다. 글쓰기·댓글로 포인트를 모아 주세요.",
+  "pass.fail": "포인트를 쓰지 못했습니다. 잠시 뒤 다시 시도해주세요.",
+  "pass.downloadNotice": "첨부를 받을 때 {n} 포인트를 씁니다 (이 글의 첨부 전부, 한 번만).",
+  "pass.downloadLogin": "첨부는 로그인한 회원이 {n} 포인트를 쓰고 받습니다.",
+  "pass.downloadConfirm": "첨부를 받으면 {n} 포인트를 씁니다. 그 뒤로 이 글의 첨부는 다시 내지 않고 받습니다. 계속할까요?"
 }

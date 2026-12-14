@@ -111,7 +111,7 @@ export function registerBoardBlocks(pluginCtx: PluginContext, db: Db): void {
       const { view, postId } = resolveView(tail);
       let html: string;
       if (view === "detail" && postId) {
-        html = await renderDetail(db, board, postId, ctx, pluginCtx.storage);
+        html = await renderDetail(db, board, postId, ctx, pluginCtx.storage, pluginCtx.useService("points"));
       } else if (view === "write") {
         // 글쓰기 화면의 제목은 게시판 이름 + 무엇을 하는 화면인지
         ctx.setSeo?.({ title: `${board.title} — ${t("write.title")}`, ownHeading: true });
@@ -127,6 +127,7 @@ export function registerBoardBlocks(pluginCtx: PluginContext, db: Db): void {
         html = await renderList(db, board, ctx, {
           listStyle: props.listStyle ? String(props.listStyle) : undefined,
           embedded,
+          points: pluginCtx.useService("points"),
         });
       }
       return `${html}${boardScript()}${BOARD_CSS}`;
