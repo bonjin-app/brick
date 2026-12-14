@@ -329,6 +329,74 @@ check "끄면 더 세지 않음" \
   "$(psql_one "SELECT total FROM site_visit_daily WHERE visit_day = ${TODAY_SQL}")" "$BEFORE_OFF"
 
 echo
+echo "── 현재 접속자 (그누보드 현재접속자 — 최근 N분 안에 페이지를 본 사람)"
+printf '{"countVisits":true,"countAdmins":false,"onlineMinutes":10,"onlineShowNames":false}' > "$TMP/on-set.json"
+contains "설정 — 기본은 이름을 감춘다" \
+  "$(curl -s -b "$CK" -X PUT "$ST/admin/settings" -H 'content-type: application/json' --data-binary "@$TMP/on-set.json")" '"onlineShowNames":false'
+printf '{"countVisits":true,"onlineMinutes":999}' > "$TMP/on-clamp.json"
+contains "시간은 1~60분으로 다듬는다" \
+  "$(curl -s -b "$CK" -X PUT "$ST/admin/settings" -H 'content-type: application/json' --data-binary "@$TMP/on-clamp.json")" '"onlineMinutes":60'
+curl -s -o /dev/null -b "$CK" -X PUT "$ST/admin/settings" -H 'content-type: application/json' --data-binary "@$TMP/on-set.json"
+# 지금까지의 방문을 창 밖으로 — 이 절의 숫자를 정확히 세기 위해
+psql_one "UPDATE site_online SET seen_at = now() - interval '2 hours'" >/dev/null
+check "아무도 없으면 0명" "$(curl -s "$ST/online" | jq_get "['total']")" "0"
+printf '{"email":"online@site.test","password":"memberpass1","agreements":{"terms":true,"privacy":true},"displayName":"접속회원"}' > "$TMP/on-reg.json"
+curl -s -o /dev/null -X POST "$API/api/register" -H 'content-type: application/json' --data-binary "@$TMP/on-reg.json"
+printf '{"email":"online@site.test","password":"memberpass1"}' > "$TMP/on-login.json"
+OM="$TMP/online-member.txt"
+curl -s -o /dev/null -c "$OM" -X POST "$API/api/auth/login" -H 'content-type: application/json' --data-binary "@$TMP/on-login.json"
+# 회원 한 명이 폰과 PC 로, 손님 둘, 봇 하나
+curl -s -o /dev/null -b "$OM" -H "user-agent: OnlinePC/1.0 Mozilla" "$API/api/render/page?path=home"
+curl -s -o /dev/null -b "$OM" -H "user-agent: OnlinePhone/1.0 Mozilla (iPhone) Mobile" "$API/api/render/page?path=home"
+visit "OnlineGuestA/1.0 Mozilla" home
+visit "OnlineGuestB/1.0 Mozilla" home
+visit "Googlebot/2.1" home
+settle
+ON="$(curl -s "$ST/online")"
+check "회원은 사람 수(기기 둘이어도 1), 손님은 기기 수, 봇은 빼고" \
+  "$(echo "$ON" | python3 -c "import sys,json;d=json.load(sys.stdin);print(d['members'],d['guests'],d['total'])")" "1 2 3"
+absent "이름은 설정에서 켜기 전에는 공개하지 않는다" "$ON" "접속회원"
+absent "공개 응답에 보는 곳(path)은 없다" "$ON" "path"
+# 같은 자리를 금방 다시 보면 쓰지 않는다 — 페이지마다 UPDATE 를 하지 않게
+SEEN1="$(psql_one "SELECT max(seen_at)::text AS x FROM site_online WHERE user_id IS NULL")"
+visit "OnlineGuestB/1.0 Mozilla" home
+settle
+[[ -n "$SEEN1" ]] && check "30초 안에 같은 자리면 기록을 고치지 않는다" \
+  "$(psql_one "SELECT max(seen_at)::text AS x FROM site_online WHERE user_id IS NULL")" "$SEEN1" || bad "마지막 접속 시각을 읽지 못함"
+visit "OnlineGuestB/1.0 Mozilla" about
+settle
+check "자리를 옮기면 바로 고친다" "$(psql_one "SELECT count(*) FROM site_online WHERE path = '/about'")" "1"
+check "IP 는 남기지 않는다 (해시 키만)" \
+  "$(psql_one "SELECT count(*) FROM information_schema.columns WHERE table_name='site_online' AND column_name ILIKE '%ip%'")" "0"
+printf '{"name":"brick-site/online","props":{}}' > "$TMP/on-blk.json"
+BLK="$(curl -s -X POST "$API/api/blocks/render" -H 'content-type: application/json' --data-binary "@$TMP/on-blk.json")"
+contains "블록 — 현재 접속자 3명" "$BLK" "현재 접속자 3명"
+absent "블록도 이름은 감춘다" "$BLK" "접속회원"
+printf '{"countVisits":true,"onlineMinutes":10,"onlineShowNames":true}' > "$TMP/on-names.json"
+curl -s -o /dev/null -b "$CK" -X PUT "$ST/admin/settings" -H 'content-type: application/json' --data-binary "@$TMP/on-names.json"
+contains "설정에서 켜면 공개 응답에 이름" "$(curl -s "$ST/online")" "접속회원"
+contains "블록에도 이름" "$(curl -s -X POST "$API/api/blocks/render" -H 'content-type: application/json' --data-binary "@$TMP/on-blk.json")" "접속회원"
+printf '{"name":"brick-site/online","props":{"showNames":false}}' > "$TMP/on-blk2.json"
+absent "블록 속성으로 끌 수 있다" "$(curl -s -X POST "$API/api/blocks/render" -H 'content-type: application/json' --data-binary "@$TMP/on-blk2.json")" "접속회원"
+check "운영자 목록은 운영자만" "$(code "$ST/admin/online")" "403"
+AL="$(curl -s -b "$CK" "$ST/admin/online")"
+check "운영자 목록 — 기기마다 한 줄 (회원 2 · 손님 2)" "$(echo "$AL" | jq_get "['total']")" "4"
+contains "운영자 목록에는 보는 곳이 있다" "$AL" '"/about"'
+contains "손님은 이름 없이" "$AL" '"who":"손님"'
+absent "이메일은 싣지 않는다 (회원 목록의 재확인을 돌아가지 않게)" "$AL" "online@site.test"
+contains "대시보드 카드" "$(curl -s -b "$CK" "$API/api/admin/dashboard")" "현재 접속자"
+# 창이 지나면 빠진다
+psql_one "UPDATE site_online SET seen_at = now() - interval '11 minutes' WHERE user_id IS NULL" >/dev/null
+check "창(10분)이 지나면 접속자가 아니다" "$(curl -s "$ST/online" | jq_get "['guests']")" "0"
+# 탈퇴 — 회원 행은 지우지 않고 익명으로 바꾸므로 외래키가 돌지 않는다. 파기 함수가 지워야 한다
+printf '{"password":"memberpass1"}' > "$TMP/on-wd.json"
+curl -s -o /dev/null -b "$OM" -X POST "$API/api/me/withdraw" -H 'content-type: application/json' --data-binary "@$TMP/on-wd.json"
+check "탈퇴하면 현재 접속 기록을 지운다" \
+  "$(psql_one "SELECT count(*) FROM site_online o JOIN users u ON u.id = o.user_id WHERE u.withdrawn_at IS NOT NULL")" "0"
+absent "탈퇴 직후 접속자 이름에 나오지 않는다" "$(curl -s "$ST/online")" "접속회원"
+curl -s -o /dev/null -b "$CK" -X PUT "$ST/admin/settings" -H 'content-type: application/json' --data-binary "@$TMP/on-set.json"
+
+echo
 echo "── 점검 모드 (복원·판올림 동안 손님을 들이지 않는다)"
 #
 # 운영 문서가 복원 절차에서 "가능하면 점검 모드로 돌리거나" 라고 안내하는데

@@ -72,5 +72,32 @@ export const SITE_SETTINGS_RESOURCE: AdminResource = {
       help: "기본은 세지 않습니다 — 자기 사이트를 자기가 새로고침하는 것까지 통계에 들어갑니다." },
     { name: "keepDailyDays", label: "일별 합계 보관 기간(일)", type: "number",
       help: "0 이면 무기한 보관합니다." },
+    { name: "onlineMinutes", label: "현재 접속자로 보는 시간(분)", type: "number",
+      help: "이 시간 안에 페이지를 본 사람을 '접속 중' 으로 셉니다(1~60, 기본 10 — 그누보드와 같습니다). 방문자 집계를 끄면 현재 접속자도 기록하지 않습니다." },
+    { name: "onlineShowNames", label: "현재 접속자 블록에 회원 이름을 보여 준다", type: "boolean",
+      help: "끄면 숫자만 보입니다. 누가 지금 들어와 있는지는 그 회원의 정보라 기본은 꺼져 있습니다. 어느 페이지를 보고 있는지는 켜도 공개하지 않습니다(운영자 화면에만)." },
+  ],
+};
+
+/**
+ * 현재 접속자 — 운영자 화면. 읽기만 한다(고칠 것이 없다).
+ *
+ * IP 를 보여 주지 않는다 — 그누보드는 접속자 IP 를 관리자에게 보여 주지만 Brick 은 애초에 남기지 않는다(방문 집계와 같은 소금 해시).
+ * 이메일도 싣지 않는다 — 회원 목록은 비밀번호를 다시 확인해야 이메일을 보여 주는데, 이 목록이 그 문을 돌아가면 안 된다.
+ */
+export const ONLINE_RESOURCE: AdminResource = {
+  name: "online",
+  section: "settings",
+  title: "현재 접속자",
+  itemLabel: "접속자",
+  basePath: "/admin/online",
+  order: 91,
+  description: "최근 몇 분 안에 페이지를 본 사람입니다(시간은 '방문자 집계 설정' 에서). 손님은 이름 없이, 기기마다 한 줄입니다.",
+  can: { create: false, update: false, delete: false },
+  fields: [
+    { name: "who", label: "누구", type: "text", inList: true },
+    { name: "path", label: "보는 곳", type: "text", inList: true },
+    { name: "device", label: "기기", type: "text", inList: true },
+    { name: "seen_at", label: "마지막으로 본 때", type: "date", inList: true },
   ],
 };

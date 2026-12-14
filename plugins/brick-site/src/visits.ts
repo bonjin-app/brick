@@ -137,6 +137,8 @@ export async function recordVisit(
  */
 export async function pruneVisits(db: Db, keepDailyDays: number): Promise<void> {
   await db.execute(sql`DELETE FROM site_visits WHERE visit_day < ${TODAY}`);
+  // 현재 접속자 — 창은 길어야 한 시간이니 하루 지난 행은 쓸 일이 없다
+  await db.execute(sql`DELETE FROM site_online WHERE seen_at < now() - interval '1 day'`);
   if (keepDailyDays > 0) {
     await db.execute(sql`
       DELETE FROM site_visit_daily
@@ -195,4 +197,70 @@ export function localDayTag(): string {
   const d = new Date();
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+/* ── 현재 접속자 (그누보드 g5_login) ─────────────────────────── */
+
+/**
+ * 이 기기가 방금 다녀갔다고 적는다.
+ *
+ * 페이지마다 부르므로 쓰기를 줄인다 — 30초 안에 같은 자리·같은 사람으로 다시 오면 고치지 않는다
+ * (창은 분 단위라 30초는 보이지 않는다). 자리가 바뀌거나 로그인·로그아웃하면 바로 고친다.
+ */
+export async function touchOnline(
+  db: Db,
+  params: { salt: string; ip: string; userAgent: string; userId: string | null; path: string },
+): Promise<void> {
+  const key = visitorKey(params.salt, params.ip, params.userAgent);
+  const path = `/${String(params.path ?? "").replace(/^\/+/, "")}`.slice(0, 300);
+  await db.execute(sql`
+    INSERT INTO site_online (visitor_key, user_id, path, is_mobile, seen_at)
+    VALUES (${key}, ${params.userId}, ${path}, ${isMobileAgent(params.userAgent)}, now())
+    ON CONFLICT (visitor_key) DO UPDATE SET
+      user_id = excluded.user_id, path = excluded.path, is_mobile = excluded.is_mobile, seen_at = now()
+    WHERE site_online.seen_at < now() - interval '30 seconds'
+       OR site_online.path IS DISTINCT FROM excluded.path
+       OR site_online.user_id IS DISTINCT FROM excluded.user_id
+  `);
+}
+
+/** 창 안의 접속자 수 — 회원은 사람 수(한 사람이 폰·PC 둘로 들어와도 한 명), 손님은 기기 수 */
+export async function onlineCounts(db: Db, minutes: number): Promise<{ members: number; guests: number; total: number }> {
+  const { rows } = await db.execute(sql`
+    SELECT count(DISTINCT user_id) AS members,
+           count(*) FILTER (WHERE user_id IS NULL) AS guests
+    FROM site_online
+    WHERE seen_at >= now() - make_interval(mins => ${minutes})
+  `);
+  const members = Number(rows[0]?.members ?? 0);
+  const guests = Number(rows[0]?.guests ?? 0);
+  return { members, guests, total: members + guests };
+}
+
+/** 창 안의 회원 이름 — 최근에 다녀간 순, 사람마다 한 번. 활동 정지된 회원은 빼지 않는다(들어와 있는 것은 사실이다) */
+export async function onlineMemberNames(db: Db, minutes: number, limit = 50): Promise<string[]> {
+  const { rows } = await db.execute(sql`
+    SELECT u.display_name AS name, max(o.seen_at) AS seen
+    FROM site_online o JOIN users u ON u.id = o.user_id
+    WHERE o.seen_at >= now() - make_interval(mins => ${minutes})
+    GROUP BY u.id, u.display_name
+    ORDER BY seen DESC
+    LIMIT ${limit}
+  `);
+  return rows.map((r) => String(r.name ?? ""));
+}
+
+/** 운영자용 목록 — 누가(손님은 이름 없이) 어느 자리에 언제. IP 는 애초에 없다 */
+export async function onlineList(db: Db, minutes: number, page: number, size = 50) {
+  const { rows } = await db.execute(sql`
+    SELECT o.visitor_key AS id, coalesce(u.display_name, '') AS name, o.path, o.is_mobile, o.seen_at
+    FROM site_online o LEFT JOIN users u ON u.id = o.user_id
+    WHERE o.seen_at >= now() - make_interval(mins => ${minutes})
+    ORDER BY o.seen_at DESC
+    LIMIT ${size} OFFSET ${(page - 1) * size}
+  `);
+  const { rows: cnt } = await db.execute(sql`
+    SELECT count(*) AS n FROM site_online WHERE seen_at >= now() - make_interval(mins => ${minutes})
+  `);
+  return { rows, total: Number(cnt[0]?.n ?? 0) };
 }

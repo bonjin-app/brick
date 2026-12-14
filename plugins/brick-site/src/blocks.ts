@@ -2,7 +2,8 @@ import { sql } from "drizzle-orm";
 import type { PluginContext } from "@brick/plugin-sdk";
 import { escapeHtml, type Db } from "./types.js";
 import { countView, livePopups } from "./popups.js";
-import { visitStats } from "./visits.js";
+import { onlineCounts, onlineMemberNames, visitStats } from "./visits.js";
+import { DEFAULT_SETTINGS, clampOnlineMinutes, type SiteSettings } from "./types.js";
 import { bindI18n, t } from "./i18n.js";
 
 /**
@@ -51,6 +52,30 @@ export function registerSiteBlocks(ctx: PluginContext, db: Db): void {
       return `<p class="brick-visit-inline">${rows
         .map((r) => `<span>${r.label} <b>${r.value}</b></span>`)
         .join("")}</p>${VISIT_CSS}`;
+    },
+  });
+
+  // ── 현재 접속자 (그누보드 "현재접속자" — bbs/current_connect.php) ──────
+  ctx.registerBlock({
+    name: "online",
+    displayName: "현재 접속자",
+    propsSchema: {
+      type: "object",
+      properties: {
+        showNames: { type: "boolean", title: "회원 이름 보이기 (설정에서 허용했을 때만)", default: true },
+      },
+    },
+    render: async (props) => {
+      const s: SiteSettings = { ...DEFAULT_SETTINGS, ...((await ctx.settings.get<Partial<SiteSettings>>("settings")) ?? {}) };
+      const minutes = clampOnlineMinutes(s.onlineMinutes);
+      const c = await onlineCounts(db, minutes);
+      const n = (v: number) => v.toLocaleString(ctx.locale === "en" ? "en-US" : "ko-KR");
+      // 이름은 운영자가 설정에서 켰을 때만 — 블록 속성만으로는 켤 수 없다(페이지를 꾸미는 사람과 개인정보를 정하는 사람이 다를 수 있다)
+      const names = s.onlineShowNames && props.showNames !== false ? await onlineMemberNames(db, minutes) : [];
+      return `<div class="brick-online">
+  <p class="brick-online-count">${escapeHtml(ctx.t("online.count", { n: n(c.total) }))} <span>${escapeHtml(ctx.t("online.sub", { members: n(c.members), guests: n(c.guests) }))}</span></p>
+  ${names.length ? `<ul class="brick-online-names">${names.map((x) => `<li>${escapeHtml(x)}</li>`).join("")}</ul>` : ""}
+</div>${VISIT_CSS}`;
     },
   });
 
@@ -109,6 +134,10 @@ const VISIT_CSS = `
 .brick-visit-box>div:last-child{border-right:0}
 .brick-visit-box dt{font-size:12px;color:var(--color-muted, #6c6c7a)}
 .brick-visit-box dd{margin:4px 0 0;font-size:18px;font-weight:700}
+.brick-online{font-size:13px;color:var(--color-muted, #6c6c7a)}
+.brick-online-count{margin:0}
+.brick-online-count b{color:inherit}
+.brick-online-names{display:flex;flex-wrap:wrap;gap:4px 10px;list-style:none;margin:6px 0 0;padding:0;color:var(--color-text, inherit)}
 .brick-banners{display:grid;gap:12px;margin:16px 0}
 .brick-banner-item{display:block;text-decoration:none;color:inherit;border-radius:var(--radius-lg, 10px);overflow:hidden}
 .brick-banner-item img{width:100%;height:auto;display:block}

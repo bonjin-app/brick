@@ -2,5 +2,7 @@
   "dash.yesterday": "어제 {n}명",
   "popup.close": "닫기",
   "popup.hideDays": "{n}일 동안 보지 않기",
-  "popup.more": "자세히 보기"
+  "popup.more": "자세히 보기",
+  "online.count": "현재 접속자 {n}명",
+  "online.sub": "(회원 {members} · 손님 {guests})"
 }

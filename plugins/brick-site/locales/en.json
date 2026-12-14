@@ -65,5 +65,22 @@
   "어제": "Yesterday",
   "전체": "All time",
   "최고": "Peak",
-  "방문 기록": "Visit records"
+  "방문 기록": "Visit records",
+  "online.count": "{n} online now",
+  "online.sub": "({members} members · {guests} guests)",
+  "손님": "Guest",
+  "모바일": "Mobile",
+  "PC": "Desktop",
+  "현재 접속자": "Online now",
+  "접속자": "Visitor",
+  "누구": "Who",
+  "보는 곳": "Viewing",
+  "기기": "Device",
+  "마지막으로 본 때": "Last seen",
+  "최근 몇 분 안에 페이지를 본 사람입니다(시간은 '방문자 집계 설정' 에서). 손님은 이름 없이, 기기마다 한 줄입니다.": "People who viewed a page in the last few minutes (set the window under Visitor stats settings). Guests appear without a name, one row per device.",
+  "현재 접속자로 보는 시간(분)": "Online window (minutes)",
+  "이 시간 안에 페이지를 본 사람을 '접속 중' 으로 셉니다(1~60, 기본 10 — 그누보드와 같습니다). 방문자 집계를 끄면 현재 접속자도 기록하지 않습니다.": "People who viewed a page within this many minutes count as online (1–60, default 10, same as gnuboard). Turning off visitor stats also stops recording who is online.",
+  "현재 접속자 블록에 회원 이름을 보여 준다": "Show member names in the Online now block",
+  "끄면 숫자만 보입니다. 누가 지금 들어와 있는지는 그 회원의 정보라 기본은 꺼져 있습니다. 어느 페이지를 보고 있는지는 켜도 공개하지 않습니다(운영자 화면에만).": "When off, only counts are shown. Who is online right now is that member's information, so it is off by default. Which page they are viewing is never public (managers only).",
+  "회원 이름 보이기 (설정에서 허용했을 때만)": "Show member names (only if allowed in settings)"
 }

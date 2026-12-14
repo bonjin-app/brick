@@ -1,11 +1,14 @@
 import { definePlugin } from "@brick/plugin-sdk";
 import { sql } from "drizzle-orm";
-import { DEFAULT_SETTINGS, SiteError, type Db, type SiteSettings } from "./types.js";
+import { DEFAULT_SETTINGS, SiteError, clampOnlineMinutes, type Db, type SiteSettings } from "./types.js";
 import {
   countClick, countView, createPopup, livePopups, updatePopup,
 } from "./popups.js";
-import { localDayTag, pruneVisits, recordVisit, todayReferers, visitStats, visitorSalt } from "./visits.js";
-import { POPUP_RESOURCE, SITE_SETTINGS_RESOURCE } from "./admin-resources.js";
+import {
+  localDayTag, onlineCounts, onlineList, onlineMemberNames, pruneVisits, recordVisit, todayReferers, touchOnline,
+  visitStats, visitorSalt,
+} from "./visits.js";
+import { ONLINE_RESOURCE, POPUP_RESOURCE, SITE_SETTINGS_RESOURCE } from "./admin-resources.js";
 import { registerSiteBlocks } from "./blocks.js";
 
 /**
@@ -69,6 +72,11 @@ export default definePlugin(async (ctx) => {
     const ua = String(p.userAgent ?? "");
     if (!ua || /bot|crawl|spider|slurp|curl|wget|headless|monitor|uptime/i.test(ua)) return;
 
+    // 현재 접속자 — 운영자도 들어와 있는 사람이다(그누보드도 보여 준다). "운영자 방문도 센다" 는 방문 통계만의 설정이다
+    await touchOnline(db, {
+      salt: await salt(), ip: String(p.ip ?? ""), userAgent: ua, userId: p.userId ?? null, path,
+    });
+
     if (!s.countAdmins && p.userId) {
       const { rows } = await db.execute(sql`
         SELECT role FROM users WHERE id = ${p.userId}::uuid LIMIT 1
@@ -97,6 +105,34 @@ export default definePlugin(async (ctx) => {
     const s = await visitStats(db);
     // 공개 응답에는 요약만 낸다. 일별 추이는 운영 정보이므로 관리자만 본다.
     return { today: s.today, yesterday: s.yesterday, total: s.total, best: s.best };
+  });
+
+  /**
+   * 현재 접속자 — 공개. 숫자는 누구에게나, 회원 이름은 운영자가 켰을 때만(누가 지금 들어와 있는지는 그 사람의 정보다).
+   * 어느 자리를 보고 있는지는 내지 않는다 — 그것은 운영자 목록(/admin/online)에만 있다.
+   */
+  ctx.registerRoute("GET", "/online", async () => {
+    const s = await settings();
+    const minutes = clampOnlineMinutes(s.onlineMinutes);
+    const c = await onlineCounts(db, minutes);
+    return { minutes, ...c, ...(s.onlineShowNames ? { names: await onlineMemberNames(db, minutes) } : {}) };
+  });
+
+  ctx.registerRoute("GET", "/admin/online", async (req) => {
+    requireAdmin(req);
+    const minutes = clampOnlineMinutes((await settings()).onlineMinutes);
+    const page = Math.max(1, Math.floor(Number(req.query.page ?? 1)) || 1);
+    const { rows, total } = await onlineList(db, minutes, page);
+    return {
+      items: rows.map((r) => ({
+        ...r,
+        who: r.name ? String(r.name) : ctx.t("손님"),
+        device: r.is_mobile ? ctx.t("모바일") : ctx.t("PC"),
+      })),
+      total,
+      page,
+      pageSize: 50,
+    };
   });
 
   ctx.registerRoute("GET", "/admin/visits", async (req) => {
@@ -190,6 +226,8 @@ export default definePlugin(async (ctx) => {
       countVisits: b.countVisits !== false,
       countAdmins: b.countAdmins === true,
       keepDailyDays: Math.min(3650, Math.max(0, Math.floor(Number(b.keepDailyDays ?? 0)) || 0)),
+      onlineMinutes: clampOnlineMinutes(b.onlineMinutes ?? DEFAULT_SETTINGS.onlineMinutes),
+      onlineShowNames: b.onlineShowNames === true,
     };
     await ctx.settings.set("settings", next);
     return next;
@@ -215,12 +253,19 @@ export default definePlugin(async (ctx) => {
         WHERE user_id = ${userId}::uuid
         RETURNING id
       `);
-      return rows.length ? [`방문 기록 ${rows.length}건에서 회원 연결 해제`] : [];
+      // 현재 접속자 — 탈퇴는 회원 행을 지우지 않고 익명으로 바꾸므로 외래키(ON DELETE CASCADE)가 돌지 않는다.
+      // 남겨 두면 탈퇴 직후 몇 분 동안 바뀐 이름으로 "접속 중" 에 나온다
+      const { rows: online } = await tx.execute(sql`
+        DELETE FROM site_online WHERE user_id = ${userId}::uuid RETURNING visitor_key
+      `);
+      const done = rows.length ? [`방문 기록 ${rows.length}건에서 회원 연결 해제`] : [];
+      return online.length ? [...done, `현재 접속 기록 ${online.length}건 삭제`] : done;
     },
   });
 
   ctx.registerAdminResource(POPUP_RESOURCE);
   ctx.registerAdminResource(SITE_SETTINGS_RESOURCE);
+  ctx.registerAdminResource(ONLINE_RESOURCE);
   registerSiteBlocks(ctx, db);
 
   // 대시보드 — 그누보드 관리자 첫 화면의 "오늘 방문자"
@@ -230,6 +275,16 @@ export default definePlugin(async (ctx) => {
     load: async () => {
       const s = await visitStats(db);
       return { value: s.today, sub: ctx.t("dash.yesterday", { n: s.yesterday }) };
+    },
+  });
+
+  // 대시보드 — 지금 들어와 있는 사람 (그누보드 관리자 화면의 현재 접속자)
+  ctx.registerDashboardCard({
+    title: "현재 접속자",
+    order: 11,
+    load: async () => {
+      const c = await onlineCounts(db, clampOnlineMinutes((await settings()).onlineMinutes));
+      return { value: c.total, sub: ctx.t("online.sub", { members: c.members, guests: c.guests }) };
     },
   });
 
