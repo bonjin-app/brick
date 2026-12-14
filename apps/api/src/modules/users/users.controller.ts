@@ -9,6 +9,7 @@ import type { FastifyReply, FastifyRequest } from "fastify";
 import { IdentityService, SIGNUP_COOKIE, signupCookie } from "../identity/identity.service.js";
 import type { BrickDb } from "@brick/database";
 import { siteSettings, users } from "@brick/database";
+import { registerLevel } from "./register-level.js";
 import type { HookBus } from "@brick/core";
 import { AdminGuard, AuthGuard } from "../auth/auth.guard.js";
 import { AuthService } from "../auth/auth.service.js";
@@ -151,6 +152,7 @@ export class UsersController {
 
     const id = uuidv7();
     const passwordHash = await argon2.hash(body.password);
+    const level = await registerLevel(this.db);
 
     // 계정 생성과 동의 기록은 한 트랜잭션이다.
     // 나뉘면 "동의 없이 만들어진 계정"이 남을 수 있고, 그건 위법 상태다.
@@ -163,6 +165,7 @@ export class UsersController {
           passwordHash,
           displayName,
           role: "member",
+          level,
         });
         const consent = await this.agreements.recordForUser(tx as unknown as BrickDb, {
           userId: id,

@@ -3,7 +3,7 @@ import { sql } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 import {
   BoardError, asListStyle, effectiveReadRole, escapeHtml, extraFieldsOf, hasRole,
-  parseExtraFields, pgArray, pickExtraValues, rankOf, boardAllows, type BoardRow, type Db, type SessionUser,
+  parseExtraFields, pgArray, pickExtraValues, rankOf, boardAllows, MEMBER_LEVEL, type BoardRow, type Db, type SessionUser,
   PUBLIC_POST_SQL,
 } from "./types.js";
 import { t } from "./i18n.js";
@@ -872,7 +872,7 @@ ${items}
         categories: Array.isArray(r.categories) ? (r.categories as string[]).join(", ") : "",
         // 여분 필드는 한 줄에 하나 — 이름에 쉼표가 들어가는 일이 흔하다
         extra_fields: extraFieldsOf(r).map((f) => f.label).join("\n"),
-        // 레벨 칸은 선택지(문자열 "3")와 맞춘다 — 숫자 3 으로 보내면 화면이 "제한 없음" 으로 보이고, 그대로 저장하면 지워진다
+        // 레벨 칸은 선택지(문자열 "3")와 맞춘다 — 숫자 3 으로 보내면 화면이 "모든 회원" 으로 보이고, 그대로 저장하면 지워진다
         ...Object.fromEntries(["read_level", "write_level", "comment_level", "download_level"]
           .map((k) => [k, r[k] === null || r[k] === undefined ? "" : String(r[k])])),
       })),
@@ -1391,8 +1391,9 @@ ${items}
             WHEN 'manager' THEN 2 WHEN 'admin' THEN 3 ELSE 3
           END <= ${rank}
       AND b.is_visible = true
-      -- 회원 레벨(그누보드 bo_read_level) — 실효 읽기 권한이 "회원" 일 때만 뜻이 있다(actLevel 과 같은 규칙). 운영진은 통과
-      AND (b.read_level IS NULL OR ${rank} >= 2 OR ${level} >= b.read_level
+      -- 회원 레벨(그누보드 bo_read_level) — 실효 읽기 권한이 "회원" 일 때만 뜻이 있다(actLevel 과 같은 규칙: 비운 칸은 레벨 2,
+      -- 가입 레벨 1 회원은 회원 게시판을 못 읽는다). 운영진은 통과
+      AND (${rank} >= 2 OR ${level} >= coalesce(b.read_level, ${MEMBER_LEVEL})
            OR (b.read_role = 'guest' AND coalesce(g.read_role, 'guest') = 'guest'))
       -- 본인인증을 요구하는 게시판은 검색 결과에 내지 않는다(확인은 게시판에 들어가서) — 운영진은 본다
       AND (b.cert_required = '' OR ${rank} >= 2)

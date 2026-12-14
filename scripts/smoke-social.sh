@@ -170,6 +170,8 @@ print(json.loads(base64.urlsafe_b64decode(p))['r'])
 check "//로 시작하는 next는 /로 접힘" "$STATE_EVIL" "/"
 
 echo "── 첫 로그인 (계정 자동 생성)"
+# 가입 레벨은 이메일 가입과 같아야 한다 — 소셜이 "가입 승인(레벨 1)" 을 건너뛰는 길이 되면 안 된다
+check "가입 레벨을 1 로 (가입 승인 운영)" "$(code -b "$CK" -X PUT "$API/api/settings" -H 'content-type: application/json' -d '{"member.register_level":"1"}')" "200"
 set_profile '{"sub":"sso-1","email":"first@sso.test","email_verified":true,"name":"첫 사용자"}'
 # 브라우저처럼 동작한다: 쿠키 항아리를 공유하며 리다이렉트를 따라간다
 U1="$TMP/u1.txt"
@@ -180,6 +182,9 @@ ME="$(curl -s -b "$U1" "$API/api/auth/me")"
 contains "로그인 상태 확인" "$ME" "first@sso.test"
 contains "표시 이름 반영" "$ME" "첫 사용자"
 check "회원이 1명 생성됨" "$(psql_one "SELECT count(*) FROM users WHERE email='first@sso.test'")" "1"
+check "소셜 가입도 가입 레벨(1)로 만들어진다" "$(psql_one "SELECT level FROM users WHERE email='first@sso.test'")" "1"
+curl -s -o /dev/null -b "$CK" -X PUT "$API/api/settings" -H 'content-type: application/json' -d '{"member.register_level":"2"}'
+
 check "신원이 연결됨" \
   "$(psql_one "SELECT count(*) FROM user_identities WHERE provider='oidc' AND provider_uid='sso-1'")" "1"
 check "소셜 전용 계정은 비밀번호 로그인 불가 표시" \

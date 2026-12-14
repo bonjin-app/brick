@@ -9,6 +9,7 @@ import type { BrickDb } from "@brick/database";
 import type { MailProvider } from "@brick/core";
 import { CORE_CATALOGS, makeTranslator } from "@brick/core";
 import { siteSettings, users } from "@brick/database";
+import { registerLevel } from "../users/register-level.js";
 import { DB, ENV, MAIL } from "../../runtime.module.js";
 import type { BrickEnv } from "../../config/env.js";
 import { OAUTH_PROVIDERS, providerDef, type OAuthProfile } from "./oauth.providers.js";
@@ -315,6 +316,8 @@ export class OAuthService {
     // 소셜 전용 계정에도 쓸 수 없는 무작위 비밀번호를 넣는다 — NULL을 허용하면
     // "비밀번호 없는 계정"이라는 상태가 인증 코드 전체에 퍼진다
     const unusable = await argon2.hash(randomBytes(32).toString("base64url"));
+    // 가입 레벨은 이메일 가입과 같다 — 소셜로 가입하면 승인(가입 레벨 1)을 건너뛰는 길이 되면 안 된다
+    const level = await registerLevel(this.db);
 
     await this.db.transaction(async (tx) => {
       await tx.insert(users).values({
@@ -323,6 +326,7 @@ export class OAuthService {
         passwordHash: unusable,
         displayName: (profile.displayName ?? "회원").slice(0, 100),
         role: "member",
+        level,
         emailVerifiedAt: profile.emailVerified ? new Date() : null,
       });
       await tx.execute(sql`

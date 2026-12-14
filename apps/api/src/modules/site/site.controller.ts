@@ -32,6 +32,7 @@ import {
 } from "./business-info.js";
 import { msg } from "../../common/localized-error.js";
 import { PluginLoaderService } from "../plugins/plugin-loader.service.js";
+import { REGISTER_LEVEL_KEY, parseRegisterLevel } from "../users/register-level.js";
 
 interface MenuItem {
   label: string;
@@ -76,6 +77,8 @@ const EDITABLE_SETTINGS: Record<string, "string" | "boolean"> = {
   // 닉네임(표시 이름) 변경 주기(일). "0" 이면 제한 없음. 그누보드의 닉네임 변경 제한 —
   // 이름을 자주 바꿔 글의 책임을 흐리는 것을 막는다. 숫자 검증은 읽는 쪽(users.controller)이 한다.
   "member.nick_change_days": "string",
+  // 가입 레벨(1~9, 기본 2) — 그누보드 cf_register_level. 1 로 받으면 운영자가 2 로 올릴 때까지 회원 게시판을 못 읽는다("가입 승인")
+  "member.register_level": "string",
   // 한 사람 한 계정 — 본인인증(CI)이 같은 사람이 두 번째 계정에서 인증하지 못하게 한다.
   // 인증 자체를 강제하지는 않는다(성인 상품·게시판이 필요할 때 요구한다)
   "member.one_person_one_account": "boolean",
@@ -225,6 +228,10 @@ export class SiteController {
       // CSP 는 세 가지 값만 받는다 — 오타로 정책이 조용히 꺼지는 일이 없게
       if (key === "security.csp" && !["on", "report-only", "off"].includes(String(value))) {
         throw new BadRequestException("콘텐츠 보안 정책은 on · report-only · off 중 하나여야 합니다.");
+      }
+
+      if (key === REGISTER_LEVEL_KEY && parseRegisterLevel(value) === null) {
+        throw new BadRequestException("가입 레벨은 1부터 9까지입니다.");
       }
 
       // 띠배너 링크도 같은 규칙 — javascript: 로 사이트 전체에 스크립트를 심을 수 있으면 안 된다

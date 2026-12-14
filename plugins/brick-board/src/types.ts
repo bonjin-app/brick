@@ -103,10 +103,15 @@ type ActRow = { [K in `${BoardAct}_role`]?: unknown } & { [K in `${BoardAct}_lev
 /**
  * 그 행동에 필요한 회원 레벨 — 권한이 "회원" 일 때만(비회원 허용이면 레벨이 뜻이 없고, 운영자 전용이면 운영자는 레벨과 상관없다).
  * 읽기는 그룹과 합친 실효 권한(loadBoard 의 read_role)으로 본다.
+ *
+ * "회원" 은 **레벨 2 이상**이다(그누보드와 같다) — 가입 레벨을 1 로 두는 "가입 승인" 운영에서, 운영자가 2 로 올리기 전의
+ * 회원은 비회원처럼 회원 게시판을 열지 못한다. 레벨 칸을 비운 게시판이 그 2 다.
  */
+export const MEMBER_LEVEL = 2;
 export function actLevel(board: ActRow, act: BoardAct): number | null {
+  if (String(board[`${act}_role`] ?? "") !== "member") return null;
   const level = Number(board[`${act}_level`] ?? 0) || 0;
-  return String(board[`${act}_role`] ?? "") === "member" && level > 1 ? level : null;
+  return Math.max(MEMBER_LEVEL, level);
 }
 
 /**

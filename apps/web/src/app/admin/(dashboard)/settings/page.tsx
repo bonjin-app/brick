@@ -137,11 +137,19 @@ export default function AdminSettingsPage() {
       </Card>
 
       <Card id="members" title={t("settings.members")} desc={t("settings.membersDesc")}
-        keys={["site.registration_open", "member.nick_change_days", "member.one_person_one_account", "member.identity_required", "member.identity_at_signup", "moderation.denied_names", "moderation.denied_email_domains"]}>
+        keys={["site.registration_open", "member.register_level", "member.nick_change_days", "member.one_person_one_account", "member.identity_required", "member.identity_at_signup", "moderation.denied_names", "moderation.denied_email_domains"]}>
         <Check k="site.registration_open" label={t("settings.regOpen")} fallback />
         <Check k="member.one_person_one_account" label={t("settings.onePerson")} hint={t("settings.onePersonHint")} />
         <Check k="member.identity_required" label={t("settings.identityRequired")} hint={t("settings.identityRequiredHint")} />
         <Check k="member.identity_at_signup" label={t("settings.identitySignup")} hint={t("settings.identitySignupHint")} />
+        <Field label={t("settings.registerLevel")} hint={t("settings.registerLevelHint")}>
+          <select style={{ display: "block", marginTop: 6 }} value={str("member.register_level", "2")}
+            onChange={(e) => set("member.register_level", e.target.value)}>
+            {["1", "2", "3", "4", "5", "6", "7", "8", "9"].map((n) => (
+              <option key={n} value={n}>{t("users.levelN", { n })}</option>
+            ))}
+          </select>
+        </Field>
         <Field label={t("settings.nickDays")} hint={t("settings.nickDaysHint")}>
           <input style={{ ...input, width: 120 }} inputMode="numeric" value={str("member.nick_change_days", "0")}
             onChange={(e) => set("member.nick_change_days", e.target.value.replace(/[^0-9]/g, ""))} />

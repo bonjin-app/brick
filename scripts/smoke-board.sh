@@ -997,6 +997,35 @@ check "관리 회원 목록에 레벨이 보인다" "$(psql_q "SELECT level FROM
 # 끝 — 뒤 절이 기본 레벨을 전제할 수 있다
 curl -s -o /dev/null -b "$ADMIN" -X PUT "$API/api/users/$MEMBER_ID" -H 'content-type: application/json' -d '{"level":2}'
 
+echo "── 가입 레벨 (그누보드 cf_register_level) — 가입 승인 운영"
+check "가입 레벨은 1~9 (10 은 거절)" "$(code -b "$ADMIN" -X PUT "$API/api/settings" -H 'content-type: application/json' -d '{"member.register_level":"10"}')" "400"
+check "숫자가 아니면 거절" "$(code -b "$ADMIN" -X PUT "$API/api/settings" -H 'content-type: application/json' -d '{"member.register_level":"abc"}')" "400"
+check "가입 레벨을 1 로" "$(code -b "$ADMIN" -X PUT "$API/api/settings" -H 'content-type: application/json' -d '{"member.register_level":"1"}')" "200"
+printf '{"email":"newbie@bd.test","password":"memberpass1","agreements":{"terms":true,"privacy":true},"displayName":"새내기"}' > "$TMP/reg-nb.json"
+jpost "$API/api/register" "$TMP/reg-nb.json" >/dev/null
+check "새 회원은 레벨 1 로 만들어진다" "$(psql_q "SELECT level FROM users WHERE email='newbie@bd.test'")" "1"
+printf '{"email":"newbie@bd.test","password":"memberpass1"}' > "$TMP/l-nb.json"
+NEWBIE="$TMP/newbie.txt"
+curl -s -c "$NEWBIE" -X POST "$API/api/auth/login" -H 'content-type: application/json' --data-binary "@$TMP/l-nb.json" >/dev/null
+# 레벨 칸을 비운 회원 게시판 — "모든 회원" 은 레벨 2 이상이다(그누보드와 같다)
+curl -s -o /dev/null -b "$ADMIN" -X POST "$BD/admin/boards" -H 'content-type: application/json' \
+  -d '{"slug":"lvmem","title":"회원 게시판","read_role":"member","write_role":"member","comment_role":"member","download_role":"member","write_interval":0}'
+NBP="$(curl -s -b "$ADMIN" -X POST "$BD/boards/lvmem/posts" -H 'content-type: application/json' -d '{"title":"회원공지 Nbq4","content":"<p>회원만</p>"}' | python3 -c "import sys,json;print(json.load(sys.stdin).get('id',''))")"
+R="$(curl -s -b "$NEWBIE" -w ' %{http_code}' "$BD/boards/lvmem/posts")"
+[[ "$R" == *" 403" && "$R" == *"레벨 2"* ]] && ok "승인 전(레벨 1) 회원은 회원 게시판을 열지 못하고, 레벨 2 가 필요하다고 듣는다" || bad "레벨 1 회원 읽기 (${R:0:200})"
+check "글 하나도 열리지 않는다" "$(code -b "$NEWBIE" "$BD/posts/$NBP")" "403"
+check "게시판 목록에서 감춘다" "$(curl -s -b "$NEWBIE" "$BD/boards" | python3 -c "import sys,json;print(any(b['slug']=='lvmem' for b in json.load(sys.stdin)))")" "False"
+check "통합검색에 나오지 않는다" "$(curl -s -b "$NEWBIE" -G "$API/api/search" --data-urlencode "q=Nbq4" | grep -c "회원공지")" "0"
+check "레벨 2 회원은 연다 (대조)" "$(code -b "$WRITER" "$BD/posts/$NBP")" "200"
+NB_ID="$(psql_q "SELECT id FROM users WHERE email='newbie@bd.test'")"
+curl -s -o /dev/null -b "$ADMIN" -X PUT "$API/api/users/$NB_ID" -H 'content-type: application/json' -d '{"level":2}'
+check "운영자가 2 로 올리면 (승인) 연다" "$(code -b "$NEWBIE" "$BD/posts/$NBP")" "200"
+check "통합검색에도 나온다" "$(curl -s -b "$NEWBIE" -G "$API/api/search" --data-urlencode "q=Nbq4" | grep -c "회원공지")" "1"
+curl -s -o /dev/null -b "$ADMIN" -X PUT "$API/api/settings" -H 'content-type: application/json' -d '{"member.register_level":"2"}'
+printf '{"email":"plain@bd.test","password":"memberpass1","agreements":{"terms":true,"privacy":true},"displayName":"보통"}' > "$TMP/reg-pl.json"
+jpost "$API/api/register" "$TMP/reg-pl.json" >/dev/null
+check "가입 레벨을 2 로 되돌리면 새 회원은 2" "$(psql_q "SELECT level FROM users WHERE email='plain@bd.test'")" "2"
+
 echo "결과: ${PASS}개 통과, ${FAIL}개 실패"
 # 실측을 남긴다(설정됐을 때만) — README 의 표가 실제와 같은지 CI 가 대조한다.
 # 표의 숫자는 조용히 썩는다: 단언을 더해도 아무도 그 줄을 고치지 않는다.

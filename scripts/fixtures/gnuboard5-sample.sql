@@ -75,11 +75,12 @@ CREATE TABLE `g5_config` (
   `cf_company_tel` varchar(255) NOT NULL DEFAULT '',
   `cf_admin_email` varchar(255) NOT NULL DEFAULT '',
   `cf_privacy_officer` varchar(255) NOT NULL DEFAULT '',
+  `cf_register_level` tinyint(4) NOT NULL DEFAULT '2',
   PRIMARY KEY (`cf_title`)
 ) ENGINE=MyISAM DEFAULT CHARSET=utf8;
 
 INSERT INTO `g5_config` VALUES
-('옛 사이트','달빛상회','김대표','123-45-67890','제2020-서울강남-0001호','서울시 강남구 테헤란로 1','02-123-4567','admin@old.test','김보호');
+('옛 사이트','달빛상회','김대표','123-45-67890','제2020-서울강남-0001호','서울시 강남구 테헤란로 1','02-123-4567','admin@old.test','김보호',3);
 
 CREATE TABLE `g5_board_good` (
   `bg_id` int(11) NOT NULL AUTO_INCREMENT,

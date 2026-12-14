@@ -1,5 +1,6 @@
 import { BadRequestException, Inject, Injectable, Logger } from "@nestjs/common";
 import { sql } from "drizzle-orm";
+import { REGISTER_LEVEL_KEY } from "../users/register-level.js";
 import { uuidv7 } from "uuidv7";
 import type { BrickDb } from "@brick/database";
 import { DB } from "../../runtime.module.js";
@@ -368,7 +369,7 @@ export class MigrateService {
       ["group_member", "그룹 접근 회원 — 그누보드는 회원을 하나씩 지정하지만 Brick 의 그룹 권한은 등급으로 정합니다"],
       ["faq_master", "FAQ 분류 — FAQ 본문과 함께 수동 이전을 권합니다"],
       ["auth", "관리 권한 — 그누보드는 메뉴마다 권한을 주지만 Brick 은 역할(관리자·운영자)로 정합니다"],
-      ["config", "기본 설정 — 값의 뜻이 서로 달라 옮기면 틀린 설정이 됩니다 (사업자정보만 가져옵니다)"],
+      ["config", "기본 설정 — 값의 뜻이 서로 달라 옮기면 틀린 설정이 됩니다 (사업자정보와 가입 레벨만 가져옵니다)"],
       ["mail", "회원 메일 발송 이력 — 지난 발송 기록이고 이어받을 대상이 아닙니다"],
       /*
        * 메뉴는 옮기지 않는다.
@@ -502,6 +503,7 @@ export class MigrateService {
      */
     if (tables.has(`${prefix}config`)) {
       await this.importBusinessInfo(dump, tables, prefix, warnings);
+      await this.importRegisterLevel(dump, tables, prefix, warnings);
     }
 
     if (plan.points && tables.has(`${prefix}point`)) {
@@ -1113,6 +1115,37 @@ export class MigrateService {
       `사업자정보를 옛 설정에서 가져왔습니다(${Object.keys(value).length}개 항목). ` +
         "관리자 → 설정에서 확인하세요 — 법이 정한 표시 항목입니다.",
     );
+  }
+
+  /**
+   * 가입 레벨(`cf_register_level`) → `member.register_level`.
+   *
+   * 회원 레벨을 옮기면서 이것을 빠뜨리면, "가입 레벨 1 로 받고 운영자가 승인하며 2 로 올리는" 사이트가 이전 뒤
+   * 새로 가입한 사람을 바로 2 로 받는다 — 승인 없이 회원 게시판이 열린다. 이미 정해 두었으면 덮지 않는다.
+   */
+  private async importRegisterLevel(
+    dump: string,
+    tables: Map<string, DumpTable>,
+    prefix: string,
+    warnings: string[],
+  ): Promise<void> {
+    const [row] = readRows(dump, `${prefix}config`, tables);
+    if (!row || row.cf_register_level === undefined) return;
+    const raw = Math.floor(Number(row.cf_register_level));
+    if (!Number.isFinite(raw)) return;
+    const level = Math.min(9, Math.max(1, raw));
+    const { rows: cur } = await this.db.execute(sql`
+      SELECT 1 AS x FROM site_settings WHERE key = ${REGISTER_LEVEL_KEY} LIMIT 1
+    `);
+    if (cur.length) return;
+    await this.db.execute(sql`
+      INSERT INTO site_settings (key, value, updated_at)
+      VALUES (${REGISTER_LEVEL_KEY}, ${JSON.stringify(String(level))}::jsonb, now())
+      ON CONFLICT (key) DO NOTHING
+    `);
+    if (level !== 2) {
+      warnings.push(`가입 레벨을 옛 설정에서 가져왔습니다 — 새로 가입하는 회원은 레벨 ${level} 입니다(관리자 → 설정 → 회원).`);
+    }
   }
 
   /* ── 게시판 그룹 ─────────────────────────────────── */
