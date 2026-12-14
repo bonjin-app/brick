@@ -35,6 +35,10 @@ export default function AdminUsersPage() {
    */
   const [query, setQuery] = useState("");
   const [search, setSearch] = useState("");
+  // 레벨로 거르기와 여러 명 한꺼번에 — 가입 승인(레벨 1 → 2)은 "레벨 1 인 사람" 을 모아 한 번에 올린다
+  const [levelFilter, setLevelFilter] = useState("");
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [bulkLevel, setBulkLevel] = useState("2");
   /*
    * 운영자 권한 범위 — "이 운영자는 주문만". 운영자 줄의 버튼을 누르면 아래에 편집 칸이 열린다.
    * 역할이 세 단계뿐이라 주문 담당에게 상품 가격·쿠폰 권한까지 줘야 했던 것을 좁힌다.
@@ -63,7 +67,10 @@ export default function AdminUsersPage() {
     !Array.isArray(u.adminScopes) ? t("users.scopeAll") : t("users.scopeN", { n: u.adminScopes.length });
 
   const reload = useCallback(() => {
-    const qs = search ? `?q=${encodeURIComponent(search)}` : "";
+    const params = new URLSearchParams();
+    if (search) params.set("q", search);
+    if (levelFilter) params.set("level", levelFilter);
+    const qs = params.toString() ? `?${params}` : "";
     fetch(`/api/users${qs}`).then(async (r) => {
       const json = await r.json();
       if (r.status === 403 && json?.code === "reauth_required") {
@@ -72,8 +79,11 @@ export default function AdminUsersPage() {
       }
       setNeedReauth(false);
       setData(json);
+      // 보이지 않게 된 회원을 고른 채로 두지 않는다 — 거르기를 바꾼 뒤 "3명 선택" 이 화면에 없는 사람을 가리키면 안 된다
+      const visible = new Set<string>((json.items ?? []).map((u: UserRow) => u.id));
+      setPicked((prev) => new Set([...prev].filter((id) => visible.has(id))));
     });
-  }, [search]);
+  }, [search, levelFilter]);
   useEffect(reload, [reload]);
 
   async function submitReauth(e: React.FormEvent) {
@@ -128,6 +138,25 @@ export default function AdminUsersPage() {
     reload();
   }
 
+  async function applyBulkLevel() {
+    const res = await fetch("/api/users/bulk-level", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ ids: [...picked], level: Number(bulkLevel) }),
+    });
+    const json = await res.json();
+    setFailed(!res.ok);
+    setMessage(res.ok ? t("users.bulkDone", { n: json.changed }) : `${t("common.failPrefix")}${json.message}`);
+    if (res.ok) setPicked(new Set());
+    reload();
+  }
+  const allPicked = data.items.length > 0 && data.items.every((u) => picked.has(u.id));
+  const toggleUser = (id: string) => setPicked((prev) => {
+    const next = new Set(prev);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    return next;
+  });
+
   return (
     <div>
       <h1>{t("users.title")} <span style={{ color: "var(--color-muted)", fontSize: 16 }}>{t("users.countN", { n: data.total })}</span></h1>
@@ -156,7 +185,23 @@ export default function AdminUsersPage() {
           <button type="button" style={{ padding: "7px 14px", borderRadius: 6, cursor: "pointer" }}
             onClick={() => { setQuery(""); setSearch(""); }}>{t("x.searchClear")}</button>
         )}
+        <select value={levelFilter} aria-label={t("users.levelFilter")} onChange={(e) => setLevelFilter(e.target.value)}
+          style={{ padding: "7px 10px", borderRadius: 6 }}>
+          <option value="">{t("users.levelAll")}</option>
+          {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => <option key={n} value={String(n)}>{t("users.levelN", { n })}</option>)}
+        </select>
       </form>
+      {picked.size > 0 && (
+        <div role="group" aria-label={t("users.bulkLabel")}
+          style={{ display: "flex", gap: 8, alignItems: "center", margin: "0 0 12px", padding: "8px 12px", background: "var(--color-bg)", borderRadius: 8 }}>
+          <span>{t("users.bulkPicked", { n: picked.size })}</span>
+          <select value={bulkLevel} aria-label={t("users.bulkTo")} onChange={(e) => setBulkLevel(e.target.value)}>
+            {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => <option key={n} value={String(n)}>{t("users.levelN", { n })}</option>)}
+          </select>
+          <button type="button" style={{ padding: "6px 12px", cursor: "pointer" }} onClick={applyBulkLevel}>{t("users.bulkApply")}</button>
+          <button type="button" className="btn-link" onClick={() => setPicked(new Set())}>{t("users.bulkClear")}</button>
+        </div>
+      )}
       {search && data.items.length === 0 && (
         <p style={{ color: "var(--color-muted)" }}>{t("x.emptySearch")}</p>
       )}
@@ -168,12 +213,20 @@ export default function AdminUsersPage() {
       <table className="brick-x-table" style={{ width: "100%", background: "var(--color-bg)", borderRadius: 8, borderCollapse: "collapse" }}>
         <thead>
           <tr style={{ textAlign: "left", borderBottom: "1px solid var(--color-line)" }}>
+            <th style={{ padding: "12px 0 12px 12px", width: 28 }}>
+              <input type="checkbox" checked={allPicked} aria-label={t("users.pickAll")}
+                onChange={() => setPicked(allPicked ? new Set() : new Set(data.items.map((u) => u.id)))} />
+            </th>
             <th style={{ padding: 12 }}>{t("common.name")}</th><th>{t("common.email")}</th><th>{t("users.role")}</th><th>{t("users.level")}</th><th>{t("common.status")}</th><th>{t("users.memo")}</th><th>{t("users.colJoined")}</th>
           </tr>
         </thead>
         <tbody>
           {data.items.map((u) => (
             <tr key={u.id} style={{ borderBottom: "1px solid var(--color-line)" }}>
+              <td data-label={t("users.pick")} style={{ padding: "12px 0 12px 12px" }}>
+                <input type="checkbox" checked={picked.has(u.id)} aria-label={t("users.pickFor", { name: u.displayName })}
+                  onChange={() => toggleUser(u.id)} />
+              </td>
               <td data-label={t("common.name")} style={{ padding: 12 }}><strong>{u.displayName}</strong></td>
               <td data-label={t("common.email")}>{u.email}</td>
               <td data-label={t("users.role")}>

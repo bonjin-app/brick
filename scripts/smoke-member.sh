@@ -624,6 +624,33 @@ import sys, json
 d = json.load(sys.stdin)
 print('ok' if d['total'] == len(d['items']) else f\"{d['total']} vs {len(d['items'])}\")")" "ok"
 
+echo "── 레벨로 거르기 · 여러 명 한꺼번에 (그누보드 회원 목록의 선택수정 — 가입 승인)"
+curl -s -o /dev/null -b "$CK" -X PUT "$API/api/settings" -H 'content-type: application/json' -d '{"member.register_level":"1"}'
+for u in lv1a lv1b; do
+  curl -s -o /dev/null -X POST "$API/api/register" -H 'content-type: application/json' \
+    -d "{\"email\":\"$u@mem.test\",\"password\":\"password123\",\"displayName\":\"승인대기$u\",\"agreements\":{\"terms\":true,\"privacy\":true},\"ageConfirmed\":true}"
+done
+curl -s -o /dev/null -b "$CK" -X PUT "$API/api/settings" -H 'content-type: application/json' -d '{"member.register_level":"2"}'
+L1="$(curl -s -b "$CK" "$API/api/users?level=1")"
+check "레벨 1 인 회원만 거른다 (승인 대기 2명)" "$(echo "$L1" | python3 -c "import sys,json;d=json.load(sys.stdin);print(d['total'], sorted(u['email'] for u in d['items']))")" "2 ['lv1a@mem.test', 'lv1b@mem.test']"
+check "검색과 함께 거른다" "$(curl -s -b "$CK" "$API/api/users?level=1&q=lv1a" | jq_get "['total']")" "1"
+check "레벨 2 로 거르면 승인 대기는 빠진다" "$(curl -s -b "$CK" "$API/api/users?level=2&q=lv1" | jq_get "['total']")" "0"
+IDS="$(echo "$L1" | python3 -c "import sys,json;print(json.dumps([u['id'] for u in json.load(sys.stdin)['items']]))")"
+# 본문은 파일로 — bash 3.2 는 명령 치환 속 큰따옴표 인자의 {…,…} 를 중괄호 확장해 요청을 쪼갠다(400 단언이 헛통과한다)
+bl() { printf '{"ids":%s,"level":%s}' "$1" "$2" > "$TMP/bl.json"; echo "$TMP/bl.json"; }
+check "레벨은 1~10 (11 은 거절)" "$(code -b "$CK" -X POST "$API/api/users/bulk-level" -H 'content-type: application/json' --data-binary "@$(bl "$IDS" 11)")" "400"
+check "아무도 고르지 않으면 거절" "$(code -b "$CK" -X POST "$API/api/users/bulk-level" -H 'content-type: application/json' --data-binary "@$(bl '[]' 2)")" "400"
+check "회원 id 모양이 아니면 거절" "$(code -b "$CK" -X POST "$API/api/users/bulk-level" -H 'content-type: application/json' --data-binary "@$(bl '["1 OR 1=1"]' 2)")" "400"
+check "로그인하지 않으면 못 바꾼다" "$(code -X POST "$API/api/users/bulk-level" -H 'content-type: application/json' --data-binary "@$(bl "$IDS" 2)")" "401"
+check "두 명을 한 번에 2 로 (승인)" "$(curl -s -b "$CK" -X POST "$API/api/users/bulk-level" -H 'content-type: application/json' --data-binary "@$(bl "$IDS" 2)" | jq_get "['changed']")" "2"
+check "레벨 1 목록이 비었다" "$(curl -s -b "$CK" "$API/api/users?level=1&q=lv1" | jq_get "['total']")" "0"
+check "감사 기록은 회원마다 (바꾸기 전 레벨과 함께)" \
+  "$(psql_q "SELECT count(*) FROM audit_logs WHERE action='user.level_change' AND summary LIKE 'lv1_@mem.test: 레벨 1 → 2%'")" "2"
+check "이미 그 레벨이면 건드리지 않는다 (0명)" "$(curl -s -b "$CK" -X POST "$API/api/users/bulk-level" -H 'content-type: application/json' --data-binary "@$(bl "$IDS" 2)" | jq_get "['changed']")" "0"
+check "그때는 감사 기록도 늘지 않는다" \
+  "$(psql_q "SELECT count(*) FROM audit_logs WHERE action='user.level_change' AND summary LIKE 'lv1_@mem.test:%'")" "2"
+
+
 
 echo "결과: ${PASS}개 통과, ${FAIL}개 실패"
 # 실측을 남긴다(설정됐을 때만) — README 의 표가 실제와 같은지 CI 가 대조한다.

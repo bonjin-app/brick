@@ -2,7 +2,7 @@ import {
   BadRequestException, Body, ConflictException, Controller, Delete, ForbiddenException, Get, HttpException,
   HttpStatus, Inject, Param, Post, Put, Query, Req, Res, UseGuards,
 } from "@nestjs/common";
-import { count, desc, eq, ilike, or, sql } from "drizzle-orm";
+import { and, count, desc, eq, ilike, inArray, ne, or, sql } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 import argon2 from "argon2";
 import type { FastifyReply, FastifyRequest } from "fastify";
@@ -364,6 +364,7 @@ export class UsersController {
     @Req() req: FastifyRequest,
     @Query("page") pageParam?: string,
     @Query("q") qParam?: string,
+    @Query("level") levelParam?: string,
   ) {
     // 회원 개인정보(이메일) 열람 — 훔친 세션만으로는 못 본다.
     // 최근 10분 내 비밀번호 재확인(POST /api/me/security/reauth)이 필요하다.
@@ -382,7 +383,13 @@ export class UsersController {
      */
     const q = String(qParam ?? "").trim().slice(0, 100);
     const like = `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
-    const where = q ? or(ilike(users.email, like), ilike(users.displayName, like)) : undefined;
+    /*
+     * 레벨로 거르기 — "가입 승인" 운영(가입 레벨 1)에서 운영자가 여는 목록은 "아직 레벨 1 인 사람" 이다.
+     * 이것이 없으면 승인할 사람을 찾으려고 전체 회원을 넘겨야 한다. 범위 밖 값은 거르지 않은 것으로 본다.
+     */
+    const lv = Number(levelParam);
+    const byLevel = Number.isInteger(lv) && lv >= 1 && lv <= 10 ? eq(users.level, lv) : undefined;
+    const where = and(q ? or(ilike(users.email, like), ilike(users.displayName, like)) : undefined, byLevel);
     const [items, [total]] = await Promise.all([
       this.db
         .select({
@@ -399,6 +406,49 @@ export class UsersController {
       this.db.select({ value: count() }).from(users).where(where),
     ]);
     return { items, total: Number(total?.value ?? 0), page, pageSize: size };
+  }
+
+  /**
+   * 여러 회원의 레벨을 한꺼번에 — 그누보드 회원 목록의 "선택수정". 가입 승인(레벨 1 → 2)은 대개 여러 명을 한 번에 한다.
+   *
+   * 감사 기록은 **회원마다** 남긴다(바꾸기 전 레벨과 함께) — 한 줄로 묶으면 "이 회원은 언제 누가 올렸나" 를 찾을 수 없다.
+   * 이미 그 레벨인 회원은 건드리지 않고 기록도 남기지 않는다.
+   */
+  @Post("users/bulk-level")
+  @UseGuards(AdminGuard)
+  async bulkLevel(
+    @Body() body: { ids?: unknown; level?: unknown },
+    @Req() req: FastifyRequest & { user: { id: string } },
+  ) {
+    const level = Number(body?.level);
+    if (!Number.isInteger(level) || level < 1 || level > 10) throw new BadRequestException("회원 레벨은 1부터 10까지입니다.");
+    const ids = Array.isArray(body?.ids) ? [...new Set(body.ids.map(String))] : [];
+    const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    if (!ids.length || ids.length > 200 || !ids.every((id) => UUID.test(id))) {
+      throw new BadRequestException("레벨을 바꿀 회원을 1명부터 200명까지 고르세요.");
+    }
+    const changed = await this.db.transaction(async (tx) => {
+      // 잠그고 다시 읽는다 — 같은 회원을 두 운영자가 동시에 바꿀 때 감사 기록의 "바꾸기 전" 이 틀리지 않게
+      const before = await tx
+        .select({ id: users.id, email: users.email, level: users.level })
+        .from(users)
+        .where(and(inArray(users.id, ids), ne(users.level, level)))
+        .for("update");
+      if (before.length) {
+        await tx.update(users).set({ level, updatedAt: new Date() })
+          .where(inArray(users.id, before.map((b) => b.id)));
+      }
+      return before;
+    });
+    for (const b of changed) {
+      await this.audit.fromRequest(req as never, {
+        action: "user.level_change",
+        targetType: "user",
+        targetId: b.id,
+        summary: `${b.email}: 레벨 ${b.level} → ${level} (여러 명 한꺼번에)`,
+      });
+    }
+    return { ok: true, changed: changed.length };
   }
 
   @Put("users/:id")
