@@ -106,6 +106,16 @@ const BATCH = 200;
 const MAX_CHANGE_LIMIT = 1000;
 
 /** 그누보드 자기소개(평문 textarea) → Brick 자기소개: 줄바꿈만 남기고 제어 문자를 빼고 500자. 비면 null */
+/** 그누보드 서명(HTML 허용) → Brick 서명(평문 300자): <br> 은 줄로, 태그는 벗기고, 흔한 엔티티는 글자로 */
+function cleanSignature(v: unknown): string | null {
+  const text = String(v ?? "")
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<[^>]*>/g, "")
+    .replace(/&nbsp;/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#0?39;/g, "'")
+    .replace(/&amp;/g, "&");
+  return cleanIntro(text)?.slice(0, 300) || null;
+}
+
 function cleanIntro(v: unknown): string | null {
   const s = String(v ?? "").replace(/\r\n?/g, "\n").replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, "").trim().slice(0, 500);
   return s || null;
@@ -555,10 +565,10 @@ export class MigrateService {
           await this.db.execute(sql`
             INSERT INTO users
               (id, email, password_hash, display_name, role, level, is_active,
-               age_confirmed, marketing_opt_in, profile_intro, profile_public, created_at, updated_at)
+               age_confirmed, marketing_opt_in, profile_intro, profile_public, signature, created_at, updated_at)
             VALUES
               (${m.id}, ${m.email}, ${m.passwordHash}, ${m.displayName}, ${m.role}, ${m.level},
-               ${m.isActive}, true, false, ${m.profileIntro}, ${m.profilePublic}, ${m.createdAt}, now())
+               ${m.isActive}, true, false, ${m.profileIntro}, ${m.profilePublic}, ${m.signature}, ${m.createdAt}, now())
             ON CONFLICT (email) DO NOTHING
           `);
           const { rows } = await this.db.execute(sql`
@@ -613,6 +623,8 @@ export class MigrateService {
          */
         profileIntro: cleanIntro(row.mb_profile),
         profilePublic: row.mb_open === undefined || row.mb_open === null ? true : Number(row.mb_open) !== 0,
+        // 서명(mb_signature) — 그누보드는 서명에 HTML 을 허용한다. Brick 서명은 평문이라 줄바꿈 태그는 줄로, 나머지 태그는 벗긴다
+        signature: cleanSignature(row.mb_signature),
         createdAt: parseGnuDate(row.mb_datetime) ?? new Date(),
       });
 
@@ -695,6 +707,7 @@ export class MigrateService {
      * 적립으로 뒤집히지 않게 0(적립 없음)으로 옮기고 알린다 — Brick 은 글쓰기 차감을 두지 않는다.
      */
     const canEarn = await this.columnsExist("board_boards", ["write_point", "comment_point"]);
+    const canSign = await this.columnsExist("board_boards", ["use_signature"]);
     /*
      * 게시판 레벨(bo_read_level 등) — 역할로 바꾸면 3~(운영자 레벨-1) 이 모두 "회원" 이 된다. "레벨 3 이상만 자료실" 이
      * 이전 뒤 모든 회원에게 열리지 않게, 회원 권한이 된 행동에 그 레벨을 함께 남긴다(2 는 가입한 회원 모두라 남기지 않는다).
@@ -785,6 +798,10 @@ export class MigrateService {
           } else if (Object.values(levels).some((x) => x !== null)) {
             levelsDropped.push(table);
           }
+        }
+        // 서명 보이기(bo_use_signature) — 켜 둔 게시판은 이전 뒤에도 글 아래에 서명이 붙는다
+        if (canSign && Number(row.bo_use_signature ?? 0) === 1) {
+          await this.db.execute(sql`UPDATE board_boards SET use_signature = true WHERE id = ${boardId}::uuid`);
         }
         if (canEarn) {
           const earn = (v: unknown) => Math.min(1_000_000, Math.max(0, Math.floor(Number(v ?? 0) || 0)));

@@ -419,6 +419,7 @@ const CORE_ERROR_EN: MessageCatalog = {
   "추천인 코드를 찾을 수 없습니다.": "Referral code not found.",
   "추천 코드를 만들지 못했습니다.": "Could not create a referral code.",
   "자기소개는 500자까지 쓸 수 있습니다.": "Your introduction can be up to 500 characters.",
+  "서명은 300자까지 쓸 수 있습니다.": "Your signature can be up to 300 characters.",
   "레벨을 바꿀 회원을 1명부터 200명까지 고르세요.": "Select between 1 and 200 members to change the level of.",
   "약관 본문을 입력해주세요.": "Please enter the agreement text.",
   "약관 제목을 입력해주세요.": "Please enter the agreement title.",
@@ -688,6 +689,7 @@ const CORE_TEMPLATE_KO: MessageCatalog = {
   "err.themeNotFound": "테마 \"{name}\" 을 찾을 수 없습니다.",
   "err.nameChangeCooldown": "이름은 {days}일마다 바꿀 수 있습니다. {left}일 후에 다시 시도해주세요.",
   "err.introBannedWord": "자기소개에 사용할 수 없는 단어가 있습니다: {word}",
+  "err.signatureBannedWord": "서명에 사용할 수 없는 단어가 있습니다: {word}",
   "err.configUnwritable":
     "설정 파일을 쓸 수 없습니다: {path} 디렉터리 쓰기 권한을 확인하세요. ({reason})",
 };
@@ -755,6 +757,7 @@ const CORE_TEMPLATE_EN: MessageCatalog = {
   "err.themeNotFound": "The theme \"{name}\" was not found.",
   "err.nameChangeCooldown": "You can change your name every {days} days. Please try again in {left} days.",
   "err.introBannedWord": "Your introduction contains a word that is not allowed: {word}",
+  "err.signatureBannedWord": "Your signature contains a word that is not allowed: {word}",
   "err.configUnwritable":
     "The configuration file cannot be written: {path} Check the directory write permission. ({reason})",
 };

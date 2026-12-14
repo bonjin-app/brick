@@ -17,6 +17,8 @@ export const users = pgTable(
     // 자기소개(평문, 500자)와 정보 공개 — 끄면 다른 회원의 프로필 카드에 이름·이미지만 (그누보드 mb_profile · mb_open)
     profileIntro: varchar("profile_intro", { length: 500 }),
     profilePublic: boolean("profile_public").notNull().default(true),
+    // 서명 — 서명을 켠 게시판의 글 아래에 붙는다(평문 300자, 그누보드 mb_signature)
+    signature: varchar("signature", { length: 300 }),
     emailVerifiedAt: timestamp("email_verified_at", { withTimezone: true }),
     /**
      * 비밀번호로 로그인할 수 있는가.

@@ -462,6 +462,8 @@ python3 -c 'print("{\"profileIntro\":\"" + "가"*501 + "\"}")' > "$TMP/intro-lon
 check "501자는 거절" "$(code -b "$CKA" -X PUT "$API/api/me" -H 'content-type: application/json' --data-binary "@$TMP/intro-long.json")" "400"
 printf '{"moderation.banned_words":"대출광고"}' > "$TMP/bw.json"
 curl -s -o /dev/null -b "$CK" -X PUT "$API/api/settings" -H 'content-type: application/json' --data-binary "@$TMP/bw.json"
+printf '{"signature":"대출광고 문의"}' > "$TMP/sig-bw.json"
+contains "서명도 금지 단어는 거절 (글마다 붙는 자리)" "$(curl -s -b "$CKA" -X PUT "$API/api/me" -H 'content-type: application/json' --data-binary "@$TMP/sig-bw.json")" "대출광고"
 printf '{"profileIntro":"싸게 대출광고 합니다"}' > "$TMP/intro-bw.json"
 contains "금지 단어는 거절 (카드는 모든 글쓴이 옆에 뜬다 — 광고 자리)" "$(curl -s -b "$CKA" -X PUT "$API/api/me" -H 'content-type: application/json' --data-binary "@$TMP/intro-bw.json")" "대출광고"
 check "  거절된 소개는 저장되지 않는다" "$(psql_q "SELECT position('대출' in profile_intro) AS n FROM users WHERE id='$UA'")" "0"
@@ -478,6 +480,11 @@ contains "  본인 정보에는 그대로 (지운 것이 아니다)" "$(curl -s 
 # 이름은 건드리지 않는다 — 바로 아래의 이름 변경 주기 시험이 "첫 변경" 을 쓴다
 printf '{"birthMonth":3,"birthDay":14}' > "$TMP/onlybirth.json"
 curl -s -o /dev/null -b "$CKA" -X PUT "$API/api/me" -H 'content-type: application/json' --data-binary "@$TMP/onlybirth.json"
+python3 -c 'print("{\"signature\":\"" + "가"*301 + "\"}")' > "$TMP/sig-long.json"
+check "서명 301자는 거절" "$(code -b "$CKA" -X PUT "$API/api/me" -H 'content-type: application/json' --data-binary "@$TMP/sig-long.json")" "400"
+printf '{"signature":"사진 찍는 아바타 드림"}' > "$TMP/sig.json"
+check "서명 저장" "$(code -b "$CKA" -X PUT "$API/api/me" -H 'content-type: application/json' --data-binary "@$TMP/sig.json")" "200"
+contains "  내 정보에 반영" "$(curl -s -b "$CKA" "$API/api/me/profile")" '"signature":"사진 찍는 아바타 드림"'
 check "  다른 칸만 저장해도 공개 설정·소개는 그대로" "$(psql_q "SELECT (profile_public = false AND profile_intro IS NOT NULL) AS ok FROM users WHERE id='$UA'")" "true"
 
 # 닉네임 변경 주기 — 설정이 0(기본)이면 자유, 30 이면 한 번 바꾼 뒤 막힌다. 첫 변경은 언제나 된다
@@ -540,6 +547,7 @@ curl -s -b "$CK" -X PUT "$API/api/users/$UA" -H 'content-type: application/json'
 curl -s -b "$CK" -X POST "$API/api/admin/users/$UA/withdraw" -H 'content-type: application/json' -d '{"reason":"시험"}' -o /dev/null
 check "탈퇴 익명화 때 메모도 지움" "$(psql_q "SELECT admin_memo IS NULL FROM users WHERE id='$UA'")" "true"
 check "탈퇴 익명화 때 자기소개도 지움" "$(psql_q "SELECT profile_intro IS NULL FROM users WHERE id='$UA'")" "true"
+check "탈퇴 익명화 때 서명도 지움" "$(psql_q "SELECT signature IS NULL FROM users WHERE id='$UA'")" "true"
 
 echo "── 권한"
 check "비로그인은 내 정보 접근 불가" "$(code "$API/api/me/profile")" "401"

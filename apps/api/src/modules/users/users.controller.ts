@@ -32,6 +32,11 @@ import { msg } from "../../common/localized-error.js";
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const ROLES = ["admin", "manager", "member"] as const;
 
+/** 회원이 쓰는 평문(자기소개·서명) — 줄바꿈은 LF 하나로, 나머지 제어 문자는 뺀다 */
+function cleanPlain(v: unknown): string {
+  return String(v ?? "").replace(/\r\n?/g, "\n").replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, "").trim();
+}
+
 @Controller("api")
 export class UsersController {
   constructor(
@@ -256,6 +261,8 @@ export class UsersController {
       profileIntro?: string | null;
       /** 정보 공개 — 끄면 다른 회원의 카드에 자기소개·가입일·활동 수가 나오지 않는다 */
       profilePublic?: boolean;
+      /** 서명 (평문, 300자) — 서명을 켠 게시판의 글 아래에 붙는다. 빈 문자열이면 지운다 */
+      signature?: string | null;
     },
   ) {
     const patch: Record<string, unknown> = { updatedAt: new Date() };
@@ -265,13 +272,21 @@ export class UsersController {
        * 자기소개 — 평문만. 화면은 글자로 그리지만(태그가 되지 않는다) 저장할 때도 제어 문자를 빼고 줄바꿈만 남긴다.
        * 금지 단어는 이름과 같은 목록으로 막는다 — 카드는 모든 글쓴이 이름 옆에 뜨므로 광고를 걸기 좋은 자리다.
        */
-      const intro = String(body.profileIntro ?? "").replace(/\r\n?/g, "\n").replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, "").trim();
+      const intro = cleanPlain(body.profileIntro);
       if (intro.length > 500) throw new BadRequestException("자기소개는 500자까지 쓸 수 있습니다.");
       const hit = intro ? await this.moderation.findBannedWord(intro) : null;
       if (hit) throw new BadRequestException(msg("err.introBannedWord", { word: hit }));
       patch.profileIntro = intro || null;
     }
     if (body.profilePublic !== undefined) patch.profilePublic = body.profilePublic === true;
+    if (body.signature !== undefined) {
+      // 서명 — 자기소개와 같은 규칙(평문, 제어 문자 제거, 금지 단어). 글마다 붙으므로 더 짧게(300자)
+      const signature = cleanPlain(body.signature);
+      if (signature.length > 300) throw new BadRequestException("서명은 300자까지 쓸 수 있습니다.");
+      const hit = signature ? await this.moderation.findBannedWord(signature) : null;
+      if (hit) throw new BadRequestException(msg("err.signatureBannedWord", { word: hit }));
+      patch.signature = signature || null;
+    }
 
     // 생일 — 월·일이 함께 오거나 함께 null 이어야 한다 (반쪽 생일은 의미가 없다)
     if (body.birthMonth !== undefined || body.birthDay !== undefined) {

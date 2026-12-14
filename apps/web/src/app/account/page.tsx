@@ -17,6 +17,7 @@ interface Profile {
   display_name_changed_at?: string | null;
   profile_intro?: string | null;
   profile_public?: boolean;
+  signature?: string | null;
 }
 
 interface PendingAgreement {
@@ -119,6 +120,8 @@ export default function AccountPage() {
   /** 자기소개와 정보 공개 — 글쓴이 이름을 누르면 뜨는 카드에 보인다 (그누보드 mb_profile · mb_open) */
   const [intro, setIntro] = useState("");
   const [profilePublic, setProfilePublic] = useState(true);
+  /** 서명 — 서명을 켠 게시판의 내 글 아래에 붙는다 (그누보드 mb_signature) */
+  const [signature, setSignature] = useState("");
   const [pw, setPw] = useState({ current: "", next: "", confirm: "" });
   const [withdraw, setWithdraw] = useState({ password: "", confirm: "", deletePosts: false });
   const [losses, setLosses] = useState<Array<{ label: string; detail: string }>>([]);
@@ -161,6 +164,7 @@ export default function AccountPage() {
     setBirth({ month: p.birth_month ? String(p.birth_month) : "", day: p.birth_day ? String(p.birth_day) : "" });
     setIntro(p.profile_intro ?? "");
     setProfilePublic(p.profile_public !== false);
+    setSignature(p.signature ?? "");
     // 세션·2단계 인증 상태·강제 여부가 한 응답에 같이 온다
     fetch("/api/me/security").then((r2) => (r2.ok ? r2.json() : null))
       .then((d) => {
@@ -319,7 +323,7 @@ export default function AccountPage() {
     const day = birth.day === "" ? null : Number(birth.day);
     if (await call("/api/me", {
       method: "PUT",
-      body: JSON.stringify({ displayName: name, birthMonth: month, birthDay: day, profileIntro: intro, profilePublic }),
+      body: JSON.stringify({ displayName: name, birthMonth: month, birthDay: day, profileIntro: intro, profilePublic, signature }),
     }, t("account.saved"))) load();
   }
 
@@ -672,6 +676,11 @@ export default function AccountPage() {
                   value={intro} onChange={(e) => setIntro(e.target.value)} aria-describedby="account-intro-hint" />
               </label>
               <span id="account-intro-hint" style={small}>{t("account.introHint", { n: String(intro.length) })}</span>
+              <label style={authLabel}>{t("account.signature")}
+                <textarea style={{ ...authInput, minHeight: 56, resize: "vertical", fontFamily: "inherit" }} maxLength={300}
+                  value={signature} onChange={(e) => setSignature(e.target.value)} aria-describedby="account-signature-hint" />
+              </label>
+              <span id="account-signature-hint" style={small}>{t("account.signatureHint", { n: String(signature.length) })}</span>
               <label style={{ display: "flex", gap: 8, alignItems: "flex-start", marginTop: 12, fontSize: 14 }}>
                 <input type="checkbox" checked={profilePublic} onChange={(e) => setProfilePublic(e.target.checked)} style={{ marginTop: 3 }} />
                 <span>{t("account.profilePublic")}

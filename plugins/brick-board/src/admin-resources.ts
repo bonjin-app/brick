@@ -103,6 +103,8 @@ export const BOARD_RESOURCE: AdminResource = {
       help: "글에 답변을 달아 계층으로 표시합니다." },
     { name: "allow_secret", label: "비밀글 허용", type: "boolean" },
     { name: "allow_vote", label: "추천/비추천 허용", type: "boolean" },
+    { name: "use_signature", label: "서명 보이기", type: "boolean",
+      help: "글 아래에 글쓴이가 마이페이지에 적은 서명을 붙입니다(그누보드의 서명 사용)." },
     { name: "allow_upload", label: "파일 첨부 허용", type: "boolean" },
     { name: "max_files", label: "첨부 개수 제한", type: "number", help: "0~10" },
     { name: "write_interval", label: "도배 방지 (초)", type: "number",

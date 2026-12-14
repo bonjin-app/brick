@@ -333,7 +333,8 @@ export async function renderDetail(
     SELECT p.id, p.title, p.content, p.category, p.author_id, p.author_name, p.created_at, p.updated_at,
            p.view_count, p.up_count, p.down_count, p.comment_count, p.file_count, p.scrap_count,
            p.is_secret, p.is_notice, p.depth, p.thread_id, p.thread_created_at, p.thread_path, p.links, p.extra, p.thumb_url,
-           u.avatar_url AS author_avatar
+           u.avatar_url AS author_avatar,
+           CASE WHEN u.withdrawn_at IS NULL AND u.is_active THEN u.signature END AS author_signature
     FROM board_posts p LEFT JOIN users u ON u.id = p.author_id
     WHERE p.id = ${postId}::uuid AND p.board_id = ${board.id}::uuid LIMIT 1
   `);
@@ -584,7 +585,12 @@ ${listedFiles
 ${filesHtml}
 
   <article class="brick-post-content">${contentHtml}</article>
-${imagesHtml}
+${
+    // 서명 — 켠 게시판에서만. 평문이라 글자로만 그린다(태그·링크가 되지 않는다)
+    board.use_signature && post.author_signature
+      ? `  <div class="brick-signature">${escapeHtml(String(post.author_signature)).replace(/\n/g, "<br />")}</div>\n`
+      : ""
+  }${imagesHtml}
 ${(() => {
     /*
      * 여분 필드 — 값이 있는 칸만 그린다. 비어 있는 항목까지 줄줄이 그리면

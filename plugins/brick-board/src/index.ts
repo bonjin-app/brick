@@ -276,7 +276,10 @@ export default definePlugin(async (ctx) => {
   ctx.registerRoute("GET", "/posts/:id", async (req) => {
     const { rows } = await db.execute(sql`
       SELECT p.*, b.slug AS board_slug, b.title AS board_title, b.read_role, b.download_role,
-             b.allow_vote, b.allow_reply, b.count_delete, b.count_modify, b.read_point, b.download_point
+             b.allow_vote, b.allow_reply, b.count_delete, b.count_modify, b.read_point, b.download_point,
+             -- 서명 — 켠 게시판에서만, 떠난(탈퇴·정지) 회원의 것은 싣지 않는다
+             CASE WHEN b.use_signature THEN (SELECT u.signature FROM users u
+               WHERE u.id = p.author_id AND u.withdrawn_at IS NULL AND u.is_active) END AS author_signature
       FROM board_posts p JOIN board_boards b ON b.id = p.board_id
       WHERE p.id = ${req.params.id}::uuid LIMIT 1
     `);
@@ -864,7 +867,7 @@ ${items}
              max_files, write_interval, sort_order, is_visible,
              list_style, notify_email, notify_comment, group_id, category_required, extra_fields, cert_required,
              count_delete, count_modify, read_point, download_point, write_point, comment_point,
-             read_level, write_level, comment_level, download_level,
+             read_level, write_level, comment_level, download_level, use_signature,
              (SELECT count(*) FROM board_posts p WHERE p.board_id = b.id) AS post_count,
              (SELECT string_agg(u.email, E'\n' ORDER BY u.email) FROM board_moderators m JOIN users u ON u.id = m.user_id
                WHERE m.board_id = b.id) AS moderators
@@ -940,6 +943,8 @@ ${items}
       allowReply: b.allow_reply !== false,
       allowSecret: b.allow_secret !== false,
       allowVote: b.allow_vote !== false,
+      // 서명 — 기본 끔(그누보드와 같다). 켜야만 붙는다
+      useSignature: b.use_signature === true,
       allowUpload: b.allow_upload !== false,
       maxFiles: num(b.max_files, 3, 0, 10),
       writeInterval: num(b.write_interval, 5, 0, 3600),
@@ -1015,7 +1020,7 @@ ${items}
           max_files, write_interval, sort_order, is_visible,
           list_style, notify_email, notify_comment, group_id, category_required, extra_fields, cert_required,
           count_delete, count_modify, read_point, download_point, write_point, comment_point,
-          read_level, write_level, comment_level, download_level
+          read_level, write_level, comment_level, download_level, use_signature
         ) VALUES (
           ${id}, ${v.slug}, ${v.title}, ${v.description}, ${v.readRole}, ${v.writeRole},
           ${v.commentRole}, ${v.downloadRole}, ${JSON.stringify(v.categories)}::jsonb, ${v.pageSize},
@@ -1024,7 +1029,7 @@ ${items}
           ${v.listStyle}, ${v.notifyEmail}, ${v.notifyComment}, ${v.groupId}::uuid, ${v.categoryRequired},
           ${JSON.stringify(v.extraFields)}::jsonb, ${v.certRequired},
           ${v.countDelete}, ${v.countModify}, ${v.readPoint}, ${v.downloadPoint}, ${v.writePoint}, ${v.commentPoint},
-          ${v.readLevel}, ${v.writeLevel}, ${v.commentLevel}, ${v.downloadLevel}
+          ${v.readLevel}, ${v.writeLevel}, ${v.commentLevel}, ${v.downloadLevel}, ${v.useSignature}
         )
       `);
     } catch (err) {
@@ -1060,7 +1065,8 @@ ${items}
           read_point = ${v.readPoint}, download_point = ${v.downloadPoint},
           write_point = ${v.writePoint}, comment_point = ${v.commentPoint},
           read_level = ${v.readLevel}, write_level = ${v.writeLevel},
-          comment_level = ${v.commentLevel}, download_level = ${v.downloadLevel}
+          comment_level = ${v.commentLevel}, download_level = ${v.downloadLevel},
+          use_signature = ${v.useSignature}
         WHERE id = ${req.params.id}::uuid RETURNING id
       `);
       if (!rows.length) throw new BoardError(404, "게시판을 찾을 수 없습니다.");

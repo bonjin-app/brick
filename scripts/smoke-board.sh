@@ -1038,6 +1038,29 @@ printf '{"profilePublic":true}' > "$TMP/pub.json"
 curl -s -o /dev/null -b "$MEMBER" -X PUT "$API/api/me" -H 'content-type: application/json' --data-binary "@$TMP/pub.json"
 contains "다시 켜면 다시 준다" "$(curl -s "$BD/authors/$MEMBER_ID/stats")" '"posts":'
 
+echo "── 서명 (그누보드 mb_signature · bo_use_signature)"
+# 화면 HTML 에는 스타일 규칙 ".brick-signature{" 가 늘 실린다 — 요소는 class 속성으로 찾는다
+printf '{"signature":"<i>길동</i> 드림\\n늘 고맙습니다"}' > "$TMP/sig.json"
+check "회원이 서명을 쓴다" "$(code -b "$MEMBER" -X PUT "$API/api/me" -H 'content-type: application/json' --data-binary "@$TMP/sig.json")" "200"
+printf '{"slug":"signed","title":"서명 게시판","write_role":"member","comment_role":"member","write_interval":0,"use_signature":true}' > "$TMP/sigb.json"
+curl -s -o /dev/null -b "$ADMIN" -X POST "$BD/admin/boards" -H 'content-type: application/json' --data-binary "@$TMP/sigb.json"
+printf '{"slug":"unsigned","title":"서명 없는 게시판","write_role":"member","comment_role":"member","write_interval":0}' > "$TMP/usb.json"
+curl -s -o /dev/null -b "$ADMIN" -X POST "$BD/admin/boards" -H 'content-type: application/json' --data-binary "@$TMP/usb.json"
+check "서명 보이기는 기본 끔 (그누보드와 같다)" "$(psql_q "SELECT use_signature AS x FROM board_boards WHERE slug='unsigned'")" "false"
+printf '{"title":"서명 붙는 글","content":"<p>본문</p>"}' > "$TMP/sgp.json"
+SGP="$(curl -s -b "$MEMBER" -X POST "$BD/boards/signed/posts" -H 'content-type: application/json' --data-binary "@$TMP/sgp.json" | jq_get "['id']")"
+USP="$(curl -s -b "$MEMBER" -X POST "$BD/boards/unsigned/posts" -H 'content-type: application/json' --data-binary "@$TMP/sgp.json" | jq_get "['id']")"
+SG_HTML="$(curl -s "$API/api/render/page?path=board/signed/$SGP&_=$RANDOM")"
+contains "켠 게시판의 글 아래에 서명" "$SG_HTML" 'class=\"brick-signature\"'
+contains "  태그는 글자로 (평문)" "$SG_HTML" '&lt;i&gt;길동&lt;/i&gt; 드림<br />늘 고맙습니다'
+absent "  태그가 되지 않는다" "$SG_HTML" '<i>길동</i>'
+absent "끈 게시판에는 없다" "$(curl -s "$API/api/render/page?path=board/unsigned/$USP&_=$RANDOM")" 'class=\"brick-signature\"'
+contains "글 API 에도 (켠 게시판)" "$(curl -s "$BD/posts/$SGP")" '"author_signature":"<i>길동</i> 드림'
+contains "  끈 게시판은 null" "$(curl -s "$BD/posts/$USP")" '"author_signature":null'
+printf '{"signature":""}' > "$TMP/sig0.json"
+curl -s -o /dev/null -b "$MEMBER" -X PUT "$API/api/me" -H 'content-type: application/json' --data-binary "@$TMP/sig0.json"
+absent "서명을 지우면 붙지 않는다" "$(curl -s "$API/api/render/page?path=board/signed/$SGP&_=$RANDOM")" 'class=\"brick-signature\"'
+
 echo "결과: ${PASS}개 통과, ${FAIL}개 실패"
 # 실측을 남긴다(설정됐을 때만) — README 의 표가 실제와 같은지 CI 가 대조한다.
 # 표의 숫자는 조용히 썩는다: 단언을 더해도 아무도 그 줄을 고치지 않는다.

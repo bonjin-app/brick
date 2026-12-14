@@ -259,6 +259,11 @@ check "자기소개를 옮긴다 (줄바꿈은 그대로)" "$(psql_q "SELECT pro
 check "정보를 닫아 둔 회원은 닫힌 채로 (staff)" "$(psql_q "SELECT profile_public AS x FROM users WHERE email='staff@old.test'")" "false"
 check "  공개한 회원은 공개 (hong)" "$(psql_q "SELECT profile_public AS x FROM users WHERE email='hong@old.test'")" "true"
 check "  칸이 없는 행은 Brick 기본(공개)" "$(psql_q "SELECT profile_public AS x FROM users WHERE email='weird@old.test'")" "true"
+# 서명(mb_signature — HTML 허용)과 게시판 서명 보이기(bo_use_signature)
+check "서명을 평문으로 옮긴다 (줄바꿈 태그는 줄로, 태그·엔티티는 글자로)" "$(psql_q "SELECT signature = E'길동이 드림\\n늘 고맙습니다 & 반갑습니다' AS ok FROM users WHERE email='hong@old.test'")" "true"
+check "  서명이 없는 회원은 비운다" "$(psql_q "SELECT signature IS NULL AS ok FROM users WHERE email='staff@old.test'")" "true"
+check "서명 보이기를 켠 게시판 (free)" "$(psql_q "SELECT use_signature AS x FROM board_boards WHERE slug='free'")" "true"
+check "  끈 게시판은 끈 채로 (notice)" "$(psql_q "SELECT use_signature AS x FROM board_boards WHERE slug='notice'")" "false"
 check "  추천인 포인트도 (500)" "$(psql_q "SELECT value ->> 'referralPoint' AS x FROM site_settings WHERE key='plugin:brick-point:settings'")" "500"
 
 echo "── 안 옮기는 것은 말해 준다 (없다고 착각하고 나중에 발견하는 것이 최악이다)"

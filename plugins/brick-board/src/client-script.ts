@@ -569,6 +569,7 @@ const BOARD_PAGE_CSS = `
 .brick-post-meta{display:flex;gap:12px;color:var(--color-muted, #6c6c7a);font-size:13px;flex-wrap:wrap}
 .brick-edited{color:var(--color-muted, #6c6c7a)}
 .brick-post-content{line-height:1.8;padding-bottom:28px;word-break:break-word}
+.brick-signature{margin:-12px 0 24px;padding:10px 0 0;border-top:1px dashed var(--color-line, #e4e4ea);font-size:13px;line-height:1.6;color:var(--color-muted, #6b6b76);word-break:break-word}
 .brick-post-content img{max-width:100%;height:auto}
 .brick-post-content blockquote{margin:14px 0;padding:10px 16px;border-left:3px solid var(--color-line, #e4e4ea);color:var(--color-text-soft, #45454f)}
 .brick-post-content pre{background:var(--color-bg-soft, #f6f6f9);padding:12px;border-radius:var(--radius, 6px);overflow-x:auto}

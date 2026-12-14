@@ -47,6 +47,8 @@ export interface BoardRow {
   write_level?: number | null;
   comment_level?: number | null;
   download_level?: number | null;
+  /** 글 아래에 글쓴이 서명을 붙인다 (그누보드 bo_use_signature) */
+  use_signature?: boolean;
   categories: string[];
   page_size: number;
   allow_reply: boolean;
