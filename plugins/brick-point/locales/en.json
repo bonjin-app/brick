@@ -55,5 +55,8 @@
   "회원가입 적립": "Points on signup",
   "회원별 포인트 잔액입니다. 수정에서 '조정' 값을 입력하면 지급(양수)·차감(음수)됩니다. 모든 변동은 원장에 기록되어 되돌릴 수 없습니다.": "Point balances per member. Enter an 'Adjustment' when editing to grant (positive) or deduct (negative). Every change is written to the ledger and cannot be undone.",
   "회원의 포인트 내역에 표시됩니다.": "Shown in the member's point history.",
-  "포인트 회수가 동시에 겹쳤습니다.": "Two point revocations overlapped. Please try again."
+  "포인트 회수가 동시에 겹쳤습니다.": "Two point revocations overlapped. Please try again.",
+  "추천인 적립": "Points for referrals",
+  "내 추천 코드로 누가 가입하면 추천한 회원에게 줍니다(그누보드의 추천인 포인트). 관리자 → 설정 → 회원에서 추천인을 켜야 가입 화면에 칸이 생깁니다. 0 이면 주지 않습니다.": "Given to the referring member when someone signs up with their referral code (gnuboard's referral points). Turn on referrals under Admin → Settings → Members to show the field on the sign-up form. 0 means none.",
+  "회원 추천": "Member referral"
 }

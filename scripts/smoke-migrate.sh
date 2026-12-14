@@ -247,10 +247,18 @@ contains "가져왔다고 알려 준다 (법이 정한 표시 항목이다)" "$R
 # 가입 레벨(cf_register_level) — 회원 레벨만 옮기고 이것을 빠뜨리면 "가입 레벨 1 로 받아 승인" 하던 사이트가 승인 없이 2 로 받는다
 check "가입 레벨을 옛 설정에서 가져온다 (3)" "$(psql_q "SELECT value #>> '{}' AS x FROM site_settings WHERE key='member.register_level'")" "3"
 contains "가입 레벨을 가져왔다고 알려 준다" "$RUN" "새로 가입하는 회원은 레벨 3"
+# 추천인(mb_recommend · cf_use_recommend · cf_recommend_point) — 옮기지 않으면 "누가 누구를 데려왔나" 가 사라지고,
+# 추천 링크를 돌리던 회원은 이전한 날부터 말없이 적립을 못 받는다
+check "추천인을 잇는다 (hong ← staff)" "$(psql_q "SELECT count(*) AS n FROM users a JOIN users b ON b.id = a.referred_by WHERE a.email='hong@old.test' AND b.email='staff@old.test'")" "1"
+check "  컬럼 목록을 적은 INSERT 에서도 (weird ← hong)" "$(psql_q "SELECT count(*) AS n FROM users a JOIN users b ON b.id = a.referred_by WHERE a.email='weird@old.test' AND b.email='hong@old.test'")" "1"
+check "  추천인이 없는 회원은 비워 둔다" "$(psql_q "SELECT count(*) AS n FROM users WHERE email='staff@old.test' AND referred_by IS NOT NULL")" "0"
+contains "옮겨지지 않은 추천인은 잇지 못했다고 알린다 (ghost)" "$RUN" "추천인 1명은 옮겨지지 않은 회원"
+check "추천인 사용을 옛 설정에서 가져온다" "$(psql_q "SELECT value #>> '{}' AS x FROM site_settings WHERE key='member.use_referral'")" "true"
+check "  추천인 포인트도 (500)" "$(psql_q "SELECT value ->> 'referralPoint' AS x FROM site_settings WHERE key='plugin:brick-point:settings'")" "500"
 
 echo "── 안 옮기는 것은 말해 준다 (없다고 착각하고 나중에 발견하는 것이 최악이다)"
 contains "메뉴는 옮기지 않는 이유를 적는다" "$AN" "끊긴 링크"
-contains "기본 설정도 (사업자정보와 가입 레벨만 가져온다고 적는다)" "$AN" "사업자정보와 가입 레벨만 가져옵니다"
+contains "기본 설정도 (사업자정보·가입 레벨·추천인 사용만 가져온다고 적는다)" "$AN" "사업자정보·가입 레벨·추천인 사용만 가져옵니다"
 contains "관리 권한도" "$AN" "역할(관리자·운영자)로 정합니다"
 
 echo "── 회원 검증"

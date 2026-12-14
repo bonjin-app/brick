@@ -63,9 +63,22 @@ export default definePlugin(async (ctx) => {
   // ════════════════════════════════════════════════════
 
   ctx.hooks.onAction("user.registered", "brick-point", async (payload) => {
-    const { userId } = (payload ?? {}) as { userId?: string };
+    const { userId, referrerId } = (payload ?? {}) as { userId?: string; referrerId?: string | null };
     if (!userId) return;
     const s = await settings();
+    /*
+     * 추천인 적립 — 추천한 사람에게. 가입한 회원 id 를 참조로 남겨 같은 가입으로 두 번 주지 않는다
+     * (훅이 다시 불려도 원장의 고유 색인이 막는다). 가입한 사람에게는 가입 적립만 간다(그누보드와 같다).
+     */
+    if (referrerId && referrerId !== userId && s.referralPoint > 0) {
+      await points.grant({
+        userId: referrerId,
+        amount: s.referralPoint,
+        reason: "회원 추천",
+        refType: "user.referral",
+        refId: userId,
+      });
+    }
     if (s.signupPoint > 0) {
       await points.grant({
         userId,
@@ -370,6 +383,7 @@ export default definePlugin(async (ctx) => {
     const next: PointSettings = {
       expireDays: num(b.expireDays, current.expireDays, 0, 3650),
       signupPoint: num(b.signupPoint, current.signupPoint, 0, 1_000_000),
+      referralPoint: num(b.referralPoint, current.referralPoint, 0, 1_000_000),
       postPoint: num(b.postPoint, current.postPoint, 0, 100_000),
       commentPoint: num(b.commentPoint, current.commentPoint, 0, 100_000),
       reviewPoint: num(b.reviewPoint, current.reviewPoint, 0, 100_000),
@@ -474,6 +488,8 @@ export default definePlugin(async (ctx) => {
     description: "적립 정책과 사용 제한을 정합니다. 0으로 두면 해당 적립을 하지 않습니다.",
     fields: [
       { name: "signupPoint", label: "회원가입 적립", type: "number" },
+      { name: "referralPoint", label: "추천인 적립", type: "number",
+        help: "내 추천 코드로 누가 가입하면 추천한 회원에게 줍니다(그누보드의 추천인 포인트). 관리자 → 설정 → 회원에서 추천인을 켜야 가입 화면에 칸이 생깁니다. 0 이면 주지 않습니다." },
       { name: "postPoint", label: "게시글 작성 적립", type: "number" },
       { name: "commentPoint", label: "댓글 작성 적립", type: "number" },
       { name: "reviewPoint", label: "상품 후기 적립", type: "number",

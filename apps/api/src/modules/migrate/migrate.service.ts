@@ -1,6 +1,7 @@
 import { BadRequestException, Inject, Injectable, Logger } from "@nestjs/common";
 import { sql } from "drizzle-orm";
 import { REGISTER_LEVEL_KEY } from "../users/register-level.js";
+import { USE_REFERRAL_KEY } from "../users/referral.js";
 import { uuidv7 } from "uuidv7";
 import type { BrickDb } from "@brick/database";
 import { DB } from "../../runtime.module.js";
@@ -369,7 +370,7 @@ export class MigrateService {
       ["group_member", "그룹 접근 회원 — 그누보드는 회원을 하나씩 지정하지만 Brick 의 그룹 권한은 등급으로 정합니다"],
       ["faq_master", "FAQ 분류 — FAQ 본문과 함께 수동 이전을 권합니다"],
       ["auth", "관리 권한 — 그누보드는 메뉴마다 권한을 주지만 Brick 은 역할(관리자·운영자)로 정합니다"],
-      ["config", "기본 설정 — 값의 뜻이 서로 달라 옮기면 틀린 설정이 됩니다 (사업자정보와 가입 레벨만 가져옵니다)"],
+      ["config", "기본 설정 — 값의 뜻이 서로 달라 옮기면 틀린 설정이 됩니다 (사업자정보·가입 레벨·추천인 사용만 가져옵니다)"],
       ["mail", "회원 메일 발송 이력 — 지난 발송 기록이고 이어받을 대상이 아닙니다"],
       /*
        * 메뉴는 옮기지 않는다.
@@ -504,6 +505,7 @@ export class MigrateService {
     if (tables.has(`${prefix}config`)) {
       await this.importBusinessInfo(dump, tables, prefix, warnings);
       await this.importRegisterLevel(dump, tables, prefix, warnings);
+      await this.importReferralConfig(dump, tables, prefix, warnings);
     }
 
     if (plan.points && tables.has(`${prefix}point`)) {
@@ -568,6 +570,9 @@ export class MigrateService {
       batch = [];
     };
 
+    /** 추천인(mb_recommend — 추천한 사람의 mb_id). 회원을 다 넣은 뒤에 잇는다(추천인이 뒤에 나올 수 있다) */
+    const referrals: Array<[string, string]> = [];
+
     for (const row of readRows(dump, `${prefix}member`, tables)) {
       const gnuId = String(row.mb_id ?? "").trim();
       if (!gnuId) continue;
@@ -599,9 +604,35 @@ export class MigrateService {
         createdAt: parseGnuDate(row.mb_datetime) ?? new Date(),
       });
 
+      const recommender = String(row.mb_recommend ?? "").trim();
+      if (recommender && recommender !== gnuId) referrals.push([gnuId, recommender]);
+
       if (batch.length >= BATCH) await flush();
     }
     await flush();
+
+    /*
+     * 추천인 잇기 — 옮기지 않으면 "누가 누구를 데려왔나" 가 이전한 날 사라진다(추천 수로 이벤트를 하는 사이트가 있다).
+     * 이미 추천인이 적힌 회원은 덮지 않는다. 추천인이 옮겨지지 않았으면(탈퇴·빠짐) 잇지 못한 수를 알린다.
+     */
+    if (referrals.length && (await this.columnsExist("users", ["referred_by"]))) {
+      let linked = 0;
+      let missing = 0;
+      for (const [gnuId, recommender] of referrals) {
+        const userId = memberMap.get(gnuId);
+        const referrerId = memberMap.get(recommender);
+        if (!userId) continue;
+        if (!referrerId || referrerId === userId) { missing += 1; continue; }
+        const { rows } = await this.db.execute(sql`
+          UPDATE users SET referred_by = ${referrerId}::uuid
+          WHERE id = ${userId}::uuid AND referred_by IS NULL
+          RETURNING id
+        `);
+        linked += rows.length;
+      }
+      if (linked) warnings.push(`추천인을 ${linked}명 이었습니다(그누보드 mb_recommend).`);
+      if (missing) warnings.push(`추천인 ${missing}명은 옮겨지지 않은 회원(탈퇴·빠짐)이라 잇지 못했습니다.`);
+    }
 
     if (noHash > 0) {
       warnings.push(
@@ -1146,6 +1177,42 @@ export class MigrateService {
     if (level !== 2) {
       warnings.push(`가입 레벨을 옛 설정에서 가져왔습니다 — 새로 가입하는 회원은 레벨 ${level} 입니다(관리자 → 설정 → 회원).`);
     }
+  }
+
+  /**
+   * 추천인 사용(`cf_use_recommend`)과 추천인 포인트(`cf_recommend_point`).
+   *
+   * 추천인을 쓰던 사이트가 이전 뒤 가입 화면에서 추천인 칸을 잃으면, 추천 링크를 돌리던 회원은 아무 말 없이 적립을 못 받는다.
+   * 포인트는 포인트 플러그인의 설정에 넣는다(이미 정해 두었으면 덮지 않는다).
+   */
+  private async importReferralConfig(
+    dump: string,
+    tables: Map<string, DumpTable>,
+    prefix: string,
+    warnings: string[],
+  ): Promise<void> {
+    const [row] = readRows(dump, `${prefix}config`, tables);
+    if (!row || Number(row.cf_use_recommend ?? 0) === 0) return;
+    await this.db.execute(sql`
+      INSERT INTO site_settings (key, value, updated_at)
+      VALUES (${USE_REFERRAL_KEY}, 'true'::jsonb, now())
+      ON CONFLICT (key) DO NOTHING
+    `);
+    const pointAmount = Math.min(1_000_000, Math.max(0, Math.floor(Number(row.cf_recommend_point ?? 0)) || 0));
+    if (pointAmount > 0) {
+      // 포인트 설정은 한 행(JSON)이다 — 추천인 적립만 더하고, 이미 있으면 그대로 둔다
+      await this.db.execute(sql`
+        INSERT INTO site_settings (key, value, updated_at)
+        VALUES ('plugin:brick-point:settings', ${JSON.stringify({ referralPoint: pointAmount })}::jsonb, now())
+        ON CONFLICT (key) DO UPDATE
+          SET value = jsonb_build_object('referralPoint', ${pointAmount}::int) || site_settings.value, updated_at = now()
+          WHERE NOT (site_settings.value ? 'referralPoint')
+      `);
+    }
+    warnings.push(
+      `추천인 사용을 옛 설정에서 가져왔습니다${pointAmount ? ` — 추천한 회원에게 ${pointAmount}점` : ""}. ` +
+        "가입 화면에 추천 코드 칸이 생깁니다(그누보드의 추천인 아이디 대신 회원마다 추천 코드).",
+    );
   }
 
   /* ── 게시판 그룹 ─────────────────────────────────── */

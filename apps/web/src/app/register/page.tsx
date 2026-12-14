@@ -53,7 +53,21 @@ export default function RegisterPage() {
       .then((d) => setIdentity({ required: d.required === true, verified: d.verified === true }))
       .catch(() => setIdentity({ required: false, verified: false }));
   }, []);
-  const identityHref = `/identity?signup=1&next=${encodeURIComponent("/register")}`;
+  /*
+   * 추천인 — 운영자가 켠 사이트만 칸이 있다. 추천 링크(`/register?ref=코드`)로 오면 채워 둔다.
+   * 인증 화면을 다녀와도 코드가 남도록 돌아올 주소에 함께 싣는다.
+   */
+  const [referralOn, setReferralOn] = useState(false);
+  const [referralCode, setReferralCode] = useState("");
+  useEffect(() => {
+    const ref = new URLSearchParams(window.location.search).get("ref");
+    if (ref) setReferralCode(ref.slice(0, 16));
+    fetch("/api/register/options")
+      .then((r) => (r.ok ? r.json() : Promise.reject()))
+      .then((d) => setReferralOn(d.referral === true))
+      .catch(() => setReferralOn(false));
+  }, []);
+  const identityHref = `/identity?signup=1&next=${encodeURIComponent(referralCode ? `/register?ref=${referralCode}` : "/register")}`;
   const needIdentity = identity?.required === true && !identity.verified;
 
   /** 새 문제를 받는다 — 틀렸을 때도 다시 받아야 한다(한 번 쓴 토큰은 재사용되지 않는다) */
@@ -88,6 +102,7 @@ export default function RegisterPage() {
         ...form,
         ageConfirmed,
         ...(captcha ? { captchaToken: captcha.token, captchaAnswer } : {}),
+        ...(referralOn && referralCode.trim() ? { referralCode: referralCode.trim() } : {}),
         agreements: Object.fromEntries(agreements.map((a) => [a.kind, checked[a.kind] === true])),
       }),
     });
@@ -164,6 +179,18 @@ export default function RegisterPage() {
               aria-invalid={badField === "password" || undefined} value={form.password}
               onChange={(e) => setForm({ ...form, password: e.target.value })} />
           </label>
+
+          {referralOn && (
+            <label style={authLabel}>{t("register.referral")}
+              <input id="register-referralCode" style={authInput} maxLength={16} autoComplete="off"
+                autoCapitalize="characters" spellCheck={false} aria-describedby="register-referral-hint"
+                aria-invalid={badField === "referralCode" || undefined} value={referralCode}
+                onChange={(e) => setReferralCode(e.target.value)} />
+              <span id="register-referral-hint" style={{ display: "block", fontSize: 12.5, color: "var(--color-muted)", marginTop: 4 }}>
+                {t("register.referralHint")}
+              </span>
+            </label>
+          )}
 
           {captcha && (
             <label style={authLabel}>{t("register.captcha")}

@@ -137,8 +137,9 @@ export default function AdminSettingsPage() {
       </Card>
 
       <Card id="members" title={t("settings.members")} desc={t("settings.membersDesc")}
-        keys={["site.registration_open", "member.register_level", "member.nick_change_days", "member.one_person_one_account", "member.identity_required", "member.identity_at_signup", "moderation.denied_names", "moderation.denied_email_domains"]}>
+        keys={["site.registration_open", "member.register_level", "member.use_referral", "member.nick_change_days", "member.one_person_one_account", "member.identity_required", "member.identity_at_signup", "moderation.denied_names", "moderation.denied_email_domains"]}>
         <Check k="site.registration_open" label={t("settings.regOpen")} fallback />
+        <Check k="member.use_referral" label={t("settings.useReferral")} hint={t("settings.useReferralHint")} />
         <Check k="member.one_person_one_account" label={t("settings.onePerson")} hint={t("settings.onePersonHint")} />
         <Check k="member.identity_required" label={t("settings.identityRequired")} hint={t("settings.identityRequiredHint")} />
         <Check k="member.identity_at_signup" label={t("settings.identitySignup")} hint={t("settings.identitySignupHint")} />
@@ -201,4 +202,4 @@ export default function AdminSettingsPage() {
 }
 
 /** 서버가 boolean 으로 검증하는 키 — 미설정이면 false 로 보낸다 ("" 를 보내면 400) */
-const BOOLEAN_KEYS = new Set(["site.registration_open", "member.one_person_one_account", "member.identity_required", "member.identity_at_signup", "site.seo_noindex", "site.maintenance", "security.require_2fa_for_staff", "system.update_check"]);
+const BOOLEAN_KEYS = new Set(["site.registration_open", "member.use_referral", "member.one_person_one_account", "member.identity_required", "member.identity_at_signup", "site.seo_noindex", "site.maintenance", "security.require_2fa_for_staff", "system.update_check"]);

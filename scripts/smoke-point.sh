@@ -619,6 +619,63 @@ absent "사이트맵에 싣지 않는다 (검색엔진은 로그인 안내만 �
 contains "탈퇴" "$(curl -s -b "$TMP/dbl.txt" -X POST "$API/api/me/withdraw" -H 'content-type: application/json' -d '{"password":"memberpass1"}')" '"ok":true'
 check "탈퇴하면 열람 기록을 지운다" "$(psql_one "SELECT count(*) FROM board_point_passes WHERE user_id='$DBL_ID'")" "0"
 
+echo "── 추천인 (그누보드 mb_recommend · cf_recommend_point)"
+# 요청 본문은 파일로 — bash 3.2 는 인자 속 {"a","b"} 를 중괄호 확장한다
+regu() {
+  local extra=""
+  [[ -n "${2:-}" ]] && extra=",\"referralCode\":\"$2\""
+  printf '{"email":"%s@pt.test","password":"memberpass1","agreements":{"terms":true,"privacy":true,"third_party":true},"displayName":"%s"%s}' "$1" "$1" "$extra" > "$TMP/rr-$1.json"
+  jpost "$API/api/register" "$TMP/rr-$1.json"
+}
+logu() { printf '{"email":"%s@pt.test","password":"memberpass1"}' "$1" > "$TMP/rl-$1.json"; curl -s -o /dev/null -c "$TMP/$1.txt" -X POST "$API/api/auth/login" -H 'content-type: application/json' --data-binary "@$TMP/rl-$1.json"; }
+ubal() { curl -s -b "$TMP/$1.txt" "$PT/my" | python3 -c 'import sys,json;print(json.load(sys.stdin)["balance"])'; }
+uid()  { psql_one "SELECT id FROM users WHERE email='$1@pt.test'"; }
+contains "끈 사이트는 가입 화면에 추천인 칸이 없다" "$(curl -s "$API/api/register/options")" '"referral":false'
+regu rfa >/dev/null; logu rfa
+contains "끈 사이트는 내 추천 코드도 없다" "$(curl -s -b "$TMP/rfa.txt" "$API/api/me/referral")" '"enabled":false'
+check "끈 사이트는 코드를 만들지 않는다" "$(psql_one "SELECT count(*) FROM users WHERE referral_code IS NOT NULL")" "0"
+contains "끈 사이트는 옛 추천 링크의 코드를 보지 않는다 (가입은 된다)" "$(regu rfoff NOPE2345)" '"id"'
+check "  추천인은 적히지 않는다" "$(psql_one "SELECT count(*) FROM users WHERE email='rfoff@pt.test' AND referred_by IS NOT NULL")" "0"
+
+printf '{"member.use_referral":true}' > "$TMP/useref.json"
+curl -s -o /dev/null -b "$ADMIN" -X PUT "$API/api/settings" -H 'content-type: application/json' --data-binary "@$TMP/useref.json"
+printf '{"referralPoint":300}' > "$TMP/refpt.json"
+contains "추천인 적립 설정" "$(curl -s -b "$ADMIN" -X PUT "$PT/admin/settings" -H 'content-type: application/json' --data-binary "@$TMP/refpt.json")" '"referralPoint":300'
+contains "켜면 가입 화면에 칸이 생긴다" "$(curl -s "$API/api/register/options")" '"referral":true'
+check "내 추천 코드는 로그인해야 본다" "$(code "$API/api/me/referral")" "401"
+RF1="$(curl -s -b "$TMP/rfa.txt" "$API/api/me/referral")"
+RCODE="$(python3 -c 'import sys,json;print(json.load(sys.stdin).get("code",""))' <<< "$RF1")"
+check "처음 열면 8자 코드를 만든다" "${#RCODE}" "8"
+contains "  추천으로 온 회원은 아직 없다" "$RF1" '"count":0'
+check "다시 열어도 같은 코드" "$(curl -s -b "$TMP/rfa.txt" "$API/api/me/referral" | python3 -c 'import sys,json;print(json.load(sys.stdin).get("code",""))')" "$RCODE"
+RB0="$(ubal rfa)"
+RBAD="$(regu rfbad ZZZZ2222)"
+contains "없는 코드는 그 칸을 가리켜 거절한다 (조용히 버리면 추천한 사람이 적립을 못 받는다)" "$RBAD" '"field":"referralCode"'
+check "  거절된 가입은 계정을 만들지 않는다" "$(psql_one "SELECT count(*) FROM users WHERE email='rfbad@pt.test'")" "0"
+LOWER="$(tr 'A-Z' 'a-z' <<< "$RCODE")"
+contains "소문자로 적어도 받는다 (링크를 손으로 옮겨 적는다)" "$(regu rfb "$LOWER")" '"id"'
+check "  가입한 회원에 추천인이 적힌다" "$(psql_one "SELECT count(*) FROM users WHERE email='rfb@pt.test' AND referred_by='$(uid rfa)'")" "1"
+sleep 1
+check "추천한 회원이 300 받는다" "$(ubal rfa)" "$((RB0 + 300))"
+contains "  내역에 '회원 추천'" "$(curl -s -b "$TMP/rfa.txt" "$PT/my")" "회원 추천"
+logu rfb
+check "가입한 회원은 가입 적립만 받는다" "$(ubal rfb)" "1000"
+check "같은 가입으로 두 번 주지 않는다 (원장에 한 줄)" "$(psql_one "SELECT count(*) FROM point_ledger WHERE ref_type='user.referral' AND ref_id='$(uid rfb)'")" "1"
+contains "내 추천으로 가입한 수" "$(curl -s -b "$TMP/rfa.txt" "$API/api/me/referral")" '"count":1'
+absent "  누가 가입했는지는 주지 않는다" "$(curl -s -b "$TMP/rfa.txt" "$API/api/me/referral")" "rfb"
+# 가입한 회원이 떠나면 — 그 사람과의 연결을 지우고, 추천 수에서도 빠진다
+RFB_ID="$(uid rfb)"
+printf '{"password":"memberpass1"}' > "$TMP/wd-rfb.json"
+contains "추천으로 온 회원이 탈퇴" "$(curl -s -b "$TMP/rfb.txt" -X POST "$API/api/me/withdraw" -H 'content-type: application/json' --data-binary "@$TMP/wd-rfb.json")" '"ok":true'
+check "  탈퇴하면 추천인 연결을 지운다" "$(psql_one "SELECT count(*) FROM users WHERE id='$RFB_ID' AND referred_by IS NOT NULL")" "0"
+contains "  추천 수에서 빠진다" "$(curl -s -b "$TMP/rfa.txt" "$API/api/me/referral")" '"count":0'
+# 추천한 회원이 떠나면 — 그 코드로는 더 가입이 이어지지 않는다
+printf '{"password":"memberpass1"}' > "$TMP/wd-rfa.json"
+RFA_ID="$(uid rfa)"
+contains "추천한 회원이 탈퇴" "$(curl -s -b "$TMP/rfa.txt" -X POST "$API/api/me/withdraw" -H 'content-type: application/json' --data-binary "@$TMP/wd-rfa.json")" '"ok":true'
+check "  탈퇴하면 추천 코드를 지운다" "$(psql_one "SELECT count(*) FROM users WHERE id='$RFA_ID' AND referral_code IS NOT NULL")" "0"
+contains "  떠난 사람의 링크로는 가입이 거절된다" "$(regu rfc "$RCODE")" '"field":"referralCode"'
+
 echo "── 플러그인 비활성화 시 서비스 해제"
 # 끄기 전에 선언 화면이 열리는 것을 확인해 둔다 (끈 뒤와 대조하기 위해)
 check "끄기 전 내역 화면은 200" \

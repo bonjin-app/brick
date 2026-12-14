@@ -10,6 +10,7 @@ import { IdentityService, SIGNUP_COOKIE, signupCookie } from "../identity/identi
 import type { BrickDb } from "@brick/database";
 import { siteSettings, users } from "@brick/database";
 import { registerLevel } from "./register-level.js";
+import { ensureReferralCode, findReferrer, normalizeReferralCode, referralEnabled } from "./referral.js";
 import type { HookBus } from "@brick/core";
 import { AdminGuard, AuthGuard } from "../auth/auth.guard.js";
 import { AuthService } from "../auth/auth.service.js";
@@ -57,6 +58,27 @@ export class UsersController {
     return Number.isFinite(n) && n > 0 ? Math.min(n, 3650) : 0;
   }
 
+  /** 가입 화면이 그릴 칸 — 공개. 추천인 칸은 운영자가 켰을 때만 */
+  @Get("register/options")
+  async registerOptions() {
+    return { referral: await referralEnabled(this.db) };
+  }
+
+  /**
+   * 내 추천 코드 — 추천 링크(`/register?ref=코드`)로 나눈다. 처음 열 때 만든다.
+   * 추천으로 가입한 수만 준다(누가 가입했는지는 주지 않는다 — 그 회원의 정보다).
+   */
+  @Get("me/referral")
+  @UseGuards(AuthGuard)
+  async myReferral(@Req() req: FastifyRequest & { user: { id: string } }) {
+    if (!(await referralEnabled(this.db))) return { enabled: false };
+    const code = await ensureReferralCode(this.db, req.user.id);
+    const { rows } = await this.db.execute(sql`
+      SELECT count(*) AS n FROM users WHERE referred_by = ${req.user.id}::uuid AND withdrawn_at IS NULL
+    `);
+    return { enabled: true, code, count: Number(rows[0]?.n ?? 0) };
+  }
+
   /** 회원가입 — site.registration_open 설정으로 열고 닫을 수 있다 */
   @Post("register")
   async register(
@@ -67,6 +89,8 @@ export class UsersController {
       agreements?: Record<string, boolean>;
       /** 만 14세 이상 확인 */
       ageConfirmed?: boolean;
+      /** 추천 코드 (선택) — 추천인 사용을 켠 사이트만 본다 */
+      referralCode?: string;
     },
     @Req() req: FastifyRequest,
     @Res({ passthrough: true }) reply: FastifyReply,
@@ -150,6 +174,17 @@ export class UsersController {
       });
     }
 
+    /*
+     * 추천인 — 잘못 적은 코드는 조용히 버리지 않고 그 칸을 가리켜 거절한다. 버리면 추천한 사람은 포인트를 못 받고
+     * 아무도 그 이유를 모른다. 추천인 사용을 끈 사이트에서는 코드를 보지 않는다(옛 추천 링크로 와도 가입은 된다).
+     */
+    let referrerId: string | null = null;
+    const referralCode = normalizeReferralCode(body?.referralCode);
+    if (referralCode && (await referralEnabled(this.db))) {
+      referrerId = await findReferrer(this.db, referralCode);
+      if (!referrerId) throw invalid("추천인 코드를 찾을 수 없습니다.", "referralCode");
+    }
+
     const id = uuidv7();
     const passwordHash = await argon2.hash(body.password);
     const level = await registerLevel(this.db);
@@ -166,6 +201,7 @@ export class UsersController {
           displayName,
           role: "member",
           level,
+          referredBy: referrerId,
         });
         const consent = await this.agreements.recordForUser(tx as unknown as BrickDb, {
           userId: id,
@@ -201,7 +237,8 @@ export class UsersController {
       // 메일 실패는 조용히 넘긴다 (재발송 경로가 있다)
     }
 
-    await this.hooks.doAction("user.registered", { userId: id, email });
+    // referrerId — 추천인 적립(brick-point)이 듣는다. 구독자는 가입한 회원 id 로 한 번만 적립한다(멱등)
+    await this.hooks.doAction("user.registered", { userId: id, email, referrerId });
     await this.audit.record({ action: "user.register", targetType: "user", targetId: id, summary: email, ip: req.ip });
     return { id };
   }

@@ -31,6 +31,7 @@ CREATE TABLE `g5_member` (
   `mb_point` int(11) NOT NULL DEFAULT '0',
   `mb_datetime` datetime NOT NULL DEFAULT '0000-00-00 00:00:00',
   `mb_leave_date` varchar(8) NOT NULL DEFAULT '',
+  `mb_recommend` varchar(20) NOT NULL DEFAULT '',
   PRIMARY KEY (`mb_no`),
   UNIQUE KEY `mb_id` (`mb_id`),
   KEY `mb_email` (`mb_email`)
@@ -38,16 +39,16 @@ CREATE TABLE `g5_member` (
 
 -- 컬럼 목록을 생략한 INSERT (phpMyAdmin 기본 설정 중 하나)
 INSERT INTO `g5_member` VALUES
-(1,'admin','$2y$10$FyKjLYbhECExcucxc5w07.YoOgJlpiz2.txzyuE/uSyj45TSlffZ.','관리자','최고관리자','admin@old.test',10,5000,'2015-03-01 09:00:00',''),
-(2,'staff','$2y$10$FyKjLYbhECExcucxc5w07.YoOgJlpiz2.txzyuE/uSyj45TSlffZ.','운영자','운영','staff@old.test',8,1200,'2016-07-15 14:30:00',''),
-(3,'hong','5f4dcc3b5aa765d61d8327deb882cf99','홍길동','길동','hong@old.test',2,300,'2018-01-20 11:00:00',''),
-(4,'noemail','5f4dcc3b5aa765d61d8327deb882cf99','이메일없음','무명','',2,0,'2019-05-05 08:00:00','');
+(1,'admin','$2y$10$FyKjLYbhECExcucxc5w07.YoOgJlpiz2.txzyuE/uSyj45TSlffZ.','관리자','최고관리자','admin@old.test',10,5000,'2015-03-01 09:00:00','',''),
+(2,'staff','$2y$10$FyKjLYbhECExcucxc5w07.YoOgJlpiz2.txzyuE/uSyj45TSlffZ.','운영자','운영','staff@old.test',8,1200,'2016-07-15 14:30:00','',''),
+(3,'hong','5f4dcc3b5aa765d61d8327deb882cf99','홍길동','길동','hong@old.test',2,300,'2018-01-20 11:00:00','','staff'),
+(4,'noemail','5f4dcc3b5aa765d61d8327deb882cf99','이메일없음','무명','',2,0,'2019-05-05 08:00:00','','ghost');
 
 -- 한 행씩 넣은 INSERT + 컬럼 목록을 명시한 형태
 INSERT INTO `g5_member` (`mb_no`,`mb_id`,`mb_password`,`mb_name`,`mb_nick`,`mb_email`,`mb_level`,`mb_point`,`mb_datetime`,`mb_leave_date`) VALUES
 (5,'dup','5f4dcc3b5aa765d61d8327deb882cf99','중복','중복회원','hong@old.test',2,0,'2020-02-02 02:02:02','');
-INSERT INTO `g5_member` (`mb_no`,`mb_id`,`mb_password`,`mb_name`,`mb_nick`,`mb_email`,`mb_level`,`mb_point`,`mb_datetime`,`mb_leave_date`) VALUES
-(6,'weird','plaintext-not-a-hash','이상한','이상','weird@old.test',3,0,'0000-00-00 00:00:00','');
+INSERT INTO `g5_member` (`mb_no`,`mb_id`,`mb_password`,`mb_name`,`mb_nick`,`mb_email`,`mb_level`,`mb_point`,`mb_datetime`,`mb_leave_date`,`mb_recommend`) VALUES
+(6,'weird','plaintext-not-a-hash','이상한','이상','weird@old.test',3,0,'0000-00-00 00:00:00','','hong');
 INSERT INTO `g5_member` (`mb_no`,`mb_id`,`mb_password`,`mb_name`,`mb_nick`,`mb_email`,`mb_level`,`mb_point`,`mb_datetime`,`mb_leave_date`) VALUES
 (7,'left','5f4dcc3b5aa765d61d8327deb882cf99','탈퇴자','떠남','left@old.test',1,0,'2017-01-01 00:00:00','20210301');
 
@@ -76,11 +77,13 @@ CREATE TABLE `g5_config` (
   `cf_admin_email` varchar(255) NOT NULL DEFAULT '',
   `cf_privacy_officer` varchar(255) NOT NULL DEFAULT '',
   `cf_register_level` tinyint(4) NOT NULL DEFAULT '2',
+  `cf_use_recommend` tinyint(4) NOT NULL DEFAULT '0',
+  `cf_recommend_point` int(11) NOT NULL DEFAULT '0',
   PRIMARY KEY (`cf_title`)
 ) ENGINE=MyISAM DEFAULT CHARSET=utf8;
 
 INSERT INTO `g5_config` VALUES
-('옛 사이트','달빛상회','김대표','123-45-67890','제2020-서울강남-0001호','서울시 강남구 테헤란로 1','02-123-4567','admin@old.test','김보호',3);
+('옛 사이트','달빛상회','김대표','123-45-67890','제2020-서울강남-0001호','서울시 강남구 테헤란로 1','02-123-4567','admin@old.test','김보호',3,1,500);
 
 CREATE TABLE `g5_board_good` (
   `bg_id` int(11) NOT NULL AUTO_INCREMENT,

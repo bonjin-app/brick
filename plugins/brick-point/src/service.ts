@@ -64,6 +64,8 @@ export interface PointSettings {
   expireDays: number;
   /** 회원가입 적립 */
   signupPoint: number;
+  /** 추천인 적립 — 내 추천 코드로 누가 가입하면 나에게 (그누보드 cf_recommend_point) */
+  referralPoint: number;
   /** 게시글 작성 적립 */
   postPoint: number;
   /** 댓글 작성 적립 */
@@ -83,6 +85,7 @@ export interface PointSettings {
 export const DEFAULT_SETTINGS: PointSettings = {
   expireDays: 365,
   signupPoint: 1000,
+  referralPoint: 0,
   postPoint: 10,
   commentPoint: 5,
   reviewPoint: 100,

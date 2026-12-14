@@ -139,6 +139,9 @@ export default function AccountPage() {
    */
   const [cert, setCert] = useState<{ verified: boolean; adult: boolean; verifiedAt: string | null; required?: boolean } | null>(null);
   const [certAvailable, setCertAvailable] = useState(false);
+  /** 추천인 — 운영자가 켠 사이트만. 코드는 처음 열 때 서버가 만든다 */
+  const [referral, setReferral] = useState<{ code: string; count: number } | null>(null);
+  const [referralCopied, setReferralCopied] = useState(false);
 
   const say = (ok: string) => { setNotice(ok); setError(""); };
   const oops = (message?: string) => { setError(message || t("account.fail")); setNotice(""); };
@@ -183,6 +186,9 @@ export default function AccountPage() {
       .catch(() => {});
     fetch("/api/identity/providers").then((s) => (s.ok ? s.json() : { items: [] }))
       .then((d) => setCertAvailable((d.items ?? []).length > 0))
+      .catch(() => {});
+    fetch("/api/me/referral").then((s) => (s.ok ? s.json() : null))
+      .then((d) => setReferral(d?.enabled ? { code: String(d.code), count: Number(d.count ?? 0) } : null))
       .catch(() => {});
   }
   useEffect(() => { load().catch(() => oops()); }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -513,6 +519,29 @@ export default function AccountPage() {
                   </a>
                 ))}
               </div>
+            </section>
+          )}
+
+          {/* ── 친구 추천 (그누보드 추천인) — 링크를 나누면 그 링크로 가입할 때 코드가 채워진다 ── */}
+          {referral && (
+            <section style={card}>
+              <h2 style={h2}>{t("account.referral")}</h2>
+              <p style={{ margin: "0 0 8px", fontSize: 14, color: "var(--color-text-soft)" }}>{t("account.referralHint")}</p>
+              <p style={{ margin: "0 0 8px", fontSize: 14 }}>
+                {t("account.referralCode")} — <strong style={{ letterSpacing: 1 }}>{referral.code}</strong>
+              </p>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                <input readOnly aria-label={t("account.referralLink")} style={{ flex: "1 1 260px", padding: 8, fontSize: 13 }}
+                  value={`${window.location.origin}/register?ref=${referral.code}`}
+                  onFocus={(e) => e.target.select()} />
+                <button type="button" style={saveBtn} onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(`${window.location.origin}/register?ref=${referral.code}`);
+                    setReferralCopied(true);
+                  } catch { /* 복사가 막힌 브라우저 — 칸을 눌러 선택해 복사한다 */ }
+                }}>{referralCopied ? t("account.referralCopied") : t("account.referralCopy")}</button>
+              </div>
+              <p style={{ margin: "8px 0 0", fontSize: 13, color: "var(--color-muted)" }}>{t("account.referralCount", { n: String(referral.count) })}</p>
             </section>
           )}
 

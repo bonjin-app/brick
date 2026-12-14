@@ -11,6 +11,9 @@ export const users = pgTable(
     role: varchar("role", { length: 20 }).notNull().default("member"), // admin | manager | member
     /** 회원 레벨 1~10 (그누보드 mb_level, 기본 2) — 게시판이 "레벨 N 이상" 으로 읽기·쓰기를 나눈다. 역할과 따로 간다 */
     level: smallint("level").notNull().default(2),
+    // 추천 코드(처음 볼 때 만든다)와 가입할 때 적은 추천인 — 그누보드 mb_recommend
+    referralCode: varchar("referral_code", { length: 16 }),
+    referredBy: uuid("referred_by"),
     emailVerifiedAt: timestamp("email_verified_at", { withTimezone: true }),
     /**
      * 비밀번호로 로그인할 수 있는가.

@@ -79,6 +79,8 @@ const EDITABLE_SETTINGS: Record<string, "string" | "boolean"> = {
   "member.nick_change_days": "string",
   // 가입 레벨(1~9, 기본 2) — 그누보드 cf_register_level. 1 로 받으면 운영자가 2 로 올릴 때까지 회원 게시판을 못 읽는다("가입 승인")
   "member.register_level": "string",
+  // 추천인 — 가입 화면에 추천 코드 칸, 마이페이지에 내 추천 링크(그누보드 cf_use_recommend). 적립은 포인트 플러그인 설정
+  "member.use_referral": "boolean",
   // 한 사람 한 계정 — 본인인증(CI)이 같은 사람이 두 번째 계정에서 인증하지 못하게 한다.
   // 인증 자체를 강제하지는 않는다(성인 상품·게시판이 필요할 때 요구한다)
   "member.one_person_one_account": "boolean",
