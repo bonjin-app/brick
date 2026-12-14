@@ -57,6 +57,7 @@
 | 토론 보호 | 다른 사람의 댓글이 게시판 설정의 수 이상 달린 글은 작성자가 지우지·고치지 못한다("댓글 달린 글 삭제·수정 제한", 0 = 제한 없음 — 그누보드 `bo_count_delete`·`bo_count_modify`) |
 | 공지 | 상단 고정 (운영자만) |
 | RSS | 공개 게시판만 (읽기 포인트를 받는 게시판 제외) |
+| 글쓰기·댓글 적립 | 게시판마다 "글쓰기 적립 포인트"·"댓글 적립 포인트"(그누보드 `bo_write_point`·`bo_comment_point`). 비우면 포인트 설정의 사이트 공통 값, 0 이면 적립 없음. 지우면 거둔다 |
 | 읽기·내려받기 포인트 | 게시판마다 "글 읽기 포인트"·"첨부 내려받기 포인트"(그누보드 `bo_read_point`·`bo_download_point`, 0 = 무료). 아래 절 |
 
 ## 기존 PHP 게시판과 다른 점
@@ -186,8 +187,11 @@ Node 내장 scrypt로 충분하며, 무엇보다 평문을 저장하지 않습�
 
 | 훅 | 시점 |
 |---|---|
-| `board.post.created` | 글 작성 후 — `{ postId, board, authorId }` |
-| `board.comment.created` | 댓글 작성 후 — `{ commentId, postId }` |
+| `board.post.created` | 글 작성 후 — `{ postId, board, authorId, points }` |
+| `board.comment.created` | 댓글 작성 후 — `{ commentId, postId, board, authorId, points }` |
+
+`points` 는 그 게시판이 정한 적립(`null` 이면 사이트 공통 값을 쓰라는 뜻, 0 이면 적립하지 않음)이다 — 포인트 플러그인이
+게시판 표를 읽지 않고도 게시판별 적립을 할 수 있게 싣는다.
 
 포인트 적립이나 알림을 붙이려면 이 훅을 구독하세요.
 

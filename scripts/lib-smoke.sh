@@ -19,13 +19,18 @@ LIB_SMOKE_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # 파이프라인 하나가 스크립트 전체를 죽인다 — CI 에서 "고아 프로세스 정리"가
 # 실행조차 되지 않고 조용히 중단된 적이 있다. 그래서 끝에서 0 을 돌려준다.
 # lsof 가 없는 리눅스 이미지도 있으므로 ss · fuser 로 물러난다.
+#
+# 셋 다 **시한을 건다**(10초). lsof 는 가끔 돌아오지 않는다 — 이 머신에서 theme·updates 수트가 그 자리에서 9분·19분
+# 멈췄고, CI 에서도 수트 하나가 한 시간 넘게 끝나지 않았다. 시한이 지나면 "알 수 없음"(빈 값)이고 assert_own_api 는
+# 확인할 수 없는 것을 실패로 만들지 않는다. macOS 에는 timeout 이 없어 perl 의 alarm 을 쓴다(둘 다 기본으로 있다).
+_port_probe() { perl -e 'alarm shift; exec @ARGV or exit 127' 10 "$@"; }
 pids_on_port() {
   if command -v lsof >/dev/null 2>&1; then
-    lsof -nP -iTCP:"$1" -sTCP:LISTEN 2>/dev/null | awk 'NR>1 {print $2}' | sort -u || true
+    _port_probe lsof -nP -iTCP:"$1" -sTCP:LISTEN 2>/dev/null | awk 'NR>1 {print $2}' | sort -u || true
   elif command -v ss >/dev/null 2>&1; then
-    ss -lptnH "sport = :$1" 2>/dev/null | grep -o 'pid=[0-9]*' | cut -d= -f2 | sort -u || true
+    _port_probe ss -lptnH "sport = :$1" 2>/dev/null | grep -o 'pid=[0-9]*' | cut -d= -f2 | sort -u || true
   elif command -v fuser >/dev/null 2>&1; then
-    fuser -n tcp "$1" 2>/dev/null | tr -s ' ' '\n' | grep -E '^[0-9]+$' | sort -u || true
+    _port_probe fuser -n tcp "$1" 2>/dev/null | tr -s ' ' '\n' | grep -E '^[0-9]+$' | sort -u || true
   fi
   return 0
 }

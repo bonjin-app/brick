@@ -642,6 +642,13 @@ export class MigrateService {
      * Brick 은 차감만 둔다(읽기를 적립하면 새로고침으로 쌓인다): 음수는 그 크기로 옮기고 양수는 옮기지 않고 알린다.
      */
     const canCharge = await this.columnsExist("board_boards", ["read_point", "download_point"]);
+    /*
+     * 글쓰기 · 댓글 적립(bo_write_point · bo_comment_point) — 그누보드는 게시판마다 값을 갖는다. 옮기지 않으면 모든 게시판이
+     * 사이트 공통 값으로 적립해, 적립하지 않던 잡담 게시판이 적립을 시작한다. 음수(글쓰기에 포인트를 쓰게 하던 게시판)는
+     * 적립으로 뒤집히지 않게 0(적립 없음)으로 옮기고 알린다 — Brick 은 글쓰기 차감을 두지 않는다.
+     */
+    const canEarn = await this.columnsExist("board_boards", ["write_point", "comment_point"]);
+    const writeChargeBoards: string[] = [];
     let chargesDropped = false;
     const rewardsDropped: string[] = [];
     const cost = (v: unknown) => Math.min(1_000_000, Math.max(0, -Math.floor(Number(v ?? 0) || 0)));
@@ -706,6 +713,14 @@ export class MigrateService {
             WHERE id = ${boardId}::uuid
           `);
         }
+        if (canEarn) {
+          const earn = (v: unknown) => Math.min(1_000_000, Math.max(0, Math.floor(Number(v ?? 0) || 0)));
+          if (Number(row.bo_write_point ?? 0) < 0 || Number(row.bo_comment_point ?? 0) < 0) writeChargeBoards.push(table);
+          await this.db.execute(sql`
+            UPDATE board_boards SET write_point = ${earn(row.bo_write_point)}, comment_point = ${earn(row.bo_comment_point)}
+            WHERE id = ${boardId}::uuid
+          `);
+        }
         const readCost = cost(row.bo_read_point);
         const downloadCost = cost(row.bo_download_point);
         if (Number(row.bo_read_point ?? 0) > 0 || Number(row.bo_download_point ?? 0) > 0) rewardsDropped.push(table);
@@ -739,6 +754,11 @@ export class MigrateService {
     }
     if (chargesDropped) {
       warnings.push("게시판의 글 읽기·내려받기 포인트(bo_read_point·bo_download_point)가 있었지만 게시판 플러그인이 낡아 옮기지 못했습니다 — 플러그인을 업데이트한 뒤 게시판 설정에서 직접 지정하세요.");
+    }
+    if (writeChargeBoards.length) {
+      warnings.push(
+        `게시판 ${writeChargeBoards.join(", ")} 은 글쓰기·댓글에 포인트를 쓰게(차감) 되어 있었습니다 — Brick 은 글쓰기 차감을 두지 않아 그 게시판은 적립 없음(0)으로 옮겼습니다.`,
+      );
     }
     if (rewardsDropped.length) {
       warnings.push(

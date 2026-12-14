@@ -454,6 +454,43 @@ sleep 2
 check "글이 실제로 지워졌다" "$(code "$BD/posts/$LPOST")" "404"
 check "그 글에 단 다른 회원의 댓글 적립도 거둔다" "$(tbal)" "$TB0"
 
+echo "── 게시판별 글쓰기 · 댓글 적립 (그누보드 bo_write_point · bo_comment_point)"
+# 사이트 하나의 값으로는 "질문 게시판은 후하게, 잡담은 주지 않음" 을 할 수 없었다. 비우면 사이트 공통, 0 이면 적립 없음
+printf '{"slug":"qna","title":"질문","write_role":"member","comment_role":"member","write_interval":0,"write_point":70,"comment_point":0}' > "$TMP/qna.json"
+curl -s -o /dev/null -b "$ADMIN" -X POST "$BD/admin/boards" -H 'content-type: application/json' --data-binary "@$TMP/qna.json"
+printf '{"slug":"chat","title":"잡담","write_role":"member","comment_role":"member","write_interval":0}' > "$TMP/chat.json"
+curl -s -o /dev/null -b "$ADMIN" -X POST "$BD/admin/boards" -H 'content-type: application/json' --data-binary "@$TMP/chat.json"
+check "게시판마다 값을 저장한다 (적지 않으면 사이트 공통)" \
+  "$(psql_one "SELECT string_agg(slug || ':' || coalesce(write_point::text, '공통') || '/' || coalesce(comment_point::text, '공통'), ',' ORDER BY slug) FROM board_boards WHERE slug IN ('qna','chat')")" "chat:공통/공통,qna:70/0"
+printf '{"slug":"neg","title":"음수","write_point":-10}' > "$TMP/neg.json"
+check "음수는 받지 않는다 (글쓰기 차감은 두지 않는다)" "$(code -b "$ADMIN" -X POST "$BD/admin/boards" -H 'content-type: application/json' --data-binary "@$TMP/neg.json")" "400"
+# 사이트 공통 값은 앞 절에서 바뀌었을 수 있다 — 설정에서 읽는다(게시판 값과 같으면 무엇으로 적립했는지 가릴 수 없다)
+SITE_PP="$(curl -s -b "$ADMIN" "$PT/admin/settings" | python3 -c 'import sys,json;print(json.load(sys.stdin)["postPoint"])')"
+check "사이트 공통 값과 게시판 값이 달라야 시험이 된다" "$([[ "$SITE_PP" != 70 ]] && echo 다름)" "다름"
+EB="$(balance)"
+printf '{"title":"질문 글","content":"<p>질문</p>"}' > "$TMP/q1.json"
+QP="$(curl -s -b "$MEMBER" -X POST "$BD/boards/qna/posts" -H 'content-type: application/json' --data-binary "@$TMP/q1.json" | python3 -c 'import sys,json;print(json.load(sys.stdin).get("id",""))')"
+sleep 1
+check "질문 게시판 글은 그 게시판의 값으로 (+70)" "$(balance)" "$((EB + 70))"
+QC="$(curl -s -b "$MEMBER" -X POST "$BD/posts/$QP/comments" -H 'content-type: application/json' -d '{"content":"댓글"}' | python3 -c 'import sys,json;print(json.load(sys.stdin).get("id",""))')"
+sleep 1
+check "댓글 적립 0 인 게시판은 적립하지 않는다" "$(balance)" "$((EB + 70))"
+check "원장에도 남기지 않는다" "$(psql_one "SELECT count(*) FROM point_ledger WHERE ref_type='board.comment' AND ref_id='$QC'")" "0"
+printf '{"title":"잡담 글","content":"<p>잡담</p>"}' > "$TMP/c1.json"
+curl -s -o /dev/null -b "$MEMBER" -X POST "$BD/boards/chat/posts" -H 'content-type: application/json' --data-binary "@$TMP/c1.json"
+sleep 1
+check "값을 적지 않은 게시판은 사이트 공통" "$(balance)" "$((EB + 70 + SITE_PP))"
+curl -s -o /dev/null -b "$MEMBER" -X DELETE "$BD/posts/$QP"; sleep 1
+check "지우면 그 게시판에서 받은 만큼 거둔다 (-70)" "$(balance)" "$((EB + SITE_PP))"
+# 관리 화면에서 칸을 비우면 다시 사이트 공통으로 — 0 과 다르다
+QBID="$(psql_one "SELECT id FROM board_boards WHERE slug='qna'")"
+printf '{"slug":"qna","title":"질문","write_role":"member","comment_role":"member","write_interval":0,"write_point":null,"comment_point":""}' > "$TMP/qna2.json"
+curl -s -o /dev/null -b "$ADMIN" -X PUT "$BD/admin/boards/$QBID" -H 'content-type: application/json' --data-binary "@$TMP/qna2.json"
+check "비운 칸은 사이트 공통으로 돌아간다 (0 이 아니다)" "$(psql_one "SELECT coalesce(write_point::text, '공통') || '/' || coalesce(comment_point::text, '공통') FROM board_boards WHERE slug='qna'")" "공통/공통"
+curl -s -o /dev/null -b "$MEMBER" -X POST "$BD/boards/qna/posts" -H 'content-type: application/json' --data-binary "@$TMP/q1.json"
+sleep 1
+check "그 뒤로는 사이트 공통" "$(balance)" "$((EB + 2 * SITE_PP))"
+
 echo "── 게시판 글 읽기 · 첨부 내려받기 포인트 (그누보드 bo_read_point · bo_download_point)"
 # 자료실·유료 정보 게시판. 그누보드는 글을 여는 순간 말없이 빼고, 비회원은 뺄 계정이 없어 공짜로 읽었다.
 # 여기서는 값을 보고 눌러야 쓰고(한 글은 한 번), 비회원은 로그인해야 읽는다. 글쓴이·운영진은 내지 않는다.

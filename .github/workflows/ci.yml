@@ -14,6 +14,9 @@ jobs:
   build:
     name: 빌드 및 스모크 테스트
     runs-on: ubuntu-latest
+    # 보통 12분이다. 수트 하나가 멈추면(포트 확인 lsof 가 돌아오지 않은 적이 있다) 기본 6시간 동안 러너를 붙잡고,
+    # 그동안 main 의 상태를 알 수 없다 — 넉넉히 잡되 멈춘 것은 빨갛게 끝낸다
+    timeout-minutes: 40
 
     services:
       postgres:

@@ -38,6 +38,12 @@ const KIND_LABEL: Record<string, string> = {
  * 게시판이나 쇼핑몰이 이 플러그인을 알지 못해도 각자 동작한다.
  * 반대로 이 플러그인은 게시판이 없어도 동작한다.
  */
+/** 게시판이 실어 보낸 적립(0 이상의 정수)이 있으면 그것, 아니면 사이트 공통 값 — 이상한 값은 공통 값으로 */
+function earnOf(boardPoint: unknown, siteDefault: number): number {
+  const n = typeof boardPoint === "number" ? Math.floor(boardPoint) : NaN;
+  return Number.isFinite(n) && n >= 0 ? n : siteDefault;
+}
+
 export default definePlugin(async (ctx) => {
   bindI18n(ctx);
   const db = ctx.db as PluginDb;
@@ -72,14 +78,15 @@ export default definePlugin(async (ctx) => {
   });
 
   ctx.hooks.onAction("board.post.created", "brick-point", async (payload) => {
-    const { postId, authorId } = (payload ?? {}) as { postId?: string; authorId?: string | null };
+    const { postId, authorId, points: boardPoint } = (payload ?? {}) as { postId?: string; authorId?: string | null; points?: number | null };
     // 비회원 글은 적립 대상이 아니다
     if (!postId || !authorId) return;
-    const s = await settings();
-    if (s.postPoint > 0) {
+    // 게시판이 정한 적립이 있으면 그것(0 이면 적립 없음), 없으면 사이트 공통 — 그누보드의 게시판별 글쓰기 포인트
+    const amount = earnOf(boardPoint, (await settings()).postPoint);
+    if (amount > 0) {
       await points.grant({
         userId: authorId,
-        amount: s.postPoint,
+        amount,
         reason: "게시글 작성",
         refType: "board.post",
         refId: postId,
@@ -88,13 +95,13 @@ export default definePlugin(async (ctx) => {
   });
 
   ctx.hooks.onAction("board.comment.created", "brick-point", async (payload) => {
-    const { commentId, authorId } = (payload ?? {}) as { commentId?: string; authorId?: string | null };
+    const { commentId, authorId, points: boardPoint } = (payload ?? {}) as { commentId?: string; authorId?: string | null; points?: number | null };
     if (!commentId || !authorId) return;
-    const s = await settings();
-    if (s.commentPoint > 0) {
+    const amount = earnOf(boardPoint, (await settings()).commentPoint);
+    if (amount > 0) {
       await points.grant({
         userId: authorId,
-        amount: s.commentPoint,
+        amount,
         reason: "댓글 작성",
         refType: "board.comment",
         refId: commentId,

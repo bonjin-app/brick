@@ -270,7 +270,9 @@ export default function PluginResourcePage() {
   function blank(): Row {
     const row: Row = {};
     for (const f of res!.fields) {
-      if (f.type === "boolean") row[f.name] = false;
+      // 확장이 정한 처음 값 — 숫자 칸의 null 은 "비우면 다른 곳의 값을 따른다" 다(0 으로 시작하면 저장만 해도 "없음" 이 된다)
+      if (f.defaultValue !== undefined) row[f.name] = f.defaultValue;
+      else if (f.type === "boolean") row[f.name] = false;
       else if (f.type === "number" || f.type === "money") row[f.name] = 0;
       else if (f.type === "select") row[f.name] = f.required ? (f.options?.[0]?.value ?? "") : "";
       else row[f.name] = "";

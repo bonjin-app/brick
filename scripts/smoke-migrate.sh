@@ -202,6 +202,12 @@ check "댓글 달린 글의 삭제·수정 한도(bo_count_delete · bo_count_mo
 # 글 읽기·내려받기 포인트 — 그누보드는 음수가 차감. 자료실의 값을 버리면 옮긴 날부터 유료 글이 무료가 된다
 check "글 읽기·내려받기 포인트(bo_read_point · bo_download_point)를 차감액으로 옮긴다" \
   "$(psql_q "SELECT string_agg(slug || ':' || read_point || '/' || download_point, ',' ORDER BY slug) AS x FROM board_boards WHERE slug IN ('empty','free','notice')")" "empty:0/0,free:10/20,notice:0/0"
+# 글쓰기·댓글 적립 — 옮기지 않으면 모든 게시판이 사이트 공통 값으로 적립한다(적립 없던 공지가 적립을 시작한다)
+check "글쓰기·댓글 적립(bo_write_point · bo_comment_point)을 게시판마다 옮긴다" \
+  "$(psql_q "SELECT string_agg(slug || ':' || write_point || '/' || comment_point, ',' ORDER BY slug) AS x FROM board_boards WHERE slug IN ('empty','free','notice')")" "empty:5/1,free:20/3,notice:0/0"
+check "글쓰기 차감(음수)은 적립으로 뒤집지 않는다 — 적립 없음" \
+  "$(psql_q "SELECT write_point || '/' || comment_point AS x FROM board_boards WHERE slug = 'secret-room'")" "0/0"
+contains "그렇다고 말한다" "$RUN" "글쓰기·댓글에 포인트를 쓰게(차감) 되어 있었습니다"
 contains "읽기 적립(+)은 옮기지 않고 그렇다고 말한다" "$RUN" "게시판 empty 은 글 읽기·내려받기에 포인트를 적립"
 # 그누보드에서 이미 값을 치르고 읽은 글을 옮긴 날부터 다시 내게 하지 않는다 — 적립(+) 기록은 이용권이 아니다
 contains "이미 낸 기록을 옮긴다" "$RUN" '"passes":{"created":2}'

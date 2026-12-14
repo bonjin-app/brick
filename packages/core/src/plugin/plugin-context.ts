@@ -787,6 +787,11 @@ export interface AdminField {
   readOnly?: boolean;
   placeholder?: string;
   /**
+   * 새 행을 만들 때 칸에 미리 넣는 값. 없으면 숫자는 0, 글자는 빈칸, 체크는 꺼짐이다.
+   * 숫자 칸에서 "비우면 다른 곳의 값을 따른다" 를 뜻하려면 `null` 을 준다 — 0 으로 시작하면 저장만 해도 "없음" 이 된다.
+   */
+  defaultValue?: string | number | boolean | null;
+  /**
    * **쓰기 전용 비밀 값** — PG 시크릿 키, API 토큰 같은 것.
    *
    * 이 표시가 하는 일:

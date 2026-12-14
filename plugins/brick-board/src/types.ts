@@ -65,6 +65,9 @@ export interface BoardRow {
   /** 글 읽기 · 첨부 내려받기에 쓰는 포인트 (0 = 무료, 그누보드 bo_read_point · bo_download_point) — point-pass.ts */
   read_point?: number;
   download_point?: number;
+  /** 글쓰기 · 댓글 적립 — null 이면 사이트 공통(포인트 설정), 0 이면 적립 없음 (그누보드 bo_write_point · bo_comment_point) */
+  write_point?: number | null;
+  comment_point?: number | null;
   /**
    * 여분 필드 — 게시판마다 정하는 추가 입력칸 (그누보드의 `wr_1`~`wr_10`).
    *

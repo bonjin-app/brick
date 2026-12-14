@@ -232,8 +232,9 @@ export default definePlugin(async (ctx) => {
       user: actor,
       ip: ipOf(req),
     });
+    // points: 이 게시판이 정한 적립(null 이면 사이트 공통) — 포인트 플러그인이 게시판 표를 읽지 않아도 되게 싣는다
     await ctx.hooks.doAction("board.post.created", {
-      postId: result.id, board: board.slug, authorId: user?.id ?? null,
+      postId: result.id, board: board.slug, authorId: user?.id ?? null, points: board.write_point ?? null,
     });
     await ctx.cache.invalidateTag("pages"); // 목록 블록이 실린 페이지를 갱신
     // 새 글 알림 — 게시판에 주소가 설정된 경우만. 실패해도 글쓰기는 성공이다
@@ -582,7 +583,7 @@ export default definePlugin(async (ctx) => {
     };
     const { rows } = await db.execute(sql`
       SELECT p.id, p.title, p.author_id, p.is_secret, p.guest_password, p.thread_id,
-             b.slug, b.title AS board_title, b.comment_role, b.notify_comment
+             b.slug, b.title AS board_title, b.comment_role, b.notify_comment, b.comment_point
       FROM board_posts p JOIN board_boards b ON b.id = p.board_id
       WHERE p.id = ${req.params.id}::uuid LIMIT 1
     `);
@@ -645,6 +646,8 @@ export default definePlugin(async (ctx) => {
       postId: String(post.id),
       board: String(post.slug),
       authorId: user?.id ?? null,
+      // 이 게시판이 정한 댓글 적립 (null 이면 사이트 공통)
+      points: post.comment_point === null || post.comment_point === undefined ? null : Number(post.comment_point),
     });
     /**
      * 댓글 알림 — 원글 작성자(회원)에게, 답글이면 그 댓글의 작성자(회원)에게도. 자기가 단 댓글은
@@ -854,7 +857,7 @@ ${items}
              categories, page_size, allow_reply, allow_secret, allow_vote, allow_upload,
              max_files, write_interval, sort_order, is_visible,
              list_style, notify_email, notify_comment, group_id, category_required, extra_fields, cert_required,
-             count_delete, count_modify, read_point, download_point,
+             count_delete, count_modify, read_point, download_point, write_point, comment_point,
              (SELECT count(*) FROM board_posts p WHERE p.board_id = b.id) AS post_count,
              (SELECT string_agg(u.email, E'\n' ORDER BY u.email) FROM board_moderators m JOIN users u ON u.id = m.user_id
                WHERE m.board_id = b.id) AS moderators
@@ -918,6 +921,9 @@ ${items}
       writeInterval: num(b.write_interval, 5, 0, 3600),
       countDelete: num(b.count_delete, 0, 0, 1000),
       countModify: num(b.count_modify, 0, 0, 1000),
+      // 비우면 사이트 공통 적립을 따른다(null) — 0 은 "이 게시판은 적립하지 않는다" 로 다르다
+      writePoint: b.write_point === null || b.write_point === undefined || b.write_point === "" ? null : num(b.write_point, 0, 0, 1_000_000),
+      commentPoint: b.comment_point === null || b.comment_point === undefined || b.comment_point === "" ? null : num(b.comment_point, 0, 0, 1_000_000),
       readPoint: num(b.read_point, 0, 0, 1_000_000),
       downloadPoint: num(b.download_point, 0, 0, 1_000_000),
       sortOrder: num(b.sort_order, 0, -9999, 9999),
@@ -984,7 +990,7 @@ ${items}
           categories, page_size, allow_reply, allow_secret, allow_vote, allow_upload,
           max_files, write_interval, sort_order, is_visible,
           list_style, notify_email, notify_comment, group_id, category_required, extra_fields, cert_required,
-          count_delete, count_modify, read_point, download_point
+          count_delete, count_modify, read_point, download_point, write_point, comment_point
         ) VALUES (
           ${id}, ${v.slug}, ${v.title}, ${v.description}, ${v.readRole}, ${v.writeRole},
           ${v.commentRole}, ${v.downloadRole}, ${JSON.stringify(v.categories)}::jsonb, ${v.pageSize},
@@ -992,7 +998,7 @@ ${items}
           ${v.maxFiles}, ${v.writeInterval}, ${v.sortOrder}, ${v.isVisible},
           ${v.listStyle}, ${v.notifyEmail}, ${v.notifyComment}, ${v.groupId}::uuid, ${v.categoryRequired},
           ${JSON.stringify(v.extraFields)}::jsonb, ${v.certRequired},
-          ${v.countDelete}, ${v.countModify}, ${v.readPoint}, ${v.downloadPoint}
+          ${v.countDelete}, ${v.countModify}, ${v.readPoint}, ${v.downloadPoint}, ${v.writePoint}, ${v.commentPoint}
         )
       `);
     } catch (err) {
@@ -1025,7 +1031,8 @@ ${items}
           group_id = ${v.groupId}::uuid, category_required = ${v.categoryRequired},
           extra_fields = ${JSON.stringify(v.extraFields)}::jsonb, cert_required = ${v.certRequired},
           count_delete = ${v.countDelete}, count_modify = ${v.countModify},
-          read_point = ${v.readPoint}, download_point = ${v.downloadPoint}
+          read_point = ${v.readPoint}, download_point = ${v.downloadPoint},
+          write_point = ${v.writePoint}, comment_point = ${v.commentPoint}
         WHERE id = ${req.params.id}::uuid RETURNING id
       `);
       if (!rows.length) throw new BoardError(404, "게시판을 찾을 수 없습니다.");
