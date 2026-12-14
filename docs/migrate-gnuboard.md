@@ -112,6 +112,11 @@ node scripts/migrate-gnuboard.mjs --dump gnuboard.sql --admin-from 9 --manager-f
 게시판 권한은 경계가 다릅니다. 그누보드에서 **읽기 레벨 1은 "비회원도 읽기"**를
 뜻하므로 `guest` 로, 2 이상이면 로그인이 필요하므로 `member` 이상으로 접힙니다.
 
+**레벨 숫자도 그대로 옮깁니다.** 회원의 `mb_level` 은 Brick 회원 레벨(1~10)로, 게시판의 `bo_read_level` ·
+`bo_write_level` · `bo_comment_level` · `bo_download_level` 이 3 이상이고 회원 권한으로 접혔다면 그 행동의 "레벨 N 이상"
+으로 남깁니다(2 는 가입한 회원 모두라 남기지 않습니다). 역할로만 접으면 레벨 3 과 7 이 같은 "회원" 이 되어, "레벨 3 이상만
+자료실" 같은 게시판이 이전 뒤 모든 회원에게 열립니다. 게시판 확장이 오래돼 레벨 칸이 없으면 옮기지 못했다고 알립니다.
+
 ---
 
 ## 4. 이전 실행

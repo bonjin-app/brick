@@ -1,7 +1,7 @@
 import { dateScript, STACK_TABLE_CSS } from "@brick/plugin-sdk";
 import { sql } from "drizzle-orm";
 import type { PluginContext } from "@brick/plugin-sdk";
-import { effectiveReadRole, escapeHtml, hasRole, shortDate, PUBLIC_POST_SQL, type BoardRow, type Db } from "./types.js";
+import { actLevel, boardAllows, effectiveReadRole, escapeHtml, hasRole, shortDate, PUBLIC_POST_SQL, type BoardRow, type Db } from "./types.js";
 import { BOARD_CSS, BOARD_WIDGET_CSS, boardScript } from "./client-script.js";
 import { renderDetail, renderList, renderWrite, resolveView } from "./views.js";
 import { bindI18n, t } from "./i18n.js";
@@ -80,10 +80,12 @@ export function registerBoardBlocks(pluginCtx: PluginContext, db: Db): void {
 
       // 읽기 권한을 통과하지 못하면 내용을 서버 렌더에 담지 않는다.
       // (비로그인 요청은 캐시되므로 담으면 유출된다)
-      if (!hasRole(ctx.user, board.read_role)) {
+      if (!boardAllows(ctx.user, board, "read")) {
+        // 회원인데 레벨이 모자라면 몇 레벨이 필요한지 적는다 — "회원만" 이라고 하면 이미 회원인 사람은 무엇을 할지 모른다
+        const needLevel = ctx.user && hasRole(ctx.user, board.read_role) ? actLevel(board, "read") : null;
         return `<div class="brick-board">
   <div class="brick-board-head"><h1>${escapeHtml(board.title)}</h1></div>
-  <p class="brick-board-empty">${escapeHtml(board.read_role === "member" ? t("board.readMember") : t("board.readManager"))}
+  <p class="brick-board-empty">${escapeHtml(needLevel ? t("board.readLevel", { level: String(needLevel) }) : board.read_role === "member" ? t("board.readMember") : t("board.readManager"))}
     ${!ctx.user ? `<a href="/login">${escapeHtml(t("common.login"))}</a>` : ""}</p>
 </div>${BOARD_CSS}`;
       }
@@ -135,16 +137,16 @@ export function registerBoardBlocks(pluginCtx: PluginContext, db: Db): void {
   });
 
   /** /board 루트 — 열람 가능한 게시판 목록 */
-  async function renderBoardIndex(database: Db, viewer: { id: string; role: string } | null): Promise<string> {
+  async function renderBoardIndex(database: Db, viewer: { id: string; role: string; level?: number } | null): Promise<string> {
     const { rows } = await database.execute(sql`
-      SELECT b.slug, b.title, b.description, b.read_role, g.title AS group_title, g.read_role AS group_read_role,
+      SELECT b.slug, b.title, b.description, b.read_role, b.read_level, g.title AS group_title, g.read_role AS group_read_role,
              g.sort_order AS group_order
       FROM board_boards b LEFT JOIN board_groups g ON g.id = b.group_id
       WHERE b.is_visible = true
       ORDER BY g.sort_order NULLS LAST, g.title NULLS LAST, b.sort_order, b.title
     `);
     // 읽을 수 없는 게시판(그룹 권한 포함)은 목록에서 감춘다
-    const visible = rows.filter((b) => hasRole(viewer, effectiveReadRole(b.read_role, b.group_read_role)));
+    const visible = rows.filter((b) => boardAllows(viewer, { read_role: effectiveReadRole(b.read_role, b.group_read_role), read_level: b.read_level }, "read"));
     if (!visible.length) {
       return `<div class="brick-board"><p class="brick-board-empty">${escapeHtml(t("index.empty"))}</p></div>${BOARD_CSS}`;
     }
@@ -187,13 +189,13 @@ export function registerBoardBlocks(pluginCtx: PluginContext, db: Db): void {
     displayName: "게시판 목록",
     render: async (_props, ctx) => {
       const { rows } = await db.execute(sql`
-        SELECT b.slug, b.title, b.description, b.read_role, g.read_role AS group_read_role,
+        SELECT b.slug, b.title, b.description, b.read_role, b.read_level, g.read_role AS group_read_role,
                (SELECT count(*) FROM board_posts p WHERE p.board_id = b.id) AS n
         FROM board_boards b LEFT JOIN board_groups g ON g.id = b.group_id
         WHERE b.is_visible = true ORDER BY g.sort_order NULLS LAST, b.sort_order, b.title
       `);
       // 읽을 수 없는 게시판(그룹 권한 포함)은 목록에서 감춘다
-      const visible = rows.filter((b) => hasRole(ctx.user, effectiveReadRole(b.read_role, b.group_read_role)));
+      const visible = rows.filter((b) => boardAllows(ctx.user, { read_role: effectiveReadRole(b.read_role, b.group_read_role), read_level: b.read_level }, "read"));
       if (!visible.length) return `<p class="brick-board-empty">${escapeHtml(t("cards.empty"))}</p>${BOARD_WIDGET_CSS}`;
 
       const items = visible

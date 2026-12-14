@@ -414,6 +414,7 @@ const CORE_ERROR_EN: MessageCatalog = {
   "수신거부 주소가 올바르지 않습니다.": "That unsubscribe link is not valid.",
   "시도 횟수를 초과했습니다. 다시 로그인해주세요.": "Too many attempts. Please sign in again.",
   "알 수 없는 권한입니다.": "Unknown role.",
+  "회원 레벨은 1부터 10까지입니다.": "Member level must be between 1 and 10.",
   "약관 본문을 입력해주세요.": "Please enter the agreement text.",
   "약관 제목을 입력해주세요.": "Please enter the agreement title.",
   "약관 종류가 올바르지 않습니다.": "That agreement type is not valid.",

@@ -138,6 +138,8 @@ export interface RenderedPage {
 export interface RequestUser {
   id: string;
   role: string;
+  /** 회원 레벨 — 블록이 "레벨 N 이상" 을 가른다(게시판) */
+  level?: number;
   displayName: string;
   /** 프로필 이미지 — 테마 헤더가 이름 옆에 그린다 */
   avatarUrl?: string | null;

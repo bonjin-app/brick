@@ -9,6 +9,8 @@ export const users = pgTable(
     passwordHash: text("password_hash").notNull(),
     displayName: varchar("display_name", { length: 100 }).notNull(),
     role: varchar("role", { length: 20 }).notNull().default("member"), // admin | manager | member
+    /** 회원 레벨 1~10 (그누보드 mb_level, 기본 2) — 게시판이 "레벨 N 이상" 으로 읽기·쓰기를 나눈다. 역할과 따로 간다 */
+    level: smallint("level").notNull().default(2),
     emailVerifiedAt: timestamp("email_verified_at", { withTimezone: true }),
     /**
      * 비밀번호로 로그인할 수 있는가.

@@ -955,6 +955,48 @@ curl -s -o /dev/null -b "$ADMIN" -X PUT "$BD/admin/boards/$CLUB_ID" -H 'content-
 contains "탈퇴" "$(curl -s -b "$MOD" -X POST "$API/api/me/withdraw" -H 'content-type: application/json' -d '{"password":"memberpass1","deletePosts":false}')" '"ok":true'
 check "탈퇴하면 게시판 관리자 지정도 풀린다" "$(mods_of)" ""
 
+echo "── 회원 레벨별 게시판 권한 (그누보드 mb_level · bo_*_level)"
+# 레벨 2(가입) 회원은 읽지 못하고, 운영자가 3 으로 올리면 열린다 — "등업" 운영. 역할만으로는 할 수 없었다
+lv_board() { printf '{"slug":"%s","title":"등업 게시판","read_role":"member","write_role":"member","comment_role":"member","download_role":"member","write_interval":0%s}' "$1" "$2"; }
+LVB_ID="$(curl -s -b "$ADMIN" -X POST "$BD/admin/boards" -H 'content-type: application/json' -d "$(lv_board lvbrd ',"read_level":"3","write_level":"4","comment_level":"3","download_level":"5"')" | python3 -c "import sys,json;print(json.load(sys.stdin).get('id',''))")"
+[[ -n "$LVB_ID" ]] && ok "레벨을 정해 게시판을 만든다" || bad "레벨 게시판 생성"
+check "관리 화면에 레벨이 그대로 (선택지와 같은 글자)" \
+  "$(curl -s -b "$ADMIN" "$BD/admin/boards" | python3 -c "import sys,json;b=next(b for b in json.load(sys.stdin)['items'] if b['slug']=='lvbrd');print('/'.join(b[k] for k in ['read_level','write_level','comment_level','download_level']))")" "3/4/3/5"
+check "레벨은 2~10 (11 은 거절)" "$(code -b "$ADMIN" -X POST "$BD/admin/boards" -H 'content-type: application/json' -d "$(lv_board lvbad ',"read_level":"11"')")" "400"
+curl -s -o /dev/null -b "$ADMIN" -X POST "$BD/admin/boards" -H 'content-type: application/json' -d '{"slug":"lvguest","title":"누구나","read_role":"guest","read_level":"3","write_interval":0}'
+check "권한이 '누구나' 면 레벨을 남기지 않는다 (비회원은 통과하고 회원만 막히는 모순)" "$(psql_q "SELECT coalesce(read_level::text,'없음') AS x FROM board_boards WHERE slug='lvguest'")" "없음"
+# 관리자가 글 하나를 써 둔다 (운영진은 레벨과 상관없다)
+LVP="$(curl -s -b "$ADMIN" -X POST "$BD/boards/lvbrd/posts" -H 'content-type: application/json' -d '{"title":"등업자료 Lvzq7","content":"<p>레벨 본문</p>"}' | python3 -c "import sys,json;print(json.load(sys.stdin).get('id',''))")"
+[[ -n "$LVP" ]] && ok "운영진은 레벨과 상관없이 쓴다" || bad "운영진 글쓰기"
+R="$(curl -s -b "$MEMBER" -w ' %{http_code}' "$BD/boards/lvbrd/posts")"
+[[ "$R" == *" 403" && "$R" == *"레벨 3"* ]] && ok "레벨 2 회원은 읽지 못하고, 몇 레벨이 필요한지 듣는다" || bad "레벨 2 읽기 (${R:0:200})"
+check "글 하나도 열리지 않는다" "$(code -b "$MEMBER" "$BD/posts/$LVP")" "403"
+check "게시판 목록에서 감춘다" "$(curl -s -b "$MEMBER" "$BD/boards" | python3 -c "import sys,json;print(any(b['slug']=='lvbrd' for b in json.load(sys.stdin)))")" "False"
+# 게시판 화면 그대로 — 주소(pathTail)로 연다. props 로 끼운 위젯은 검색 폼(쓰기 단추가 있는 곳)을 그리지 않는다
+printf '{"name":"brick-board/board","props":{},"pathTail":"lvbrd"}' > "$TMP/lvblk.json"
+write_btns() { curl -s -b "$1" -X POST "$API/api/blocks/render" -H 'content-type: application/json' --data-binary "@$TMP/lvblk.json" | grep -o 'class=\\"brick-write-btn\\"' | wc -l | tr -d ' '; }
+check "운영진 화면에는 쓰기 단추가 있다 (아래 '없다' 의 대조)" "$(write_btns "$ADMIN")" "1"
+contains "화면은 내용을 그리지 않고 필요한 레벨을 적는다" "$(curl -s -b "$MEMBER" -X POST "$API/api/blocks/render" -H 'content-type: application/json' --data-binary "@$TMP/lvblk.json")" "레벨 3 이상 회원만 열람"
+check "통합검색에 나오지 않는다" "$(curl -s -b "$MEMBER" -G "$API/api/search" --data-urlencode "q=Lvzq7" | grep -c "등업자료")" "0"
+# 운영자가 레벨을 올린다 — 관리자 → 회원
+MEMBER_ID="$(psql_q "SELECT id FROM users WHERE email='member@bd.test'")"
+check "회원 레벨은 1~10 (0 은 거절)" "$(code -b "$ADMIN" -X PUT "$API/api/users/$MEMBER_ID" -H 'content-type: application/json' -d '{"level":0}')" "400"
+check "레벨 3 으로 올린다" "$(code -b "$ADMIN" -X PUT "$API/api/users/$MEMBER_ID" -H 'content-type: application/json' -d '{"level":3}')" "200"
+check "감사 기록에 남는다 (레벨 2 → 3)" "$(psql_q "SELECT count(*) FROM audit_logs WHERE action='user.level_change' AND summary LIKE '%레벨 2 → 3%'")" "1"
+check "다시 로그인하지 않아도 바로 읽는다" "$(code -b "$MEMBER" "$BD/posts/$LVP")" "200"
+check "게시판 목록에 나온다" "$(curl -s -b "$MEMBER" "$BD/boards" | python3 -c "import sys,json;print(any(b['slug']=='lvbrd' for b in json.load(sys.stdin)))")" "True"
+check "통합검색에도 나온다" "$(curl -s -b "$MEMBER" -G "$API/api/search" --data-urlencode "q=Lvzq7" | grep -c "등업자료")" "1"
+check "댓글(레벨 3)은 단다" "$(code -b "$MEMBER" -X POST "$BD/posts/$LVP/comments" -H 'content-type: application/json' -d '{"content":"레벨 댓글"}')" "200"
+R="$(curl -s -b "$MEMBER" -w ' %{http_code}' -X POST "$BD/boards/lvbrd/posts" -H 'content-type: application/json' -d '{"title":"쓰기","content":"<p>x</p>"}')"
+[[ "$R" == *" 403" && "$R" == *"레벨 4"* ]] && ok "쓰기(레벨 4)는 아직 — 필요한 레벨을 말한다" || bad "레벨 3 쓰기 (${R:0:200})"
+# 단추는 class="brick-write-btn" 인 링크다(CSS 안의 같은 이름은 세지 않는다)
+check "레벨 3 회원에게는 쓰기 단추를 그리지 않는다 (누를 수 있는데 거절되는 단추)" "$(write_btns "$MEMBER")" "0"
+curl -s -o /dev/null -b "$ADMIN" -X PUT "$API/api/users/$MEMBER_ID" -H 'content-type: application/json' -d '{"level":4}'
+check "레벨 4 가 되면 쓴다" "$(code -b "$MEMBER" -X POST "$BD/boards/lvbrd/posts" -H 'content-type: application/json' -d '{"title":"쓰기","content":"<p>x</p>"}')" "200"
+check "관리 회원 목록에 레벨이 보인다" "$(psql_q "SELECT level FROM users WHERE email='member@bd.test'")" "4"
+# 끝 — 뒤 절이 기본 레벨을 전제할 수 있다
+curl -s -o /dev/null -b "$ADMIN" -X PUT "$API/api/users/$MEMBER_ID" -H 'content-type: application/json' -d '{"level":2}'
+
 echo "결과: ${PASS}개 통과, ${FAIL}개 실패"
 # 실측을 남긴다(설정됐을 때만) — README 의 표가 실제와 같은지 CI 가 대조한다.
 # 표의 숫자는 조용히 썩는다: 단언을 더해도 아무도 그 줄을 고치지 않는다.

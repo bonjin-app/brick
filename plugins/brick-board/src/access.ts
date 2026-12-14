@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
-import type { BoardRow, Db, SessionUser } from "./types.js";
-import { BoardError, effectiveReadRole, hasRole } from "./types.js";
+import type { BoardAct, BoardRow, Db, SessionUser } from "./types.js";
+import { BoardError, actLevel, effectiveReadRole, hasLevel, hasRole } from "./types.js";
 /**
  * 비회원 비밀번호 확인 — 호출하는 쪽이 대입 방어(checkGuestSecret)를 씌워 넘긴다.
  * 이 파일은 요청(IP)을 모르므로 확인 방법을 받아 쓴다.
@@ -24,6 +24,7 @@ export async function selectBoard(db: Db, slug: string): Promise<BoardRow | null
            b.max_files, b.write_interval, b.list_style, b.notify_email, b.notify_comment, b.category_required,
            b.extra_fields, b.cert_required, b.count_delete, b.count_modify, b.read_point, b.download_point,
            b.write_point, b.comment_point,
+           b.read_level, b.write_level, b.comment_level, b.download_level,
            ARRAY(SELECT m.user_id::text FROM board_moderators m WHERE m.board_id = b.id) AS moderator_ids,
            b.group_id, g.title AS group_title, g.read_role AS group_read_role
     FROM board_boards b LEFT JOIN board_groups g ON g.id = b.group_id
@@ -75,6 +76,16 @@ export function requireRole(
   const act = t(what);
   if (!user) throw new BoardError(401, t("err.loginFor", { act }));
   throw new BoardError(403, t("err.noPermFor", { act }));
+}
+
+/**
+ * 게시판 행동의 권한 검사 — 역할을 본 다음 **회원 레벨**(그누보드 bo_*_level)을 본다.
+ * 레벨이 모자라면 403 에 필요한 레벨을 적는다(회원은 무엇을 해야 하는지 — 등업 — 알아야 한다).
+ */
+export function requireBoardAct(user: SessionUser | null, board: Parameters<typeof actLevel>[0], act: BoardAct, what: string): void {
+  requireRole(user, String(board[`${act}_role`] ?? "admin"), what);
+  const level = actLevel(board, act);
+  if (!hasLevel(user, level)) throw new BoardError(403, t("err.levelFor", { act: t(what), level: String(level) }));
 }
 
 /** 본인인증 상태를 묻는 방법 — 라우트·블록이 `ctx.identity.status` 를 넘긴다 */

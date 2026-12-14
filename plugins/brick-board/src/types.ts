@@ -28,7 +28,8 @@ export interface SessionUser {
  * 권한 비교를 두 곳에 두면 한쪽만 고쳐지고, 그 어긋남이 곧 권한 구멍이 된다.
  */
 import { rankOf, siteDateParts } from "@brick/plugin-sdk";
-export { ROLE_RANK, rankOf, hasRole, type RoleBearer } from "@brick/plugin-sdk";
+export { ROLE_RANK, rankOf, hasRole, hasLevel, type RoleBearer } from "@brick/plugin-sdk";
+import { hasRole as hasRoleSdk, hasLevel as hasLevelSdk, type LevelBearer } from "@brick/plugin-sdk";
 
 export interface BoardRow {
   id: string;
@@ -41,6 +42,11 @@ export interface BoardRow {
   write_role: string;
   comment_role: string;
   download_role: string;
+  /** 회원 레벨 요구 (그누보드 bo_*_level) — 그 행동이 "회원" 권한일 때만 뜻이 있다. null 이면 따지지 않는다 */
+  read_level?: number | null;
+  write_level?: number | null;
+  comment_level?: number | null;
+  download_level?: number | null;
   categories: string[];
   page_size: number;
   allow_reply: boolean;
@@ -87,6 +93,28 @@ export interface BoardRow {
 export function effectiveReadRole(boardRole: unknown, groupRole: unknown): string {
   const b = String(boardRole ?? "guest"), g = String(groupRole ?? "guest");
   return rankOf(b) >= rankOf(g) ? b : g;
+}
+
+/** 게시판에서 하는 행동 — 각각 `<act>_role` 과 `<act>_level` 을 갖는다 */
+export type BoardAct = "read" | "write" | "comment" | "download";
+
+type ActRow = { [K in `${BoardAct}_role`]?: unknown } & { [K in `${BoardAct}_level`]?: unknown };
+
+/**
+ * 그 행동에 필요한 회원 레벨 — 권한이 "회원" 일 때만(비회원 허용이면 레벨이 뜻이 없고, 운영자 전용이면 운영자는 레벨과 상관없다).
+ * 읽기는 그룹과 합친 실효 권한(loadBoard 의 read_role)으로 본다.
+ */
+export function actLevel(board: ActRow, act: BoardAct): number | null {
+  const level = Number(board[`${act}_level`] ?? 0) || 0;
+  return String(board[`${act}_role`] ?? "") === "member" && level > 1 ? level : null;
+}
+
+/**
+ * 이 사람이 이 게시판에서 그 행동을 할 수 있는가 — 역할과 회원 레벨을 함께 본다.
+ * 화면(버튼을 그릴지)과 라우트(requireBoardAct)가 같은 함수를 쓴다 — 둘이 갈라지면 누를 수 있는데 거절되는 버튼이 생긴다.
+ */
+export function boardAllows(user: LevelBearer, board: ActRow, act: BoardAct): boolean {
+  return hasRoleSdk(user, String(board[`${act}_role`] ?? "admin")) && hasLevelSdk(user, actLevel(board, act));
 }
 
 /** 여분 필드 하나 — 자리 번호와 운영자가 붙인 이름 */

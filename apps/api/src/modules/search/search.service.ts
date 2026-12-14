@@ -101,7 +101,7 @@ export class SearchService {
     raw: string;
     scope?: string;
     page?: number;
-    viewer: { id: string; role: string } | null;
+    viewer: { id: string; role: string; level?: number } | null;
     ip?: string;
     /** false 면 기록하지 않는다 (관리자 화면의 미리보기 등) */
     log?: boolean;

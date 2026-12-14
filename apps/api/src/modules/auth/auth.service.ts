@@ -201,6 +201,7 @@ export class AuthService {
   private toSessionUser(row: typeof users.$inferSelect): SessionUser {
     return {
       id: row.id, email: row.email, displayName: row.displayName, role: row.role as SessionUser["role"],
+      level: row.level,
       avatarUrl: row.avatarUrl ?? null,
       scopes: Array.isArray(row.adminScopes) ? row.adminScopes.map(String) : null,
     };

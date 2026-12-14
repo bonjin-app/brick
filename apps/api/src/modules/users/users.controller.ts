@@ -384,7 +384,7 @@ export class UsersController {
       this.db
         .select({
           id: users.id, email: users.email, displayName: users.displayName,
-          role: users.role, isActive: users.isActive, createdAt: users.createdAt,
+          role: users.role, level: users.level, isActive: users.isActive, createdAt: users.createdAt,
           adminMemo: users.adminMemo, adminScopes: users.adminScopes,
         })
         .from(users)
@@ -402,7 +402,7 @@ export class UsersController {
   @UseGuards(AdminGuard)
   async updateUser(
     @Param("id") id: string,
-    @Body() body: { role?: string; isActive?: boolean; adminMemo?: string | null; adminScopes?: unknown },
+    @Body() body: { role?: string; level?: unknown; isActive?: boolean; adminMemo?: string | null; adminScopes?: unknown },
     @Req() req: FastifyRequest & { user: { id: string } },
   ) {
     // 자기 자신의 권한을 내리거나 계정을 잠그는 것을 막는다 (관리자 전멸 방지)
@@ -413,6 +413,12 @@ export class UsersController {
     if (body.role !== undefined) {
       if (!ROLES.includes(body.role as (typeof ROLES)[number])) throw new BadRequestException("알 수 없는 권한입니다.");
       patch.role = body.role;
+    }
+    // 회원 레벨 1~10 (그누보드 mb_level) — 게시판의 "레벨 N 이상" 이 이것을 본다. 자기 레벨은 바꿔도 된다(관리자는 레벨과 상관없이 통과한다)
+    if (body.level !== undefined) {
+      const level = Number(body.level);
+      if (!Number.isInteger(level) || level < 1 || level > 10) throw new BadRequestException("회원 레벨은 1부터 10까지입니다.");
+      patch.level = level;
     }
     if (body.isActive !== undefined) patch.isActive = body.isActive;
     // 관리자 메모 — 회원에게 보이지 않는 운영 기록. 빈 문자열은 지운 것으로 본다.
@@ -441,7 +447,7 @@ export class UsersController {
     }
 
     const [before] = await this.db
-      .select({ email: users.email, role: users.role, isActive: users.isActive, adminScopes: users.adminScopes })
+      .select({ email: users.email, role: users.role, level: users.level, isActive: users.isActive, adminScopes: users.adminScopes })
       .from(users).where(eq(users.id, id)).limit(1);
 
     await this.db.update(users).set(patch).where(eq(users.id, id));
@@ -451,6 +457,7 @@ export class UsersController {
     // 권한 변경과 계정 정지는 추적이 반드시 필요한 동작이다
     const changes: string[] = [];
     if (body.role !== undefined && before) changes.push(`권한 ${before.role} → ${body.role}`);
+    if (patch.level !== undefined && before) changes.push(`레벨 ${before.level} → ${String(patch.level)}`);
     if (body.isActive !== undefined && before) changes.push(body.isActive ? "계정 활성화" : "계정 정지");
     // 메모 본문은 감사 로그에 남기지 않는다 — 로그 열람 권한과 메모 열람 권한이 다를 수 있다
     if (body.adminMemo !== undefined) changes.push("관리자 메모 수정");
@@ -460,6 +467,7 @@ export class UsersController {
     }
     await this.audit.fromRequest(req as never, {
       action: body.role !== undefined ? "user.role_change"
+        : body.level !== undefined ? "user.level_change"
         : body.adminScopes !== undefined ? "user.scope_change"
         : body.isActive !== undefined ? "user.status_change"
         : "user.memo_change",

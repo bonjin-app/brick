@@ -126,7 +126,7 @@ echo "── 레벨 매핑 조정 (조용히 결정하지 않는다)"
 make_body "$TMP/lv.json" 'levelMapping={"adminFrom":8,"managerFrom":2}'
 AN2="$(curl -s -b "$CK" -X POST "$MG/analyze" -H 'content-type: application/json' --data-binary "@$TMP/lv.json")"
 contains "경계를 낮추면 레벨 8도 admin" "$AN2" '{"level":8,"count":1,"role":"admin"}'
-contains "레벨 2가 manager 로" "$AN2" '{"level":2,"count":4,"role":"manager"}'
+contains "레벨 2가 manager 로" "$AN2" '{"level":2,"count":3,"role":"manager"}'
 make_body "$TMP/lvbad.json" 'levelMapping={"adminFrom":3,"managerFrom":9}'
 AN3="$(curl -s -b "$CK" -X POST "$MG/analyze" -H 'content-type: application/json' --data-binary "@$TMP/lvbad.json")"
 absent "manager 경계가 admin 보다 높으면 바로잡는다" "$AN3" '"role":"manager"'
@@ -302,6 +302,14 @@ contains "비밀게시판: 읽기 manager" "$BOARDS" "secret-room|manager|manage
 contains "비밀글 설정 이어짐" "$BOARDS" "free|guest|member|true"
 SLUG="$(psql_q "SELECT count(*) FROM board_boards WHERE slug = 'secret-room'")"
 check "밑줄이 하이픈으로 정규화 (secret_room → secret-room)" "$SLUG" "1"
+# 회원 레벨 — 역할로만 옮기면 레벨 3 이 2 와 같은 "회원" 이 되어 레벨로 닫은 게시판이 열린다
+check "회원 레벨을 그대로 옮긴다 (hong 2 · weird 3 · staff 8)" \
+  "$(psql_q "SELECT string_agg(email || ':' || level, ',' ORDER BY email) AS x FROM users WHERE email IN ('hong@old.test','weird@old.test','staff@old.test')")" \
+  "hong@old.test:2,staff@old.test:8,weird@old.test:3"
+check "게시판 레벨 — 회원 권한이 된 행동에 그 레벨을 남긴다 (쓰기 3 · 다운로드 4, 2 는 남기지 않는다)" \
+  "$(psql_q "SELECT coalesce(read_level::text,'-') || '/' || coalesce(write_level::text,'-') || '/' || coalesce(comment_level::text,'-') || '/' || coalesce(download_level::text,'-') AS x FROM board_boards WHERE slug = 'empty'")" "-/3/-/4"
+check "운영자 레벨(8) 게시판은 역할로 — 레벨은 남기지 않는다" \
+  "$(psql_q "SELECT coalesce(read_level::text,'-') AS x FROM board_boards WHERE slug = 'secret-room'")" "-"
 EMPTY_BOARD="$(psql_q "SELECT count(*) FROM board_boards WHERE slug = 'empty'")"
 check "글 없는 게시판도 만들어짐" "$EMPTY_BOARD" "1"
 

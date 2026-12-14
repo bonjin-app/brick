@@ -18,7 +18,7 @@ interface AuditRow {
 /** 감사 로그 — 누가 언제 무엇을 바꿨는가. 라벨은 카탈로그 키 audit.a.<action> */
 const KNOWN_ACTIONS = [
   "page.create", "page.update", "page.delete",
-  "user.register", "user.role_change", "user.status_change",
+  "user.register", "user.role_change", "user.level_change", "user.status_change",
   "plugin.install", "plugin.activate", "plugin.deactivate",
   "theme.install", "theme.activate",
   "settings.update", "menu.update",

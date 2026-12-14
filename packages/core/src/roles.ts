@@ -22,6 +22,25 @@ export function rankOf(role: string | undefined | null): number {
   return ROLE_RANK[role ?? "guest"] ?? 0;
 }
 
+/** 레벨 검사에 필요한 최소 형태 */
+export type LevelBearer = { role: string; level?: number } | null | undefined;
+
+/**
+ * 회원 레벨이 `min` 이상인가 (그누보드의 "레벨 N 이상").
+ *
+ * - `min` 이 없으면(null·0·1) 레벨을 따지지 않는다
+ * - 비회원은 레벨이 없다 — 통과하지 못한다
+ * - 운영자·관리자는 레벨과 상관없이 통과한다. 레벨은 회원 사이의 단계다
+ * - 레벨을 모르는 회원(오래된 세션 등)은 가입 기본값 2 로 본다
+ */
+export function hasLevel(user: LevelBearer, min: number | null | undefined): boolean {
+  const need = Number(min ?? 0) || 0;
+  if (need <= 1) return true;
+  if (!user) return false;
+  if (rankOf(user.role) >= ROLE_RANK.manager!) return true;
+  return (Number(user.level ?? 2) || 2) >= need;
+}
+
 /** user 가 required 등급 이상인가 */
 export function hasRole(user: RoleBearer, required: string): boolean {
   return rankOf(user?.role ?? "guest") >= rankOf(required);

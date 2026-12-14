@@ -37,7 +37,7 @@ export class SearchController {
       raw: q ?? "",
       scope: scope || undefined,
       page: Number(page ?? 1),
-      viewer: user ? { id: user.id, role: user.role } : null,
+      viewer: user ? { id: user.id, role: user.role, level: user.level } : null,
       ip: req.ip,
     });
   }

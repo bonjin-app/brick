@@ -202,5 +202,8 @@
   "pass.fail": "포인트를 쓰지 못했습니다. 잠시 뒤 다시 시도해주세요.",
   "pass.downloadNotice": "첨부를 받을 때 {n} 포인트를 씁니다 (이 글의 첨부 전부, 한 번만).",
   "pass.downloadLogin": "첨부는 로그인한 회원이 {n} 포인트를 쓰고 받습니다.",
-  "pass.downloadConfirm": "첨부를 받으면 {n} 포인트를 씁니다. 그 뒤로 이 글의 첨부는 다시 내지 않고 받습니다. 계속할까요?"
+  "pass.downloadConfirm": "첨부를 받으면 {n} 포인트를 씁니다. 그 뒤로 이 글의 첨부는 다시 내지 않고 받습니다. 계속할까요?",
+  "board.readLevel": "이 게시판은 레벨 {level} 이상 회원만 열람할 수 있습니다.",
+  "write.noLevel": "이 게시판에는 레벨 {level} 이상 회원만 글을 쓸 수 있습니다.",
+  "err.levelFor": "{act}은(는) 레벨 {level} 이상 회원만 할 수 있습니다."
 }

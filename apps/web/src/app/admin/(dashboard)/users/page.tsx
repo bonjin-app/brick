@@ -7,6 +7,8 @@ import { useLocaleTag } from "../../../../lib/i18n";
 interface UserRow {
   id: string; email: string; displayName: string;
   role: string; isActive: boolean; createdAt: string; adminMemo?: string | null;
+  /** 회원 레벨 1~10 (그누보드 mb_level) — 게시판의 "레벨 N 이상" 이 본다 */
+  level?: number;
   /** 운영자의 관리 화면 범위 — null 이면 전부 */
   adminScopes?: string[] | null;
 }
@@ -166,7 +168,7 @@ export default function AdminUsersPage() {
       <table className="brick-x-table" style={{ width: "100%", background: "var(--color-bg)", borderRadius: 8, borderCollapse: "collapse" }}>
         <thead>
           <tr style={{ textAlign: "left", borderBottom: "1px solid var(--color-line)" }}>
-            <th style={{ padding: 12 }}>{t("common.name")}</th><th>{t("common.email")}</th><th>{t("users.role")}</th><th>{t("common.status")}</th><th>{t("users.memo")}</th><th>{t("users.colJoined")}</th>
+            <th style={{ padding: 12 }}>{t("common.name")}</th><th>{t("common.email")}</th><th>{t("users.role")}</th><th>{t("users.level")}</th><th>{t("common.status")}</th><th>{t("users.memo")}</th><th>{t("users.colJoined")}</th>
           </tr>
         </thead>
         <tbody>
@@ -185,6 +187,13 @@ export default function AdminUsersPage() {
                     {t("users.scopeLabel")}: {scopeSummary(u)}
                   </button>
                 )}
+              </td>
+              <td data-label={t("users.level")}>
+                {/* 운영자·관리자는 레벨과 상관없이 통과한다 — 회원 사이의 단계라 회원에게만 뜻이 있다 */}
+                <select value={u.level ?? 2} aria-label={t("users.levelFor", { name: u.displayName })}
+                  onChange={(e) => patch(u.id, { level: Number(e.target.value) })}>
+                  {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => <option key={n} value={n}>{t("users.levelN", { n })}</option>)}
+                </select>
               </td>
               <td data-label={t("common.status")}>
                 <button onClick={() => patch(u.id, { isActive: !u.isActive })} style={{ cursor: "pointer" }}>

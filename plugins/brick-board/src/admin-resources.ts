@@ -7,6 +7,12 @@ const ROLE_OPTIONS = [
   { value: "admin", label: "관리자" },
 ];
 
+/** 회원 레벨 요구 — 비우면 따지지 않는다. 1 은 뜻이 없다(가입하면 2) */
+const LEVEL_OPTIONS = [
+  { value: "", label: "제한 없음" },
+  ...[2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => ({ value: String(n), label: `레벨 ${n} 이상` })),
+];
+
 /**
  * 게시판 그룹 — 게시판을 묶고 그룹 단위로 읽기 권한을 건다.
  * 실제 읽기 권한은 그룹과 게시판 중 더 엄격한 쪽이다.
@@ -54,10 +60,14 @@ export const BOARD_RESOURCE: AdminResource = {
     { name: "post_count", label: "글 수", type: "number", readOnly: true, inList: true },
 
     { name: "read_role", label: "읽기 권한", type: "select", options: ROLE_OPTIONS, inList: true },
+    { name: "read_level", label: "읽기 레벨", type: "select", options: LEVEL_OPTIONS, help: "권한이 '회원' 일 때 이 레벨 이상 회원만(그누보드의 게시판 레벨). 회원 레벨은 관리자 → 회원에서 정하고 가입하면 2 입니다. 운영자·이 게시판의 관리자는 레벨과 상관없이 통과합니다." },
     { name: "write_role", label: "쓰기 권한", type: "select", options: ROLE_OPTIONS, inList: true,
       help: "'누구나'로 두면 비회원도 이름·비밀번호로 글을 쓸 수 있습니다." },
+    { name: "write_level", label: "쓰기 레벨", type: "select", options: LEVEL_OPTIONS, help: "권한이 '회원' 일 때 이 레벨 이상 회원만(그누보드의 게시판 레벨). 회원 레벨은 관리자 → 회원에서 정하고 가입하면 2 입니다. 운영자·이 게시판의 관리자는 레벨과 상관없이 통과합니다." },
     { name: "comment_role", label: "댓글 권한", type: "select", options: ROLE_OPTIONS },
+    { name: "comment_level", label: "댓글 레벨", type: "select", options: LEVEL_OPTIONS, help: "권한이 '회원' 일 때 이 레벨 이상 회원만(그누보드의 게시판 레벨). 회원 레벨은 관리자 → 회원에서 정하고 가입하면 2 입니다. 운영자·이 게시판의 관리자는 레벨과 상관없이 통과합니다." },
     { name: "download_role", label: "다운로드 권한", type: "select", options: ROLE_OPTIONS },
+    { name: "download_level", label: "다운로드 레벨", type: "select", options: LEVEL_OPTIONS, help: "권한이 '회원' 일 때 이 레벨 이상 회원만(그누보드의 게시판 레벨). 회원 레벨은 관리자 → 회원에서 정하고 가입하면 2 입니다. 운영자·이 게시판의 관리자는 레벨과 상관없이 통과합니다." },
 
     { name: "moderators", label: "게시판 관리자", type: "textarea",
       help: "이 게시판만 맡길 회원의 이메일을 한 줄에 하나씩 적으세요(최대 20명). 그 회원은 이 게시판 안에서만 운영진처럼 다른 사람의 글·댓글을 고치고 지우며, 비밀글을 보고 공지를 올립니다. 게시판 설정·다른 게시판·관리 화면에는 닿지 않습니다. 운영진은 적지 않아도 모든 게시판을 관리합니다." },

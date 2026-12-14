@@ -671,7 +671,8 @@ export interface SearchParams {
    * 권한에 따라 결과가 달라져야 한다 — 로그인한 회원만 읽는 게시판, 자기
    * 문의 등. null 이면 비회원이다.
    */
-  viewer: { id: string; role: string } | null;
+  /** 검색하는 사람 — level 은 회원 레벨(1~10, 그누보드 mb_level) */
+  viewer: { id: string; role: string; level?: number } | null;
 }
 
 /** 사이트맵 항목 */
@@ -1077,7 +1078,8 @@ export type PluginRouteHandler = (req: {
   params: Record<string, string>;
   query: Record<string, string>;
   body: unknown;
-  user: { id: string; role: string; displayName?: string; email?: string } | null;
+  /** level 은 회원 레벨(1~10, 그누보드 mb_level) — `hasLevel` 로 검사한다 */
+  user: { id: string; role: string; level?: number; displayName?: string; email?: string } | null;
   /**
    * 클라이언트 IP. 요청 제한·도배 방지에 쓴다.
    * 프록시 뒤에서는 코어가 X-Forwarded-For를 해석한 값을 넣는다
@@ -1142,7 +1144,7 @@ export interface BlockRenderContext {
   /** 쿼리스트링 */
   query: Record<string, string>;
   /** 요청한 사용자 (비로그인이면 null). 수정 버튼 표시 등에 쓴다 */
-  user: { id: string; role: string; displayName: string } | null;
+  user: { id: string; role: string; level?: number; displayName: string } | null;
   /**
    * 이 화면의 제목·설명을 블록이 정한다.
    *

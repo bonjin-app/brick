@@ -124,7 +124,7 @@ export class PagesController {
     try {
       return await this.renderer.renderPath(path ?? "", {
         query: rest,
-        user: user ? { id: user.id, role: user.role, displayName: user.displayName, avatarUrl: user.avatarUrl ?? null } : null,
+        user: user ? { id: user.id, role: user.role, level: user.level, displayName: user.displayName, avatarUrl: user.avatarUrl ?? null } : null,
         previewTheme: theme,
       });
     } catch (err) {
@@ -169,7 +169,7 @@ export class PagesController {
     const user = await this.auth.resolveFromRequest(req);
     const result = await this.renderer.renderPath(path ?? "", {
       query: rest,
-      user: user ? { id: user.id, role: user.role, displayName: user.displayName, avatarUrl: user.avatarUrl ?? null } : null,
+      user: user ? { id: user.id, role: user.role, level: user.level, displayName: user.displayName, avatarUrl: user.avatarUrl ?? null } : null,
     });
 
     /**
@@ -200,7 +200,7 @@ export class PagesController {
   async renderFrame(@Req() req: FastifyRequest) {
     const user = await this.auth.resolveFromRequest(req);
     const frame = await this.renderer.renderFrame(
-      user ? { id: user.id, role: user.role, displayName: user.displayName, avatarUrl: user.avatarUrl ?? null } : null,
+      user ? { id: user.id, role: user.role, level: user.level, displayName: user.displayName, avatarUrl: user.avatarUrl ?? null } : null,
     );
     return { frame };
   }

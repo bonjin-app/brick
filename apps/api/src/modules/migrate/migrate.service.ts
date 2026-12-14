@@ -544,10 +544,10 @@ export class MigrateService {
         try {
           await this.db.execute(sql`
             INSERT INTO users
-              (id, email, password_hash, display_name, role, is_active,
+              (id, email, password_hash, display_name, role, level, is_active,
                age_confirmed, marketing_opt_in, created_at, updated_at)
             VALUES
-              (${m.id}, ${m.email}, ${m.passwordHash}, ${m.displayName}, ${m.role},
+              (${m.id}, ${m.email}, ${m.passwordHash}, ${m.displayName}, ${m.role}, ${m.level},
                ${m.isActive}, true, false, ${m.createdAt}, now())
             ON CONFLICT (email) DO NOTHING
           `);
@@ -590,6 +590,8 @@ export class MigrateService {
         passwordHash: legacy ?? `unusable:${uuidv7()}`,
         displayName: String(row.mb_nick ?? row.mb_name ?? gnuId).slice(0, 100),
         role: levelToRole(Number(row.mb_level ?? 1) || 1, plan.levelMapping),
+        // 회원 레벨도 그대로 — 역할로만 옮기면 레벨 2 와 7 이 같은 "회원" 이 되어 레벨로 닫은 게시판이 열린다
+        level: Math.min(10, Math.max(1, Math.floor(Number(row.mb_level ?? 2)) || 2)),
         // 그누보드의 mb_leave_date 가 있으면 탈퇴한 회원이다
         isActive: !String(row.mb_leave_date ?? "").trim(),
         createdAt: parseGnuDate(row.mb_datetime) ?? new Date(),
@@ -648,6 +650,12 @@ export class MigrateService {
      * 적립으로 뒤집히지 않게 0(적립 없음)으로 옮기고 알린다 — Brick 은 글쓰기 차감을 두지 않는다.
      */
     const canEarn = await this.columnsExist("board_boards", ["write_point", "comment_point"]);
+    /*
+     * 게시판 레벨(bo_read_level 등) — 역할로 바꾸면 3~(운영자 레벨-1) 이 모두 "회원" 이 된다. "레벨 3 이상만 자료실" 이
+     * 이전 뒤 모든 회원에게 열리지 않게, 회원 권한이 된 행동에 그 레벨을 함께 남긴다(2 는 가입한 회원 모두라 남기지 않는다).
+     */
+    const canLevel = await this.columnsExist("board_boards", ["read_level", "write_level", "comment_level", "download_level"]);
+    const levelsDropped: string[] = [];
     const writeChargeBoards: string[] = [];
     let chargesDropped = false;
     const rewardsDropped: string[] = [];
@@ -713,6 +721,26 @@ export class MigrateService {
             WHERE id = ${boardId}::uuid
           `);
         }
+        {
+          const lv = (v: unknown, fallback: number) => Math.min(10, Math.max(1, Math.floor(Number(v ?? fallback)) || fallback));
+          const memberLevel = (v: unknown, fallback: number): number | null => {
+            const n = lv(v, fallback);
+            return boardLevelToRole(n, plan.levelMapping) === "member" && n > 2 ? n : null;
+          };
+          const levels = {
+            read: memberLevel(row.bo_read_level, 1), write: memberLevel(row.bo_write_level, 2),
+            comment: memberLevel(row.bo_comment_level, 2), download: memberLevel(row.bo_download_level, 2),
+          };
+          if (canLevel) {
+            await this.db.execute(sql`
+              UPDATE board_boards SET read_level = ${levels.read}, write_level = ${levels.write},
+                comment_level = ${levels.comment}, download_level = ${levels.download}
+              WHERE id = ${boardId}::uuid
+            `);
+          } else if (Object.values(levels).some((x) => x !== null)) {
+            levelsDropped.push(table);
+          }
+        }
         if (canEarn) {
           const earn = (v: unknown) => Math.min(1_000_000, Math.max(0, Math.floor(Number(v ?? 0) || 0)));
           if (Number(row.bo_write_point ?? 0) < 0 || Number(row.bo_comment_point ?? 0) < 0) writeChargeBoards.push(table);
@@ -754,6 +782,11 @@ export class MigrateService {
     }
     if (chargesDropped) {
       warnings.push("게시판의 글 읽기·내려받기 포인트(bo_read_point·bo_download_point)가 있었지만 게시판 플러그인이 낡아 옮기지 못했습니다 — 플러그인을 업데이트한 뒤 게시판 설정에서 직접 지정하세요.");
+    }
+    if (levelsDropped.length) {
+      warnings.push(
+        `게시판 ${levelsDropped.join(", ")} 은 레벨로 권한을 나눴지만 게시판 확장이 오래돼 레벨 요구를 옮기지 못했습니다 — 그 행동은 모든 회원에게 열립니다. 게시판 확장을 올린 뒤 다시 옮기세요.`,
+      );
     }
     if (writeChargeBoards.length) {
       warnings.push(

@@ -669,7 +669,7 @@ export class PluginsController {
       path: body?.path ?? "",
       pathTail: body?.pathTail ?? "",
       query: body?.query ?? {},
-      user: user ? { id: user.id, role: user.role, displayName: user.displayName } : null,
+      user: user ? { id: user.id, role: user.role, level: user.level, displayName: user.displayName } : null,
     });
     return { html };
   }

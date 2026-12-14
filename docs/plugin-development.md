@@ -700,6 +700,10 @@ class HttpError extends Error {
 if (!req.user) throw new HttpError(401, "login required");
 ```
 
+권한은 직접 비교하지 말고 SDK 의 도우미를 쓰세요 — `hasRole(req.user, "manager")` 는 역할(회원 < 운영자 < 관리자),
+`hasLevel(req.user, 3)` 은 **회원 레벨**(1~10, 그누보드 `mb_level`, 가입하면 2)입니다. `hasLevel` 은 비회원을 막고
+운영자·관리자는 통과시킵니다. `req.user.level` 을 직접 비교하면 이 두 규칙을 빠뜨리기 쉽습니다.
+
 에러에 `field` 속성을 붙이면 어느 입력 칸이 문제인지 화면에 함께 전달됩니다
 (`{ statusCode, message, field }`). 긴 폼에서 손님을 그 칸으로 데려갈 수 있습니다.
 

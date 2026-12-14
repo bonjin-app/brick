@@ -36,7 +36,7 @@ export { fillTemplate, templateVarNames } from "@brick/core";
 // 조사(을/를·이/가) — 이름이 값에서 오므로 화면마다 "을(를)"을 적어 두게 된다
 export { josa, hasJongseong } from "@brick/core";
 // 권한 등급 — 권한 비교를 베끼면 한쪽만 고쳐지고 그것이 권한 구멍이 된다
-export { ROLE_RANK, rankOf, hasRole } from "@brick/core";
+export { ROLE_RANK, rankOf, hasRole, hasLevel, type LevelBearer } from "@brick/core";
 export type { RoleBearer } from "@brick/core";
 // 비회원 비밀번호 방어 — 대입(대상별·IP별)과 잠금. 플러그인마다 베끼면 한 곳만 막힌다
 export { checkGuestSecret, GUEST_SECRET_TARGET_LIMIT, GUEST_SECRET_IP_LIMIT } from "@brick/core";

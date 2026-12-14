@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import { captchaFieldHtml, type BlockRenderContext } from "@brick/plugin-sdk";
 import {
-  asListStyle, escapeHtml, extraFieldsOf, EXTRA_VALUE_MAX, fullDate, hasRole, humanSize,
+  actLevel, asListStyle, boardAllows, escapeHtml, extraFieldsOf, EXTRA_VALUE_MAX, fullDate, hasRole, humanSize,
   shortDate, type BoardRow, type Db, type SessionUser,
 } from "./types.js";
 
@@ -209,7 +209,7 @@ export async function renderList(
   };
   const pager = totalPages > 1 ? renderPager(page, totalPages, pageLink) : "";
 
-  const canWrite = hasRole(ctx.user, board.write_role);
+  const canWrite = boardAllows(ctx.user, board, "write");
 
   /**
    * 스킨 — 같은 데이터를 세 가지 모양으로. 그누보드의 게시판 스킨(basic/gallery/webzine)에
@@ -502,7 +502,7 @@ ${imageFiles.map((f) => `    <figure><img src="${escapeHtml(f.url)}" alt="${esca
    */
   const downloadCost = passCost(board, "download", post, viewer, points ?? null);
   const downloadDue = downloadCost && !(viewer && (await hasPass(db, viewer.id, postId, "download"))) ? downloadCost : 0;
-  const canDownload = hasRole(ctx.user, board.download_role) && !(downloadDue && !viewer);
+  const canDownload = boardAllows(ctx.user, board, "download") && !(downloadDue && !viewer);
   // 이미지 첨부는 아래(imagesHtml)에서 본문에 바로 그리므로 목록에는 나머지 파일만 싣는다
   const inlineKeys = new Set(
     storage
@@ -531,7 +531,7 @@ ${listedFiles
   </div>`
     : "";
 
-  const canComment = hasRole(ctx.user, board.comment_role);
+  const canComment = boardAllows(ctx.user, board, "comment");
   const authorOf = commentAuthorLookup(comments);
   const commentsHtml = comments
     .map((c) => {
@@ -631,7 +631,7 @@ ${shareBar}
     }
     <div class="brick-post-actions">
       <a href="${base}">${escapeHtml(t("common.list"))}</a>
-      ${board.allow_reply && hasRole(ctx.user, board.write_role) ? `<a href="${base}/write?replyTo=${escapeHtml(post.id)}">${escapeHtml(t("detail.replyBtn"))}</a>` : ""}
+      ${board.allow_reply && boardAllows(ctx.user, board, "write") ? `<a href="${base}/write?replyTo=${escapeHtml(post.id)}">${escapeHtml(t("detail.replyBtn"))}</a>` : ""}
       ${can.edit ? `<a href="${base}/${escapeHtml(post.id)}/edit">${escapeHtml(t("common.edit"))}</a>` : ""}
       ${can.delete ? `<button type="button" data-delete-post>${escapeHtml(t("common.delete"))}</button>` : ""}
     </div>
@@ -682,10 +682,12 @@ export async function renderWrite(
 ): Promise<string> {
   const base = `/board/${encodeURIComponent(board.slug)}`;
 
-  if (!hasRole(ctx.user, board.write_role)) {
+  if (!boardAllows(ctx.user, board, "write")) {
+    // 회원인데 레벨이 모자라면 필요한 레벨을 적는다
+    const needLevel = ctx.user && hasRole(ctx.user, board.write_role) ? actLevel(board, "write") : null;
     return `<div class="brick-board">
   <div class="brick-board-head"><h1>${escapeHtml(board.title)}</h1></div>
-  <p class="brick-board-empty">${escapeHtml(t("write.noPermission"))}
+  <p class="brick-board-empty">${escapeHtml(needLevel ? t("write.noLevel", { level: String(needLevel) }) : t("write.noPermission"))}
     ${!ctx.user ? `<a href="/login">${escapeHtml(t("common.login"))}</a>` : ""} <a href="${base}">${escapeHtml(t("common.toList"))}</a></p>
 </div>`;
   }

@@ -3,7 +3,7 @@ import { sql } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 import {
   BoardError, asListStyle, effectiveReadRole, escapeHtml, extraFieldsOf, hasRole,
-  parseExtraFields, pgArray, pickExtraValues, rankOf, type Db, type SessionUser,
+  parseExtraFields, pgArray, pickExtraValues, rankOf, boardAllows, type BoardRow, type Db, type SessionUser,
   PUBLIC_POST_SQL,
 } from "./types.js";
 import { t } from "./i18n.js";
@@ -12,7 +12,7 @@ import { checkGuestSecret } from "@brick/plugin-sdk";
 import { announceCommentsDeleted, removeComments } from "./comments.js";
 import {
   assertAuthorMayChange, assertCanModify, authorCanChange, boardActor, canModifyPost, canReadSecret, checkWriteInterval,
-  commentAuthorLookup, commentState, loadBoard, requireCert, requireRole, secretPostRef,
+  commentAuthorLookup, commentState, loadBoard, requireBoardAct, requireCert, secretPostRef,
   type GuestCheckFor, type IdentityOf, type SecretPostRef,
 } from "./access.js";
 import { registerCommentNotifications } from "./notify.js";
@@ -69,10 +69,11 @@ export default definePlugin(async (ctx) => {
     boardSlug: string,
     post: SecretPostRef,
     user: SessionUser | null,
-  ): Promise<{ actor: SessionUser | null; readable: boolean }> => {
-    const actor = boardActor(user, await requireBoardRead(boardSlug, user));
+  ): Promise<{ actor: SessionUser | null; readable: boolean; board: BoardRow }> => {
+    const board = await requireBoardRead(boardSlug, user);
+    const actor = boardActor(user, board);
     const checkFor: GuestCheckFor = (postId) => guestCheck(req, `post:${postId}`);
-    return { actor, readable: await canReadSecret(post, actor, req.query.pw, checkFor, db) };
+    return { actor, board, readable: await canReadSecret(post, actor, req.query.pw, checkFor, db) };
   };
 
   /**
@@ -166,7 +167,7 @@ export default definePlugin(async (ctx) => {
   const requireBoardRead = async (slug: string, user: ReturnType<typeof userOf>) => {
     const board = await loadBoard(db, slug);
     const actor = boardActor(user, board);
-    requireRole(actor, board.read_role, "act.readBoard");
+    requireBoardAct(actor, board, "read", "act.readBoard");
     await requireCert(board, actor, identityOf);
     return board;
   };
@@ -187,23 +188,23 @@ export default definePlugin(async (ctx) => {
   ctx.registerRoute("GET", "/boards", async (req) => {
     const user = userOf(req);
     const { rows } = await db.execute(sql`
-      SELECT b.slug, b.title, b.description, b.read_role, b.write_role, b.categories,
+      SELECT b.slug, b.title, b.description, b.read_role, b.write_role, b.categories, b.read_level,
              g.slug AS group_slug, g.title AS group_title, g.read_role AS group_read_role,
              (SELECT count(*) FROM board_posts p WHERE p.board_id = b.id) AS post_count
       FROM board_boards b LEFT JOIN board_groups g ON g.id = b.group_id
       WHERE b.is_visible = true ORDER BY g.sort_order NULLS LAST, b.sort_order, b.title
     `);
-    // 읽을 수 없는 게시판(그룹 권한 포함)은 목록에서 감춘다
+    // 읽을 수 없는 게시판(그룹 권한 · 회원 레벨 포함)은 목록에서 감춘다
     return rows
-      .filter((b) => hasRole(user, effectiveReadRole(b.read_role, b.group_read_role)))
-      .map(({ group_read_role, ...b }) => ({ ...b, read_role: effectiveReadRole(b.read_role, group_read_role) }));
+      .filter((b) => boardAllows(user, { read_role: effectiveReadRole(b.read_role, b.group_read_role), read_level: b.read_level }, "read"))
+      .map(({ group_read_role, read_level: _level, ...b }) => ({ ...b, read_role: effectiveReadRole(b.read_role, group_read_role) }));
   });
 
   /** 글 목록 */
   ctx.registerRoute("GET", "/boards/:slug/posts", async (req) => {
     const board = await loadBoard(db, req.params.slug);
     const actor = boardActor(userOf(req), board);
-    requireRole(actor, board.read_role, "act.readBoard");
+    requireBoardAct(actor, board, "read", "act.readBoard");
     await requireCert(board, actor, identityOf);
     return listPosts(db, {
       board,
@@ -220,7 +221,7 @@ export default definePlugin(async (ctx) => {
     const user = userOf(req);
     // 이 게시판의 관리자는 여기서 운영진처럼(공지·도배 제한·본인인증 요구). 작성자는 여전히 그 회원이다
     const actor = boardActor(user, board);
-    requireRole(actor, board.write_role, "act.write");
+    requireBoardAct(actor, board, "write", "act.write");
     await requireCert(board, actor, identityOf);
     await requireCaptchaForGuest(user, req.body as never);
     await checkWriteInterval(db, board, actor, ipOf(req));
@@ -376,11 +377,11 @@ export default definePlugin(async (ctx) => {
     `);
     const post = rows[0];
     if (!post) throw new BoardError(404, "글을 찾을 수 없습니다.");
-    const { actor, readable } = await readPostAs(req, String(post.board_slug), secretPostRef(post), user);
+    const { actor, readable, board: passBoard } = await readPostAs(req, String(post.board_slug), secretPostRef(post), user);
     if (!readable) throw new BoardError(403, "비밀글입니다. 작성자만 열람할 수 있습니다.");
     const points = pointsPort();
     if (kind === "download") {
-      requireRole(actor, String(post.download_role), "act.download");
+      requireBoardAct(actor, passBoard, "download", "act.download");
       // 받을 것이 없는 글에 포인트를 쓰게 하지 않는다
       if (!Number(post.file_count)) throw new BoardError(400, "첨부파일이 없는 글입니다.");
       // 내려받기 전에 읽기부터 — 읽지 못한 글의 첨부를 따로 사게 두지 않는다
@@ -506,7 +507,7 @@ export default definePlugin(async (ctx) => {
     const user = userOf(req);
     if (!user) throw new BoardError(401, "이미지 삽입은 회원만 할 수 있습니다.");
     const board = await loadBoard(db, req.params.slug);
-    requireRole(user, board.write_role, "act.write");
+    requireBoardAct(boardActor(user, board), board, "write", "act.write");
     await requireCert(board, user, identityOf);
     if (!board.allow_upload) throw new BoardError(400, "이 게시판은 이미지 업로드를 허용하지 않습니다.");
     const files = await req.files();
@@ -552,8 +553,8 @@ export default definePlugin(async (ctx) => {
     if (!rows[0]) throw new BoardError(404, "파일을 찾을 수 없습니다.");
     // 내려받기 권한만 보면 읽을 수 없는 게시판(그룹 권한·비공개·본인인증)의 첨부가 열린다
     // (첨부 행의 `id` 는 첨부의 id 다 — 글 id 는 post_id 열이다)
-    const { actor: user, readable } = await readPostAs(req, String(rows[0].slug), secretPostRef(rows[0], "post_id"), userOf(req));
-    requireRole(user, String(rows[0].download_role), "act.download");
+    const { actor: user, readable, board: fileBoard } = await readPostAs(req, String(rows[0].slug), secretPostRef(rows[0], "post_id"), userOf(req));
+    requireBoardAct(user, fileBoard, "download", "act.download");
     /*
      * 비밀글의 첨부 — 글을 읽을 수 없는 사람은 첨부도 받지 못한다(작성자·게시판 관리자·운영진, 비회원 글은 비밀번호).
      * 전에는 이 검사가 없어 첨부 주소를 아는 회원이면 남의 비밀글 첨부를 받을 수 있었다. 글 읽기와 같은 관문을 쓴다.
@@ -591,9 +592,9 @@ export default definePlugin(async (ctx) => {
     if (!post) throw new BoardError(404, "글을 찾을 수 없습니다.");
 
     const user = userOf(req);
-    const { actor, readable } = await readPostAs(req, String(post.slug), secretPostRef(post), user);
+    const { actor, readable, board: commentBoard } = await readPostAs(req, String(post.slug), secretPostRef(post), user);
     if (!readable) throw new BoardError(403, "비밀글입니다. 작성자만 댓글을 달 수 있습니다.");
-    requireRole(actor, String(post.comment_role), "act.comment");
+    requireBoardAct(actor, commentBoard, "comment", "act.comment");
     await requireCaptchaForGuest(user, body);
 
     // 댓글은 서식을 허용하지 않는다 — 평문으로 저장하고 렌더 시 이스케이프한다.
@@ -858,6 +859,7 @@ ${items}
              max_files, write_interval, sort_order, is_visible,
              list_style, notify_email, notify_comment, group_id, category_required, extra_fields, cert_required,
              count_delete, count_modify, read_point, download_point, write_point, comment_point,
+             read_level, write_level, comment_level, download_level,
              (SELECT count(*) FROM board_posts p WHERE p.board_id = b.id) AS post_count,
              (SELECT string_agg(u.email, E'\n' ORDER BY u.email) FROM board_moderators m JOIN users u ON u.id = m.user_id
                WHERE m.board_id = b.id) AS moderators
@@ -870,6 +872,9 @@ ${items}
         categories: Array.isArray(r.categories) ? (r.categories as string[]).join(", ") : "",
         // 여분 필드는 한 줄에 하나 — 이름에 쉼표가 들어가는 일이 흔하다
         extra_fields: extraFieldsOf(r).map((f) => f.label).join("\n"),
+        // 레벨 칸은 선택지(문자열 "3")와 맞춘다 — 숫자 3 으로 보내면 화면이 "제한 없음" 으로 보이고, 그대로 저장하면 지워진다
+        ...Object.fromEntries(["read_level", "write_level", "comment_level", "download_level"]
+          .map((k) => [k, r[k] === null || r[k] === undefined ? "" : String(r[k])])),
       })),
       total: rows.length,
     };
@@ -902,15 +907,29 @@ ${items}
       .filter(Boolean)
       .slice(0, 30);
 
+    /*
+     * 회원 레벨 요구 (그누보드 bo_*_level) — 비우면 따지지 않는다. 권한이 "회원" 일 때만 뜻이 있어서, 다른 권한이면
+     * 저장하지 않는다(비회원 허용에 레벨을 걸면 비회원은 통과하고 레벨 낮은 회원만 막히는 모순이 된다).
+     */
+    const level = (v: unknown, forRole: string): number | null => {
+      if (forRole !== "member" || v === null || v === undefined || v === "") return null;
+      const n = Math.floor(Number(v));
+      if (!Number.isFinite(n) || n < 2 || n > 10) throw new BoardError(400, "회원 레벨은 2부터 10까지입니다.", "read_level");
+      return n;
+    };
+    const readRole = role(b.read_role, "guest"), writeRole = role(b.write_role, "member");
+    const commentRole = role(b.comment_role, "member"), downloadRole = role(b.download_role, "member");
+
     return {
       slug,
+      readLevel: level(b.read_level, readRole),
+      writeLevel: level(b.write_level, writeRole),
+      commentLevel: level(b.comment_level, commentRole),
+      downloadLevel: level(b.download_level, downloadRole),
       extraFields: parseExtraFields(b.extra_fields),
       title: String(b.title).trim().slice(0, 200),
       description: String(b.description ?? "").trim() || null,
-      readRole: role(b.read_role, "guest"),
-      writeRole: role(b.write_role, "member"),
-      commentRole: role(b.comment_role, "member"),
-      downloadRole: role(b.download_role, "member"),
+      readRole, writeRole, commentRole, downloadRole,
       categories,
       pageSize: num(b.page_size, 20, 5, 100),
       allowReply: b.allow_reply !== false,
@@ -990,7 +1009,8 @@ ${items}
           categories, page_size, allow_reply, allow_secret, allow_vote, allow_upload,
           max_files, write_interval, sort_order, is_visible,
           list_style, notify_email, notify_comment, group_id, category_required, extra_fields, cert_required,
-          count_delete, count_modify, read_point, download_point, write_point, comment_point
+          count_delete, count_modify, read_point, download_point, write_point, comment_point,
+          read_level, write_level, comment_level, download_level
         ) VALUES (
           ${id}, ${v.slug}, ${v.title}, ${v.description}, ${v.readRole}, ${v.writeRole},
           ${v.commentRole}, ${v.downloadRole}, ${JSON.stringify(v.categories)}::jsonb, ${v.pageSize},
@@ -998,7 +1018,8 @@ ${items}
           ${v.maxFiles}, ${v.writeInterval}, ${v.sortOrder}, ${v.isVisible},
           ${v.listStyle}, ${v.notifyEmail}, ${v.notifyComment}, ${v.groupId}::uuid, ${v.categoryRequired},
           ${JSON.stringify(v.extraFields)}::jsonb, ${v.certRequired},
-          ${v.countDelete}, ${v.countModify}, ${v.readPoint}, ${v.downloadPoint}, ${v.writePoint}, ${v.commentPoint}
+          ${v.countDelete}, ${v.countModify}, ${v.readPoint}, ${v.downloadPoint}, ${v.writePoint}, ${v.commentPoint},
+          ${v.readLevel}, ${v.writeLevel}, ${v.commentLevel}, ${v.downloadLevel}
         )
       `);
     } catch (err) {
@@ -1032,7 +1053,9 @@ ${items}
           extra_fields = ${JSON.stringify(v.extraFields)}::jsonb, cert_required = ${v.certRequired},
           count_delete = ${v.countDelete}, count_modify = ${v.countModify},
           read_point = ${v.readPoint}, download_point = ${v.downloadPoint},
-          write_point = ${v.writePoint}, comment_point = ${v.commentPoint}
+          write_point = ${v.writePoint}, comment_point = ${v.commentPoint},
+          read_level = ${v.readLevel}, write_level = ${v.writeLevel},
+          comment_level = ${v.commentLevel}, download_level = ${v.downloadLevel}
         WHERE id = ${req.params.id}::uuid RETURNING id
       `);
       if (!rows.length) throw new BoardError(404, "게시판을 찾을 수 없습니다.");
@@ -1347,9 +1370,11 @@ ${items}
    * `count` 와 `search` 가 **같은 조건**을 쓰도록 조건을 한 곳에 둔다 —
    * 다르면 "37건" 이라 표시하고 20건만 보여주게 된다.
    */
-  const postSearchWhere = (query: string, viewer: { role: string } | null) => {
+  const postSearchWhere = (query: string, viewer: { role: string; level?: number } | null) => {
     const like = `%${query.replace(/[%_\\]/g, (c) => `\\${c}`)}%`;
     const rank = rankOf(viewer?.role ?? "guest");
+    // 회원 레벨 — 비회원은 0, 레벨을 모르는 회원은 가입 기본값 2 (hasLevel 과 같은 규칙)
+    const level = viewer ? Number(viewer.level ?? 2) || 2 : 0;
     return sql`
       p.is_secret = false
       -- 읽기 권한을 등급으로 비교한다. 문자열 비교로는 순서를 알 수 없다.
@@ -1366,6 +1391,9 @@ ${items}
             WHEN 'manager' THEN 2 WHEN 'admin' THEN 3 ELSE 3
           END <= ${rank}
       AND b.is_visible = true
+      -- 회원 레벨(그누보드 bo_read_level) — 실효 읽기 권한이 "회원" 일 때만 뜻이 있다(actLevel 과 같은 규칙). 운영진은 통과
+      AND (b.read_level IS NULL OR ${rank} >= 2 OR ${level} >= b.read_level
+           OR (b.read_role = 'guest' AND coalesce(g.read_role, 'guest') = 'guest'))
       -- 본인인증을 요구하는 게시판은 검색 결과에 내지 않는다(확인은 게시판에 들어가서) — 운영진은 본다
       AND (b.cert_required = '' OR ${rank} >= 2)
       AND (p.title ILIKE ${like} OR p.content ILIKE ${like})

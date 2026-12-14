@@ -47,7 +47,7 @@ INSERT INTO `g5_member` VALUES
 INSERT INTO `g5_member` (`mb_no`,`mb_id`,`mb_password`,`mb_name`,`mb_nick`,`mb_email`,`mb_level`,`mb_point`,`mb_datetime`,`mb_leave_date`) VALUES
 (5,'dup','5f4dcc3b5aa765d61d8327deb882cf99','중복','중복회원','hong@old.test',2,0,'2020-02-02 02:02:02','');
 INSERT INTO `g5_member` (`mb_no`,`mb_id`,`mb_password`,`mb_name`,`mb_nick`,`mb_email`,`mb_level`,`mb_point`,`mb_datetime`,`mb_leave_date`) VALUES
-(6,'weird','plaintext-not-a-hash','이상한','이상','weird@old.test',2,0,'0000-00-00 00:00:00','');
+(6,'weird','plaintext-not-a-hash','이상한','이상','weird@old.test',3,0,'0000-00-00 00:00:00','');
 INSERT INTO `g5_member` (`mb_no`,`mb_id`,`mb_password`,`mb_name`,`mb_nick`,`mb_email`,`mb_level`,`mb_point`,`mb_datetime`,`mb_leave_date`) VALUES
 (7,'left','5f4dcc3b5aa765d61d8327deb882cf99','탈퇴자','떠남','left@old.test',1,0,'2017-01-01 00:00:00','20210301');
 
@@ -188,7 +188,7 @@ INSERT INTO `g5_board` VALUES
 ('notice','community','공지사항','공지 안내입니다',1,10,2,2,15,0,0,2,'','','',1,1,0,0,0,0),
 ('free','community','자유게시판','',1,2,2,2,20,1,1,2,'연락처','지역','hong',3,5,-10,-20,20,3),
 ('secret_room','community','비밀게시판','',8,8,8,8,20,0,1,0,'','','ghost_mod',0,0,0,0,-50,0),
-('empty','community','글없는게시판','',1,2,2,2,20,0,0,0,'','','',1,1,5,0,5,1);
+('empty','community','글없는게시판','',1,3,2,4,20,0,0,0,'','','',1,1,5,0,5,1);
 
 -- ─────────────────────────────────────────────────────
 CREATE TABLE `g5_write_notice` (
