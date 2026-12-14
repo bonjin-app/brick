@@ -170,7 +170,9 @@ for (const name of readdirSync(join(ROOT, "scripts"))) {
     // 변수 대입 한 줄(`X="$(…)"`)은 안전하다 — 함수·명령의 인자로 넘길 때만 확장된다
     if (/^\s*(local\s+)?[A-Za-z_][A-Za-z0-9_]*="\$\(/.test(line)) return;
     if (!/"\$\(/.test(line)) return;
-    if (!/-d "\{\\"[^"]*\\",/.test(line) && !/-d "\{\\".*\\",\\"/.test(line)) return;
+    // 큰따옴표 문자열 `-d "{\"…"` 안 어디든 쉼표가 있으면 — 값 뒤(`\"a\":1,`)·변수 뒤(`$IDS,`)의 쉼표도 확장된다.
+    // 전에는 `\",` 꼴만 봐서 이 주석의 예(`{\"a\":1,\"b\":2}`)도, 회원 레벨 한꺼번에 바꾸기의 `{\"ids\":$IDS,…}` 도 놓쳤다
+    if (!/-d "\{\\"(?:[^"\\]|\\.)*,/.test(line)) return;
     checked++;
     bad.push([`scripts/${name}:${i + 1}`, "-d \"{\\\"…\\\",…}\"",
       "인자로 넘기는 \"$(…)\" 안의 쉼표 JSON — bash 3.2 가 중괄호를 확장해 단언이 무조건 통과합니다 (printf 로 변수에 만드세요)"]);
