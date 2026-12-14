@@ -640,6 +640,8 @@ export const SHOP_SETTINGS_RESOURCE: AdminResource = {
     { name: "returnGuide", label: "교환·반품 안내 (상품 상세)", type: "textarea",
       placeholder: "예: 반품 주소 — 서울시 ○○구 ○○로 1, 브릭상점 (02-000-0000)",
       help: "상품 상세의 \"구매 안내\" 에 덧붙습니다. 청약철회 7일·반품 배송비·교환·반품이 안 되는 경우(전자상거래법 제17조 제2항)는 자동으로 적힙니다." },
+    { name: "naverEp", label: "네이버쇼핑에 상품 정보(EP)를 공개한다", type: "boolean",
+      help: "네이버 쇼핑파트너센터의 상품 DB URL 에 \"사이트 주소/api/plugins/brick-shop/ep/naver\" (전체)와 \"…/ep/naver/summary\" (요약)를 등록하세요. 판매 중이고 재고·사진·가격이 있는 상품만 싣고, 성인 상품은 싣지 않습니다. 품절·숨김·삭제한 상품은 요약 EP 가 내리라고 알립니다." },
     { name: "addressSearch", label: "주문서에서 주소를 검색할 수 있게 한다", type: "boolean",
       help: "다음(카카오) 우편번호 창을 씁니다. 스크립트는 손님이 \"주소 검색\"을 누른 뒤에야 내려오고, 열리지 않아도 우편번호를 직접 입력해 주문할 수 있습니다." },
   ],

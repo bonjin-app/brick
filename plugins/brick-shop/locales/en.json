@@ -1186,5 +1186,8 @@
   "taxinv.invoiceNo": "Approval no.",
   "taxinv.view": "View invoice",
   "taxinv.rejected": "Your previous request was rejected: {reason} You can fix it and request again.",
-  "taxinv.legal": "VAT Act Art. 32"
+  "taxinv.legal": "VAT Act Art. 32",
+  "네이버쇼핑 상품 정보를 공개하지 않았습니다.": "Naver Shopping product feed is not enabled.",
+  "네이버쇼핑에 상품 정보(EP)를 공개한다": "Publish the product feed (EP) for Naver Shopping",
+  "네이버 쇼핑파트너센터의 상품 DB URL 에 \"사이트 주소/api/plugins/brick-shop/ep/naver\" (전체)와 \"…/ep/naver/summary\" (요약)를 등록하세요. 판매 중이고 재고·사진·가격이 있는 상품만 싣고, 성인 상품은 싣지 않습니다. 품절·숨김·삭제한 상품은 요약 EP 가 내리라고 알립니다.": "Register \"site URL/api/plugins/brick-shop/ep/naver\" (full) and \"…/ep/naver/summary\" (summary) as the product DB URLs in Naver Shopping Partner Center. Only products on sale with stock, a photo and a price are listed; adult products are never listed. Sold-out, hidden and deleted products are reported for removal in the summary feed."
 }

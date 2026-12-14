@@ -58,6 +58,7 @@ import {
   salesByProduct, salesSummary, toCsv,
 } from "./reports.js";
 import { orderRefundsJoin } from "./refunds.js";
+import { naverFullEp, naverSummaryEp } from "./ep.js";
 import { registerOrderLifecycle, sweepUnannouncedPaid, PAID_SWEEP_QUEUE_JOB } from "./order-lifecycle.js";
 import {
   addToWishlist, createZone, deleteZone, findZoneFee, isInWishlist, listRecentViews,
@@ -955,7 +956,16 @@ export default definePlugin(async (ctx) => {
 
   ctx.registerRoute("DELETE", "/admin/products/:id", async (req) => {
     requireAdmin(req);
-    await db.execute(sql`DELETE FROM shop_products WHERE id = ${req.params.id}::uuid`);
+    // 네이버쇼핑 요약 EP 가 "내려라"(D) 를 알릴 수 있게 지운 상품의 이름·값·주소를 남긴다(30일 지난 기록은 여기서 비운다)
+    await db.transaction(async (tx) => {
+      await tx.execute(sql`DELETE FROM shop_ep_removed WHERE removed_at < now() - interval '30 days'`);
+      await tx.execute(sql`
+        INSERT INTO shop_ep_removed (product_id, slug, name, price)
+        SELECT id, slug, name, price FROM shop_products WHERE id = ${req.params.id}::uuid
+        ON CONFLICT (product_id) DO UPDATE SET removed_at = now()
+      `);
+      await tx.execute(sql`DELETE FROM shop_products WHERE id = ${req.params.id}::uuid`);
+    });
     await ctx.cache.invalidateTag("pages");
     return { ok: true };
   });
@@ -2905,6 +2915,29 @@ export default definePlugin(async (ctx) => {
     return { ok: true };
   });
 
+  // ── 네이버쇼핑 상품 정보(EP) ───────────────────────────
+  // 네이버 상품 수집기가 로그인 없이 읽는다. 켜지 않았으면 없는 주소다(상품 목록 파일을 공연히 내놓지 않는다)
+  const epContext = async () => {
+    const s = await settings();
+    if (!s.naverEp) throw new ShopError(404, "네이버쇼핑 상품 정보를 공개하지 않았습니다.");
+    const points = pointsPort();
+    return {
+      db, siteUrl: ctx.site.url, settings: s,
+      previewEarn: points?.previewEarn ? (amount: number) => points.previewEarn!(amount) : undefined,
+    };
+  };
+  ctx.registerRoute("GET", "/ep/naver", async () => {
+    return rawResponse(await naverFullEp(await epContext()), "text/plain; charset=utf-8");
+  });
+  // 요약 EP — 기본은 최근 24시간, ?hours= 로 1~168 시간. 네이버는 요약 EP 를 전체보다 자주 읽는다
+  ctx.registerRoute("GET", "/ep/naver/summary", async (req) => {
+    const hours = Math.min(168, Math.max(1, Math.floor(Number((req.query as Record<string, unknown>)?.hours ?? 24)) || 24));
+    return rawResponse(
+      await naverSummaryEp(await epContext(), new Date(Date.now() - hours * 3600_000)),
+      "text/plain; charset=utf-8",
+    );
+  });
+
   // ── 쇼핑몰 설정 ─────────────────────────────────────
   ctx.registerRoute("GET", "/admin/settings", async (req) => {
     requireAdmin(req);
@@ -2929,6 +2962,7 @@ export default definePlugin(async (ctx) => {
       depositDays: Math.min(30, Math.max(0, Math.floor(Number(b.depositDays ?? DEFAULT_SETTINGS.depositDays)) || 0)),
       deliveryGuide: String(b.deliveryGuide ?? "").slice(0, 2000),
       returnGuide: String(b.returnGuide ?? "").slice(0, 2000),
+      naverEp: b.naverEp === true,
     };
     await ctx.settings.set("settings", next);
     await ctx.cache.invalidateTag("pages");

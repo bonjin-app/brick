@@ -1347,6 +1347,83 @@ check "상품별 표의 순매출 합 = 상품 리포트 순매출 합" "$(echo 
 check "잘못된 날짜는 400 (500 이 아니다)" "$(code -b "$CK" "$SHOP/admin/reports/view?from=2026-02-30&to=2026-03-01")" "400"
 check "비로그인은 통계를 못 본다 (쇼핑몰 관리 라우트의 관례대로 403)" "$(code "$SHOP/admin/reports/view")" "403"
 
+echo "── 네이버쇼핑 상품 정보(EP) — 영카트 shop/price/naver.php · naver_summary.php 자리"
+# 네이버가 이 주소를 읽어야 가게가 네이버쇼핑에 나온다. 켜지 않으면 없는 주소다
+check "켜기 전에는 없다 (404)" "$(code "$SHOP/ep/naver")" "404"
+SET_NOW="$(curl -s -b "$CK" "$SHOP/admin/settings")"
+EP_ON="$(/usr/bin/python3 -c "import json,sys;d=json.loads(sys.argv[1]);d['naverEp']=True;print(json.dumps(d))" "$SET_NOW")"
+printf '%s' "$EP_ON" > "$TMP/ep-on.json"
+check "설정에서 켠다" "$(curl -s -b "$CK" -X PUT "$SHOP/admin/settings" -H 'content-type: application/json' --data-binary "@$TMP/ep-on.json" | jq_get "['naverEp']")" "True"
+# 분류 세 단계 — category_name1 이 가장 큰 분류다
+EPC1="$(curl -s -b "$CK" -X POST "$SHOP/admin/categories" -H 'content-type: application/json' -d '{"slug":"ep-c1","name":"생활"}' | jq_get "['id']")"
+printf '{"slug":"ep-c2","name":"주방","parent_id":"%s"}' "$EPC1" > "$TMP/epc2.json"
+EPC2="$(curl -s -b "$CK" -X POST "$SHOP/admin/categories" -H 'content-type: application/json' --data-binary "@$TMP/epc2.json" | jq_get "['id']")"
+printf '{"slug":"ep-c3","name":"냄비","parent_id":"%s"}' "$EPC2" > "$TMP/epc3.json"
+EPC3="$(curl -s -b "$CK" -X POST "$SHOP/admin/categories" -H 'content-type: application/json' --data-binary "@$TMP/epc3.json" | jq_get "['id']")"
+mkprod() { # slug 이름 가격 추가JSON
+  printf '{"slug":"%s","name":"%s","price":%s,"status":"selling","image_url":"/uploads/%s.jpg"%s}' "$1" "$2" "$3" "$1" "$4" > "$TMP/ep-$1.json"
+  curl -s -b "$CK" -X POST "$SHOP/admin/products" -H 'content-type: application/json' --data-binary "@$TMP/ep-$1.json" | jq_get "['id']"
+}
+EPA="$(mkprod ep-pot '스텐\t냄비' 40000 ",\"category_id\":\"$EPC3\"")"
+EPB="$(mkprod ep-free '무료배송 수저' 9000 ',"free_shipping":true')"
+EPN="$(mkprod ep-cheap '행주' 5000 '')"
+mkprod ep-adult '성인 상품' 30000 ',"adult_only":true' >/dev/null
+mkprod ep-out '재고 없음' 8000 ',"stock":0' >/dev/null
+mkprod ep-opt '옵션 다 품절' 8000 ',"options_text":"빨강|0|0\n파랑|0|0"' >/dev/null
+mkprod ep-hidden '숨긴 상품' 8000 '' >/dev/null
+printf '{"slug":"ep-noimg","name":"사진 없음","price":8000,"status":"selling"}' > "$TMP/ep-noimg.json"
+curl -s -b "$CK" -X POST "$SHOP/admin/products" -H 'content-type: application/json' --data-binary "@$TMP/ep-noimg.json" -o /dev/null
+psql_q "UPDATE shop_products SET status = 'hidden' WHERE slug = 'ep-hidden'" >/dev/null
+EPF="$(curl -s "$SHOP/ep/naver")"
+check "탭으로 나눈 글 (text/plain)" "$(curl -s -o /dev/null -w '%{content_type}' "$SHOP/ep/naver")" "text/plain; charset=utf-8"
+check "첫 줄은 칸 이름 (필수 칸이 영카트와 같은 이름)" "$(head -1 <<< "$EPF" | tr '\t' ',')" "id,title,price_pc,link,image_link,category_name1,category_name2,category_name3,category_name4,point,review_count,shipping"
+# 한 줄을 칸 이름으로 읽는다 — 칸 수가 머리와 다르면 그 줄은 네이버가 버린다
+ep_row() { /usr/bin/python3 -c "
+import sys
+lines=sys.argv[1].rstrip('\n').split('\n'); head=lines[0].split('\t')
+for l in lines[1:]:
+  c=l.split('\t')
+  if len(c)!=len(head): print('칸수',len(c)); sys.exit()
+  r=dict(zip(head,c))
+  if r['id']==sys.argv[2]: print(eval(sys.argv[3])); sys.exit()
+print('없음')" "$1" "$2" "$3"; }
+check "상품명의 탭은 공백으로 (칸이 밀리지 않는다)" "$(ep_row "$EPF" "$EPA" "r['title']+'|'+r['price_pc']")" "스텐 냄비|40000"
+check "주소는 절대 주소 (네이버는 사이트 안 경로를 열 수 없다)" "$(ep_row "$EPF" "$EPA" "r['link'].startswith('http') and r['link'].endswith('/shop/ep-pot') and r['image_link'].startswith('http') and r['image_link'].endswith('/uploads/ep-pot.jpg')")" "True"
+check "분류는 큰 분류부터 세 단계" "$(ep_row "$EPF" "$EPA" "'/'.join([r['category_name1'],r['category_name2'],r['category_name3'],r['category_name4']])")" "생활/주방/냄비/"
+check "분류 없는 상품도 category_name1 은 채운다 (필수)" "$(ep_row "$EPF" "$EPN" "r['category_name1']!=''")" "True"
+# 배송비 — 주문서와 같은 규칙: 무료배송 상품 0, 기준(50,000) 이상 0, 아니면 기본 배송비
+check "무료배송 상품은 0" "$(ep_row "$EPF" "$EPB" "r['shipping']")" "0"
+check "기본 배송비" "$(ep_row "$EPF" "$EPN" "r['shipping']")" "3000"
+CNT_IDS="$(/usr/bin/python3 -c "
+import sys;print(sorted(l.split('\t')[1] for l in sys.argv[1].rstrip('\n').split('\n')[1:] if l.split('\t')[1] in sys.argv[2].split(',')))" "$EPF" "성인 상품,재고 없음,옵션 다 품절,숨긴 상품,사진 없음,스텐 냄비,행주")"
+check "팔 수 없는 상품은 싣지 않는다 (성인·재고 0·옵션 전부 품절·숨김·사진 없음)" "$CNT_IDS" "['스텐 냄비', '행주']"
+# 요약 EP — 바뀐 것만, class(I/U/D)·update_time 을 붙여
+psql_q "UPDATE shop_products SET created_at = now() - interval '3 days' WHERE slug = 'ep-free'" >/dev/null
+EPS="$(curl -s "$SHOP/ep/naver/summary")"
+check "요약 EP 의 칸 이름" "$(head -1 <<< "$EPS" | tr '\t' ',')" "id,title,price_pc,link,image_link,category_name1,category_name2,category_name3,category_name4,point,shipping,class,update_time"
+check "새 상품은 I" "$(ep_row "$EPS" "$EPA" "r['class']")" "I"
+check "전부터 있던 상품은 U" "$(ep_row "$EPS" "$EPB" "r['class']")" "U"
+check "update_time 은 '연-월-일 시:분:초'" "$(ep_row "$EPS" "$EPA" "__import__('re').fullmatch(r'\d{4}-\d\d-\d\d \d\d:\d\d:\d\d', r['update_time']) is not None")" "True"
+# 품절은 주문이 재고를 줄여도 수정 시각이 안 바뀐다 — 그래도 D 로 알려야 네이버에서 내려간다
+psql_q "UPDATE shop_products SET stock = 0, updated_at = now() - interval '5 days' WHERE id = '$EPN'" >/dev/null
+check "재고가 0 이 된 판매 중 상품은 D (수정 시각과 상관없이)" "$(ep_row "$(curl -s "$SHOP/ep/naver/summary")" "$EPN" "r['class']")" "D"
+check "전체 EP 에서는 빠진다" "$(ep_row "$(curl -s "$SHOP/ep/naver")" "$EPN" "r['id']")" "없음"
+printf '{"slug":"ep-free","name":"무료배송 수저","price":9000,"status":"soldout","free_shipping":true,"image_url":"/uploads/ep-free.jpg"}' > "$TMP/ep-free2.json"
+curl -s -b "$CK" -X PUT "$SHOP/admin/products/$EPB" -H 'content-type: application/json' --data-binary "@$TMP/ep-free2.json" -o /dev/null
+check "품절로 바꾸면 D" "$(ep_row "$(curl -s "$SHOP/ep/naver/summary")" "$EPB" "r['class']")" "D"
+curl -s -b "$CK" -X DELETE "$SHOP/admin/products/$EPA" -o /dev/null
+check "지운 상품도 D (행이 없어도 남긴 기록으로)" "$(ep_row "$(curl -s "$SHOP/ep/naver/summary")" "$EPA" "r['class']+'|'+r['title']")" "D|스텐 냄비"
+check "지운 기록에 개인정보는 없다 (id·주소·이름·값만)" "$(psql_q "SELECT string_agg(column_name, ',' ORDER BY ordinal_position) AS c FROM information_schema.columns WHERE table_name = 'shop_ep_removed'")" "product_id,slug,name,price,removed_at"
+EPO="$(mkprod ep-old '세 시간 전에 고친 상품' 7000 '')"
+psql_q "UPDATE shop_products SET created_at = now() - interval '9 days', updated_at = now() - interval '3 hours' WHERE id = '$EPO'" >/dev/null
+check "기본(24시간)에는 세 시간 전 변경이 있다" "$(ep_row "$(curl -s "$SHOP/ep/naver/summary")" "$EPO" "r['class']")" "U"
+check "hours=1 이면 빠진다" "$(ep_row "$(curl -s "$SHOP/ep/naver/summary?hours=1")" "$EPO" "r['id']")" "없음"
+# 끈다 — 다시 없는 주소
+SET_NOW="$(curl -s -b "$CK" "$SHOP/admin/settings")"
+/usr/bin/python3 -c "import json,sys;d=json.loads(sys.argv[1]);d['naverEp']=False;print(json.dumps(d))" "$SET_NOW" > "$TMP/ep-off.json"
+curl -s -b "$CK" -X PUT "$SHOP/admin/settings" -H 'content-type: application/json' --data-binary "@$TMP/ep-off.json" -o /dev/null
+check "끄면 요약 EP 도 없다" "$(code "$SHOP/ep/naver/summary")" "404"
+
 echo "결과: ${PASS}개 통과, ${FAIL}개 실패"
 # 실측을 남긴다(설정됐을 때만) — README 의 표가 실제와 같은지 CI 가 대조한다.
 # 표의 숫자는 조용히 썩는다: 단언을 더해도 아무도 그 줄을 고치지 않는다.

@@ -104,6 +104,11 @@ export interface ShopSettings {
    */
   returnShippingFee: number;
   /**
+   * 네이버쇼핑 상품 정보(EP)를 공개할까 — 켜면 `/api/plugins/brick-shop/ep/naver` (전체) · `…/ep/naver/summary` (요약) 가
+   * 열린다. 기본은 꺼짐: 네이버쇼핑에 입점하지 않은 가게가 상품 목록 파일을 내놓을 까닭이 없다.
+   */
+  naverEp?: boolean;
+  /**
    * 주문 안내를 **문자로도** 보낼까.
    *
    * 기본은 꺼짐이다 — 메일과 반대다. 문자는 건당 요금이 나가므로, 켜는 것은
@@ -149,6 +154,7 @@ export const DEFAULT_SETTINGS: ShopSettings = {
   depositDays: 3,
   deliveryGuide: "",
   returnGuide: "",
+  naverEp: false,
 };
 
 export function escapeHtml(s: unknown): string {
