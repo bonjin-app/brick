@@ -15,6 +15,8 @@ interface Profile {
   password_login_enabled: boolean;
   avatar_url?: string | null;
   display_name_changed_at?: string | null;
+  profile_intro?: string | null;
+  profile_public?: boolean;
 }
 
 interface PendingAgreement {
@@ -114,6 +116,9 @@ export default function AccountPage() {
   // 폼 상태
   const [name, setName] = useState("");
   const [birth, setBirth] = useState({ month: "", day: "" });
+  /** 자기소개와 정보 공개 — 글쓴이 이름을 누르면 뜨는 카드에 보인다 (그누보드 mb_profile · mb_open) */
+  const [intro, setIntro] = useState("");
+  const [profilePublic, setProfilePublic] = useState(true);
   const [pw, setPw] = useState({ current: "", next: "", confirm: "" });
   const [withdraw, setWithdraw] = useState({ password: "", confirm: "", deletePosts: false });
   const [losses, setLosses] = useState<Array<{ label: string; detail: string }>>([]);
@@ -154,6 +159,8 @@ export default function AccountPage() {
     setMe(p);
     setName(p.display_name);
     setBirth({ month: p.birth_month ? String(p.birth_month) : "", day: p.birth_day ? String(p.birth_day) : "" });
+    setIntro(p.profile_intro ?? "");
+    setProfilePublic(p.profile_public !== false);
     // 세션·2단계 인증 상태·강제 여부가 한 응답에 같이 온다
     fetch("/api/me/security").then((r2) => (r2.ok ? r2.json() : null))
       .then((d) => {
@@ -312,7 +319,7 @@ export default function AccountPage() {
     const day = birth.day === "" ? null : Number(birth.day);
     if (await call("/api/me", {
       method: "PUT",
-      body: JSON.stringify({ displayName: name, birthMonth: month, birthDay: day }),
+      body: JSON.stringify({ displayName: name, birthMonth: month, birthDay: day, profileIntro: intro, profilePublic }),
     }, t("account.saved"))) load();
   }
 
@@ -660,6 +667,17 @@ export default function AccountPage() {
                 </span>
               </label>
               <p style={{ ...small, margin: "6px 0 0" }}>{t("account.birthHint")}</p>
+              <label style={authLabel}>{t("account.intro")}
+                <textarea style={{ ...authInput, minHeight: 84, resize: "vertical", fontFamily: "inherit" }} maxLength={500}
+                  value={intro} onChange={(e) => setIntro(e.target.value)} aria-describedby="account-intro-hint" />
+              </label>
+              <span id="account-intro-hint" style={small}>{t("account.introHint", { n: String(intro.length) })}</span>
+              <label style={{ display: "flex", gap: 8, alignItems: "flex-start", marginTop: 12, fontSize: 14 }}>
+                <input type="checkbox" checked={profilePublic} onChange={(e) => setProfilePublic(e.target.checked)} style={{ marginTop: 3 }} />
+                <span>{t("account.profilePublic")}
+                  <span style={{ ...small, display: "block" }}>{t("account.profilePublicHint")}</span>
+                </span>
+              </label>
               <button style={saveBtn}>{t("account.save")}</button>
             </form>
             <label style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 16, fontSize: 14 }}>

@@ -167,6 +167,7 @@ export class WithdrawalService {
           birth_day = NULL,
           -- 추천 코드는 지운다(탈퇴한 사람의 링크로 가입이 이어지지 않게). 누가 추천했는지도 지운다 — 그 사람과의 연결이다
           referral_code = NULL,
+          profile_intro = NULL,
           referred_by = NULL,
           withdrawn_at = now(),
           withdraw_reason = ${String(params.reason ?? "").slice(0, 300) || null},

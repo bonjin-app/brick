@@ -32,6 +32,8 @@ CREATE TABLE `g5_member` (
   `mb_datetime` datetime NOT NULL DEFAULT '0000-00-00 00:00:00',
   `mb_leave_date` varchar(8) NOT NULL DEFAULT '',
   `mb_recommend` varchar(20) NOT NULL DEFAULT '',
+  `mb_profile` text NOT NULL,
+  `mb_open` tinyint(4) NOT NULL DEFAULT '0',
   PRIMARY KEY (`mb_no`),
   UNIQUE KEY `mb_id` (`mb_id`),
   KEY `mb_email` (`mb_email`)
@@ -39,10 +41,10 @@ CREATE TABLE `g5_member` (
 
 -- 컬럼 목록을 생략한 INSERT (phpMyAdmin 기본 설정 중 하나)
 INSERT INTO `g5_member` VALUES
-(1,'admin','$2y$10$FyKjLYbhECExcucxc5w07.YoOgJlpiz2.txzyuE/uSyj45TSlffZ.','관리자','최고관리자','admin@old.test',10,5000,'2015-03-01 09:00:00','',''),
-(2,'staff','$2y$10$FyKjLYbhECExcucxc5w07.YoOgJlpiz2.txzyuE/uSyj45TSlffZ.','운영자','운영','staff@old.test',8,1200,'2016-07-15 14:30:00','',''),
-(3,'hong','5f4dcc3b5aa765d61d8327deb882cf99','홍길동','길동','hong@old.test',2,300,'2018-01-20 11:00:00','','staff'),
-(4,'noemail','5f4dcc3b5aa765d61d8327deb882cf99','이메일없음','무명','',2,0,'2019-05-05 08:00:00','','ghost');
+(1,'admin','$2y$10$FyKjLYbhECExcucxc5w07.YoOgJlpiz2.txzyuE/uSyj45TSlffZ.','관리자','최고관리자','admin@old.test',10,5000,'2015-03-01 09:00:00','','','',1),
+(2,'staff','$2y$10$FyKjLYbhECExcucxc5w07.YoOgJlpiz2.txzyuE/uSyj45TSlffZ.','운영자','운영','staff@old.test',8,1200,'2016-07-15 14:30:00','','','운영을 맡고 있습니다.',0),
+(3,'hong','5f4dcc3b5aa765d61d8327deb882cf99','홍길동','길동','hong@old.test',2,300,'2018-01-20 11:00:00','','staff','안녕하세요\r\n홍길동입니다',1),
+(4,'noemail','5f4dcc3b5aa765d61d8327deb882cf99','이메일없음','무명','',2,0,'2019-05-05 08:00:00','','ghost','',1);
 
 -- 한 행씩 넣은 INSERT + 컬럼 목록을 명시한 형태
 INSERT INTO `g5_member` (`mb_no`,`mb_id`,`mb_password`,`mb_name`,`mb_nick`,`mb_email`,`mb_level`,`mb_point`,`mb_datetime`,`mb_leave_date`) VALUES

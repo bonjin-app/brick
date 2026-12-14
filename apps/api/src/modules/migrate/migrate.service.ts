@@ -105,6 +105,12 @@ const BATCH = 200;
 /** 게시판의 '댓글 달린 글 삭제·수정 제한' 상한 — 게시판 플러그인의 관리 화면 검증(0~1000)과 같다 */
 const MAX_CHANGE_LIMIT = 1000;
 
+/** 그누보드 자기소개(평문 textarea) → Brick 자기소개: 줄바꿈만 남기고 제어 문자를 빼고 500자. 비면 null */
+function cleanIntro(v: unknown): string | null {
+  const s = String(v ?? "").replace(/\r\n?/g, "\n").replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, "").trim().slice(0, 500);
+  return s || null;
+}
+
 @Injectable()
 export class MigrateService {
   private readonly log = new Logger("Migrate");
@@ -549,10 +555,10 @@ export class MigrateService {
           await this.db.execute(sql`
             INSERT INTO users
               (id, email, password_hash, display_name, role, level, is_active,
-               age_confirmed, marketing_opt_in, created_at, updated_at)
+               age_confirmed, marketing_opt_in, profile_intro, profile_public, created_at, updated_at)
             VALUES
               (${m.id}, ${m.email}, ${m.passwordHash}, ${m.displayName}, ${m.role}, ${m.level},
-               ${m.isActive}, true, false, ${m.createdAt}, now())
+               ${m.isActive}, true, false, ${m.profileIntro}, ${m.profilePublic}, ${m.createdAt}, now())
             ON CONFLICT (email) DO NOTHING
           `);
           const { rows } = await this.db.execute(sql`
@@ -601,6 +607,12 @@ export class MigrateService {
         level: Math.min(10, Math.max(1, Math.floor(Number(row.mb_level ?? 2)) || 2)),
         // 그누보드의 mb_leave_date 가 있으면 탈퇴한 회원이다
         isActive: !String(row.mb_leave_date ?? "").trim(),
+        /*
+         * 자기소개(mb_profile)와 정보 공개(mb_open). 정보를 닫아 둔 회원을 이전하며 열면 그 사람이 감춘 것이 드러난다 —
+         * mb_open 이 0 이면 닫힌 채로 옮긴다. 칸이 없는 덤프(오래된 그누보드)는 공개(Brick 기본)로 둔다.
+         */
+        profileIntro: cleanIntro(row.mb_profile),
+        profilePublic: row.mb_open === undefined || row.mb_open === null ? true : Number(row.mb_open) !== 0,
         createdAt: parseGnuDate(row.mb_datetime) ?? new Date(),
       });
 

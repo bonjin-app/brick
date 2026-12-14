@@ -254,6 +254,11 @@ check "  컬럼 목록을 적은 INSERT 에서도 (weird ← hong)" "$(psql_q "S
 check "  추천인이 없는 회원은 비워 둔다" "$(psql_q "SELECT count(*) AS n FROM users WHERE email='staff@old.test' AND referred_by IS NOT NULL")" "0"
 contains "옮겨지지 않은 추천인은 잇지 못했다고 알린다 (ghost)" "$RUN" "추천인 1명은 옮겨지지 않은 회원"
 check "추천인 사용을 옛 설정에서 가져온다" "$(psql_q "SELECT value #>> '{}' AS x FROM site_settings WHERE key='member.use_referral'")" "true"
+# 자기소개(mb_profile)·정보 공개(mb_open) — 닫아 둔 회원을 이전하며 열면 그 사람이 감춘 것이 드러난다
+check "자기소개를 옮긴다 (줄바꿈은 그대로)" "$(psql_q "SELECT profile_intro = E'안녕하세요\\n홍길동입니다' AS ok FROM users WHERE email='hong@old.test'")" "true"
+check "정보를 닫아 둔 회원은 닫힌 채로 (staff)" "$(psql_q "SELECT profile_public AS x FROM users WHERE email='staff@old.test'")" "false"
+check "  공개한 회원은 공개 (hong)" "$(psql_q "SELECT profile_public AS x FROM users WHERE email='hong@old.test'")" "true"
+check "  칸이 없는 행은 Brick 기본(공개)" "$(psql_q "SELECT profile_public AS x FROM users WHERE email='weird@old.test'")" "true"
 check "  추천인 포인트도 (500)" "$(psql_q "SELECT value ->> 'referralPoint' AS x FROM site_settings WHERE key='plugin:brick-point:settings'")" "500"
 
 echo "── 안 옮기는 것은 말해 준다 (없다고 착각하고 나중에 발견하는 것이 최악이다)"

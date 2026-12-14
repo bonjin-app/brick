@@ -396,5 +396,6 @@
   "레벨 9 이상": "Level 9 or above",
   "레벨 10 이상": "Level 10 or above",
   "권한이 '회원' 일 때 이 레벨 이상 회원만(그누보드의 게시판 레벨). 비워 두면 레벨 2 이상 — 가입 레벨을 1 로 둔 사이트에서 아직 승인하지 않은 회원은 열지 못합니다. 회원 레벨은 관리자 → 회원에서, 가입 레벨은 설정 → 회원에서 정합니다. 운영자·이 게시판의 관리자는 레벨과 상관없이 통과합니다.": "Only members at or above this level when the permission is 'Members' (gnuboard board levels). Leave empty for level 2 and up — on sites whose sign-up level is 1, members not yet approved cannot open it. Set member levels under Admin → Members and the sign-up level under Settings → Members. Managers and this board's moderators pass regardless of level.",
-  "모든 회원 (레벨 2 이상)": "All members (level 2+)"
+  "모든 회원 (레벨 2 이상)": "All members (level 2+)",
+  "profile.private": "This member keeps their profile private."
 }

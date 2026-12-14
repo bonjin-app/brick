@@ -450,6 +450,36 @@ check "탈퇴한 회원의 카드는 404 (없는 사람으로 보인다)" "$(cod
 check "이미지 삭제" "$(code -b "$CKA" -X DELETE "$API/api/me/avatar")" "200"
 contains "삭제 후 내 정보에는 null" "$(curl -s -b "$CKA" "$API/api/me/profile")" '"avatar_url":null'
 
+# 자기소개 · 정보 공개 (그누보드 mb_profile · mb_open) — 요청 본문은 파일로(bash 3.2 중괄호 확장)
+printf '{"profileIntro":"안녕하세요\\r\\n<b>사진</b> 찍는 회원입니다\\u0007"}' > "$TMP/intro.json"
+check "자기소개 저장" "$(code -b "$CKA" -X PUT "$API/api/me" -H 'content-type: application/json' --data-binary "@$TMP/intro.json")" "200"
+check "  줄바꿈은 \\n 하나로, 제어 문자는 뺀다" "$(psql_q "SELECT profile_intro = E'안녕하세요\\n<b>사진</b> 찍는 회원입니다' AS ok FROM users WHERE id='$UA'")" "true"
+contains "  내 정보에 반영" "$(curl -s -b "$CKA" "$API/api/me/profile")" '"profile_intro":"안녕하세요'
+CARD2="$(curl -s "$API/api/members/$UA/card")"
+contains "카드에 자기소개" "$CARD2" '"intro":"안녕하세요'
+contains "  공개 회원은 가입일도" "$CARD2" '"public":true'
+python3 -c 'print("{\"profileIntro\":\"" + "가"*501 + "\"}")' > "$TMP/intro-long.json"
+check "501자는 거절" "$(code -b "$CKA" -X PUT "$API/api/me" -H 'content-type: application/json' --data-binary "@$TMP/intro-long.json")" "400"
+printf '{"moderation.banned_words":"대출광고"}' > "$TMP/bw.json"
+curl -s -o /dev/null -b "$CK" -X PUT "$API/api/settings" -H 'content-type: application/json' --data-binary "@$TMP/bw.json"
+printf '{"profileIntro":"싸게 대출광고 합니다"}' > "$TMP/intro-bw.json"
+contains "금지 단어는 거절 (카드는 모든 글쓴이 옆에 뜬다 — 광고 자리)" "$(curl -s -b "$CKA" -X PUT "$API/api/me" -H 'content-type: application/json' --data-binary "@$TMP/intro-bw.json")" "대출광고"
+check "  거절된 소개는 저장되지 않는다" "$(psql_q "SELECT position('대출' in profile_intro) AS n FROM users WHERE id='$UA'")" "0"
+printf '{"moderation.banned_words":""}' > "$TMP/bw0.json"
+curl -s -o /dev/null -b "$CK" -X PUT "$API/api/settings" -H 'content-type: application/json' --data-binary "@$TMP/bw0.json"
+printf '{"profilePublic":false}' > "$TMP/priv.json"
+check "정보 공개 끄기" "$(code -b "$CKA" -X PUT "$API/api/me" -H 'content-type: application/json' --data-binary "@$TMP/priv.json")" "200"
+CARD3="$(curl -s "$API/api/members/$UA/card")"
+contains "  끄면 카드는 이름만 남긴다" "$CARD3" '"public":false'
+absent "  자기소개가 없다" "$CARD3" "안녕하세요"
+contains "  가입일도 없다" "$CARD3" '"joinedAt":null'
+contains "  이름은 남는다 (글쓴이는 여전히 보인다)" "$CARD3" '"displayName"'
+contains "  본인 정보에는 그대로 (지운 것이 아니다)" "$(curl -s -b "$CKA" "$API/api/me/profile")" '"profile_public":false'
+# 이름은 건드리지 않는다 — 바로 아래의 이름 변경 주기 시험이 "첫 변경" 을 쓴다
+printf '{"birthMonth":3,"birthDay":14}' > "$TMP/onlybirth.json"
+curl -s -o /dev/null -b "$CKA" -X PUT "$API/api/me" -H 'content-type: application/json' --data-binary "@$TMP/onlybirth.json"
+check "  다른 칸만 저장해도 공개 설정·소개는 그대로" "$(psql_q "SELECT (profile_public = false AND profile_intro IS NOT NULL) AS ok FROM users WHERE id='$UA'")" "true"
+
 # 닉네임 변경 주기 — 설정이 0(기본)이면 자유, 30 이면 한 번 바꾼 뒤 막힌다. 첫 변경은 언제나 된다
 curl -s -b "$CK" -X PUT "$API/api/settings" -H 'content-type: application/json' -d '{"member.nick_change_days":"30"}' -o /dev/null
 check "첫 이름 변경은 된다" "$(code -b "$CKA" -X PUT "$API/api/me" -H 'content-type: application/json' -d '{"displayName":"새이름하나"}')" "200"
@@ -509,6 +539,7 @@ check "변경 뒤 기존 세션은 끊긴다" "$(code -b "$CKA" "$API/api/auth/m
 curl -s -b "$CK" -X PUT "$API/api/users/$UA" -H 'content-type: application/json' -d '{"adminMemo":"파기 대상 메모"}' -o /dev/null
 curl -s -b "$CK" -X POST "$API/api/admin/users/$UA/withdraw" -H 'content-type: application/json' -d '{"reason":"시험"}' -o /dev/null
 check "탈퇴 익명화 때 메모도 지움" "$(psql_q "SELECT admin_memo IS NULL FROM users WHERE id='$UA'")" "true"
+check "탈퇴 익명화 때 자기소개도 지움" "$(psql_q "SELECT profile_intro IS NULL FROM users WHERE id='$UA'")" "true"
 
 echo "── 권한"
 check "비로그인은 내 정보 접근 불가" "$(code "$API/api/me/profile")" "401"

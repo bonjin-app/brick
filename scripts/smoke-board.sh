@@ -1026,6 +1026,18 @@ printf '{"email":"plain@bd.test","password":"memberpass1","agreements":{"terms":
 jpost "$API/api/register" "$TMP/reg-pl.json" >/dev/null
 check "가입 레벨을 2 로 되돌리면 새 회원은 2" "$(psql_q "SELECT level FROM users WHERE email='plain@bd.test'")" "2"
 
+echo "── 프로필 카드의 활동 수 — 정보 공개를 끈 회원은 주지 않는다 (그누보드 mb_open)"
+# 카드만 감추고 이 주소가 수를 내주면, 감춘 것을 주소 하나로 되찾는다
+contains "공개한 회원은 글·댓글 수" "$(curl -s "$BD/authors/$MEMBER_ID/stats")" '"posts":'
+printf '{"profilePublic":false}' > "$TMP/priv.json"
+curl -s -o /dev/null -b "$MEMBER" -X PUT "$API/api/me" -H 'content-type: application/json' --data-binary "@$TMP/priv.json"
+ST_PRIV="$(curl -s "$BD/authors/$MEMBER_ID/stats")"
+contains "정보 공개를 끄면 수를 주지 않는다" "$ST_PRIV" '"hidden":true'
+absent "  글 수가 없다" "$ST_PRIV" '"posts"'
+printf '{"profilePublic":true}' > "$TMP/pub.json"
+curl -s -o /dev/null -b "$MEMBER" -X PUT "$API/api/me" -H 'content-type: application/json' --data-binary "@$TMP/pub.json"
+contains "다시 켜면 다시 준다" "$(curl -s "$BD/authors/$MEMBER_ID/stats")" '"posts":'
+
 echo "결과: ${PASS}개 통과, ${FAIL}개 실패"
 # 실측을 남긴다(설정됐을 때만) — README 의 표가 실제와 같은지 CI 가 대조한다.
 # 표의 숫자는 조용히 썩는다: 단언을 더해도 아무도 그 줄을 고치지 않는다.

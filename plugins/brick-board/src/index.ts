@@ -257,13 +257,18 @@ export default definePlugin(async (ctx) => {
    * 작성자 활동 수 — 프로필 카드(글쓴이 이름을 누르면 뜨는 작은 카드)가 부른다.
    * 코어는 게시판 테이블을 모르므로 글·댓글 수는 여기서 준다. 비밀글·비공개 게시판의
    * 글도 "수"에는 들어간다 — 내용이 아니라 활동량이고, 그누보드도 그렇게 센다.
+   *
+   * 정보 공개를 끈 회원(코어 users.profile_public — 그누보드 mb_open)은 수를 주지 않는다. 카드만 감추고 이 주소가
+   * 수를 내주면, 감춘 것을 주소 하나로 되찾는다.
    */
   ctx.registerRoute("GET", "/authors/:id/stats", async (req) => {
     if (!/^[0-9a-f-]{36}$/i.test(req.params.id)) throw new BoardError(400, "잘못된 요청입니다.");
     const { rows } = await db.execute(sql`
-      SELECT (SELECT count(*) FROM board_posts WHERE author_id = ${req.params.id}::uuid) AS posts,
+      SELECT coalesce((SELECT profile_public FROM users WHERE id = ${req.params.id}::uuid), true) AS open,
+             (SELECT count(*) FROM board_posts WHERE author_id = ${req.params.id}::uuid) AS posts,
              (SELECT count(*) FROM board_comments WHERE author_id = ${req.params.id}::uuid) AS comments
     `);
+    if (rows[0]?.open === false) return { hidden: true };
     return { posts: Number(rows[0]?.posts ?? 0), comments: Number(rows[0]?.comments ?? 0) };
   });
 

@@ -252,9 +252,26 @@ export class UsersController {
       displayName?: string; currentPassword?: string; newPassword?: string;
       /** 생일 (선택 · 월/일만). 둘 다 null 이면 삭제 — 언제든 지울 수 있어야 한다 */
       birthMonth?: number | null; birthDay?: number | null;
+      /** 자기소개 (평문, 500자). 빈 문자열이면 지운다 */
+      profileIntro?: string | null;
+      /** 정보 공개 — 끄면 다른 회원의 카드에 자기소개·가입일·활동 수가 나오지 않는다 */
+      profilePublic?: boolean;
     },
   ) {
     const patch: Record<string, unknown> = { updatedAt: new Date() };
+
+    if (body.profileIntro !== undefined) {
+      /*
+       * 자기소개 — 평문만. 화면은 글자로 그리지만(태그가 되지 않는다) 저장할 때도 제어 문자를 빼고 줄바꿈만 남긴다.
+       * 금지 단어는 이름과 같은 목록으로 막는다 — 카드는 모든 글쓴이 이름 옆에 뜨므로 광고를 걸기 좋은 자리다.
+       */
+      const intro = String(body.profileIntro ?? "").replace(/\r\n?/g, "\n").replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, "").trim();
+      if (intro.length > 500) throw new BadRequestException("자기소개는 500자까지 쓸 수 있습니다.");
+      const hit = intro ? await this.moderation.findBannedWord(intro) : null;
+      if (hit) throw new BadRequestException(msg("err.introBannedWord", { word: hit }));
+      patch.profileIntro = intro || null;
+    }
+    if (body.profilePublic !== undefined) patch.profilePublic = body.profilePublic === true;
 
     // 생일 — 월·일이 함께 오거나 함께 null 이어야 한다 (반쪽 생일은 의미가 없다)
     if (body.birthMonth !== undefined || body.birthDay !== undefined) {
@@ -375,21 +392,28 @@ export class UsersController {
 
   /**
    * 공개 프로필 카드 — 글쓴이 이름을 눌렀을 때 뜨는 작은 카드가 부른다.
-   * 이메일·생일 같은 개인정보는 절대 내보내지 않는다. 이름·이미지·가입월·역할 라벨만.
+   * 이메일·생일 같은 개인정보는 절대 내보내지 않는다. 이름·이미지·가입월·역할 라벨·자기소개만.
    * 탈퇴·비활성 회원은 404 — "없는 사람"으로 보이는 것이 맞다.
+   *
+   * 정보 공개를 끈 회원(그누보드 mb_open)은 이름·이미지·역할 라벨만 — 가입일·자기소개는 싣지 않고 `public: false` 로
+   * 알린다(게시판의 활동 수도 같은 칸을 보고 감춘다). 운영자 라벨은 끄지 않는다: 운영진인지 아는 것은 손님을 지키는 정보다.
    */
   @Get("members/:id/card")
   async publicCard(@Param("id") id: string) {
     if (!/^[0-9a-f-]{36}$/i.test(id)) throw new BadRequestException("잘못된 요청입니다.");
     const [row] = await this.db
       .select({ displayName: users.displayName, avatarUrl: users.avatarUrl, role: users.role, createdAt: users.createdAt,
-                isActive: users.isActive, withdrawnAt: users.withdrawnAt })
+                isActive: users.isActive, withdrawnAt: users.withdrawnAt,
+                profileIntro: users.profileIntro, profilePublic: users.profilePublic })
       .from(users).where(eq(users.id, id)).limit(1);
     if (!row || !row.isActive || row.withdrawnAt) throw new HttpException("회원을 찾을 수 없습니다.", HttpStatus.NOT_FOUND);
+    const open = row.profilePublic !== false;
     return {
       displayName: row.displayName,
       avatarUrl: row.avatarUrl ?? null,
-      joinedAt: row.createdAt,
+      joinedAt: open ? row.createdAt : null,
+      intro: open ? (row.profileIntro ?? null) : null,
+      public: open,
       roleLabel: row.role === "admin" || row.role === "manager" ? "운영자" : null,
     };
   }

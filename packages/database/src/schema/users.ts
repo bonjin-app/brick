@@ -14,6 +14,9 @@ export const users = pgTable(
     // 추천 코드(처음 볼 때 만든다)와 가입할 때 적은 추천인 — 그누보드 mb_recommend
     referralCode: varchar("referral_code", { length: 16 }),
     referredBy: uuid("referred_by"),
+    // 자기소개(평문, 500자)와 정보 공개 — 끄면 다른 회원의 프로필 카드에 이름·이미지만 (그누보드 mb_profile · mb_open)
+    profileIntro: varchar("profile_intro", { length: 500 }),
+    profilePublic: boolean("profile_public").notNull().default(true),
     emailVerifiedAt: timestamp("email_verified_at", { withTimezone: true }),
     /**
      * 비밀번호로 로그인할 수 있는가.

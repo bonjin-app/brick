@@ -285,10 +285,14 @@ ${CAPTCHA_WIDGET_JS}
           '<div><strong>' + esc(m.displayName) + '</strong>' +
           (m.roleLabel ? '<span class="brick-profile-role">' + esc(m.roleLabel) + '</span>' : '') + '</div>' +
         '</div>' +
-        '<dl class="brick-profile-stats">' +
-          '<div><dt>' + ${JSON.stringify(t("profile.joined"))} + '</dt><dd>' + joinedText + '</dd></div>' +
-          (st ? '<div><dt>' + ${JSON.stringify(t("profile.posts"))} + '</dt><dd>' + st.posts + '</dd></div><div><dt>' + ${JSON.stringify(t("profile.comments"))} + '</dt><dd>' + st.comments + '</dd></div>' : '') +
-        '</dl>' +
+        // 자기소개 — 글자로만 그린다(esc). 정보 공개를 끈 회원은 가입일·활동 수 대신 "공개하지 않음"
+        (m.intro ? '<p class="brick-profile-intro">' + esc(m.intro) + '</p>' : '') +
+        (m.public === false
+          ? '<p class="brick-profile-private">' + ${JSON.stringify(t("profile.private"))} + '</p>'
+          : '<dl class="brick-profile-stats">' +
+              '<div><dt>' + ${JSON.stringify(t("profile.joined"))} + '</dt><dd>' + joinedText + '</dd></div>' +
+              (st && !st.hidden ? '<div><dt>' + ${JSON.stringify(t("profile.posts"))} + '</dt><dd>' + st.posts + '</dd></div><div><dt>' + ${JSON.stringify(t("profile.comments"))} + '</dt><dd>' + st.comments + '</dd></div>' : '') +
+            '</dl>') +
         '<button type="button" class="brick-profile-close" aria-label="' + ${JSON.stringify(t("common.close"))} + '">&times;</button>';
       card.querySelector('.brick-profile-close').addEventListener('click', closeCard);
     });
@@ -646,6 +650,8 @@ ${CAPTCHA_WIDGET_CSS}
 .brick-author span.brick-author-name{cursor:default;font-weight:500}
 .brick-profile-card{position:absolute;z-index:30;top:calc(100% + 8px);left:0;min-width:240px;padding:14px 16px 12px;border-radius:var(--radius-lg, 14px);
   background:var(--color-bg, #fff);border:1px solid var(--color-line, #e4e4ea);box-shadow:var(--shadow-md, 0 8px 28px rgba(0,0,0,.12));font-size:13.5px}
+.brick-profile-intro{margin:10px 0 0;font-size:13.5px;line-height:1.6;white-space:pre-line;word-break:break-word;color:var(--color-text, #17171c);max-height:9.6em;overflow:auto}
+.brick-profile-private{margin:10px 0 0;font-size:13px;color:var(--color-muted, #6b6b76)}
 .brick-profile-head{display:flex;align-items:center;gap:12px;margin-bottom:10px}
 .brick-profile-head strong{display:block;font-size:15px}
 .brick-profile-role{font-size:12px;color:var(--color-muted, #6c6c7a)}
