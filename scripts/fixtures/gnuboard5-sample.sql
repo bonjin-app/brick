@@ -169,12 +169,13 @@ CREATE TABLE `g5_content` (
   `co_subject` varchar(255) NOT NULL DEFAULT '',
   `co_content` text NOT NULL,
   `co_hit` int(11) NOT NULL DEFAULT '0',
+  `co_seo_title` varchar(255) NOT NULL DEFAULT '',
   PRIMARY KEY (`co_id`)
 ) ENGINE=MyISAM DEFAULT CHARSET=utf8;
 
 INSERT INTO `g5_content` VALUES
-('company',1,'회사소개','<h2>우리 회사</h2><p>2012년에 시작했습니다.</p>',120),
-('privacy',0,'개인정보처리방침','제1조 (목적)\n이 방침은 …',44);
+('company',1,'회사소개','<h2>우리 회사</h2><p>2012년에 시작했습니다.</p>',120,'회사-소개'),
+('privacy',0,'개인정보처리방침','제1조 (목적)\n이 방침은 …',44,'');
 
 -- FAQ — 분류(faq_master) 아래 질문. 질문도 에디터로 써서 HTML 이 섞인다. 답변이 빈 질문은 건너뛴다
 CREATE TABLE `g5_faq_master` (
@@ -343,14 +344,15 @@ CREATE TABLE `g5_write_free` (
   `wr_link2` varchar(1000) NOT NULL DEFAULT '',
   `wr_1` varchar(255) NOT NULL DEFAULT '',
   `wr_2` varchar(255) NOT NULL DEFAULT '',
+  `wr_seo_title` varchar(255) NOT NULL DEFAULT '',
   PRIMARY KEY (`wr_id`)
 ) ENGINE=MyISAM DEFAULT CHARSET=utf8;
 
 INSERT INTO `g5_write_free` VALUES
-(1,1,'',1,0,0,'잡담','','비회원이 쓴 글','비회원 글입니다.','2021-06-01 12:00:00',5,0,'','손님','https://example.com/guide','','010-1234-5678','서울'),
-(2,2,'',2,0,0,'','secret','비밀글입니다','비밀 내용','2021-06-02 12:00:00',3,0,'hong','길동','','','',''),
-(3,3,'',3,0,0,'','','날짜가 이상한 글','0000-00-00 날짜를 가진 글','0000-00-00 00:00:00',0,0,'hong','길동','','','',''),
-(4,4,'',4,0,0,'','html1','이미지가 있는 글','<p>첨부: <img src="/data/file/free/photo.jpg"> 에디터: <img src="https://old.example.com/data/editor/pic.png"> 외부: <img src="https://cdn.example.net/keep.png"></p>','2021-06-03 12:00:00',1,0,'hong','길동','','','','');
+(1,1,'',1,0,0,'잡담','','비회원이 쓴 글','비회원 글입니다.','2021-06-01 12:00:00',5,0,'','손님','https://example.com/guide','','010-1234-5678','서울','비회원이-쓴-글'),
+(2,2,'',2,0,0,'','secret','비밀글입니다','비밀 내용','2021-06-02 12:00:00',3,0,'hong','길동','','','','','비밀글입니다'),
+(3,3,'',3,0,0,'','','날짜가 이상한 글','0000-00-00 날짜를 가진 글','0000-00-00 00:00:00',0,0,'hong','길동','','','','',''),
+(4,4,'',4,0,0,'','html1','이미지가 있는 글','<p>첨부: <img src="/data/file/free/photo.jpg"> 에디터: <img src="https://old.example.com/data/editor/pic.png"> 외부: <img src="https://cdn.example.net/keep.png"></p>','2021-06-03 12:00:00',1,0,'hong','길동','','','','','Image-Post');
 
 -- 글 테이블이 없는 게시판(empty)은 게시판만 만들어져야 한다
 

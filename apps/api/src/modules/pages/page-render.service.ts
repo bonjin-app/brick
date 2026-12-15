@@ -6,7 +6,7 @@ import {
   publicUrl, toAbsoluteUrl,
   type Locale,
 } from "@brick/core";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import type { BrickDb } from "@brick/database";
 import { legacyUrls, menus, pages, siteSettings } from "@brick/database";
 import {
@@ -20,7 +20,7 @@ import { bypassesMaintenance } from "../site/maintenance-mode.js";
 import { MaintenanceModeService } from "../site/maintenance-mode.service.js";
 import { DB, CACHE } from "../../runtime.module.js";
 import { dedupeStyles } from "./dedupe-styles.js";
-import { isSafeLegacyTarget, legacyUrlKey } from "../migrate/legacy-urls.js";
+import { isSafeLegacyTarget, legacyUrlKeys } from "../migrate/legacy-urls.js";
 import { FRAME_PATH, FRAME_SLOT, splitThemeFrame, type ThemeFrame } from "./theme-frame.js";
 
 /** 여는 태그 뒤에 속성을 넣을 수 없는 요소 — 표시를 달지 않고 상자로 감싼다 */
@@ -271,15 +271,18 @@ export class PageRenderService {
    * 대응표는 이전 도구가 채운다. 키 규칙은 legacy-urls.ts 한 곳에 있다.
    */
   private async legacyRedirect(path: string, query: Record<string, string>): Promise<RenderedPage | null> {
-    const key = legacyUrlKey(path, query);
-    if (!key) return null;
-    const [row] = await this.db
-      .select({ target: legacyUrls.target })
+    const keys = legacyUrlKeys(path, query);
+    if (!keys.length) return null;
+    const rows = await this.db
+      .select({ source: legacyUrls.source, target: legacyUrls.target })
       .from(legacyUrls)
-      .where(eq(legacyUrls.source, key))
-      .limit(1);
-    if (!row || !isSafeLegacyTarget(row.target)) return null;
-    return { html: "", status: 301, location: row.target, legacyKey: key };
+      .where(inArray(legacyUrls.source, keys));
+    // 후보 순서대로 — `/content/x` 는 내용 id 가 제목 주소보다 먼저다
+    for (const key of keys) {
+      const row = rows.find((r) => r.source === key);
+      if (row && isSafeLegacyTarget(row.target)) return { html: "", status: 301, location: row.target, legacyKey: key };
+    }
+    return null;
   }
 
   /**

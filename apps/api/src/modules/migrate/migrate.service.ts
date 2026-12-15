@@ -6,7 +6,7 @@ import { USE_REFERRAL_KEY } from "../users/referral.js";
 import { uuidv7 } from "uuidv7";
 import type { BrickDb } from "@brick/database";
 import { CACHE, DB } from "../../runtime.module.js";
-import { legacyKey, legacyUrlKey } from "./legacy-urls.js";
+import { legacyKey, legacyUrlKeys } from "./legacy-urls.js";
 import { ROUTER_PAGES } from "../install/starters.js";
 import { PluginLoaderService } from "../plugins/plugin-loader.service.js";
 import { detectPrefix, parseTables, readRows, type DumpRow, type DumpTable } from "./dump-parser.js";
@@ -1063,11 +1063,14 @@ export class MigrateService {
       const authorName = String(row.wr_name ?? "이름없음").slice(0, 100);
       const mappedId = known.byWrId.get(wrId);
       const already = mappedId ?? (parsed ? known.take(title, parsed, authorName) : undefined);
+      // 그누보드 5.4 의 글 제목 주소(`/free/글-제목`) — 글 번호가 없는 주소라 따로 잇는다
+      const seoTitle = String(row.wr_seo_title ?? "").trim();
       if (already) {
         postMap.set(wrId, already);
         result.posts.skipped += 1;
         // 대응표가 생기기 전에 옮긴 글 — 이제라도 옛 주소를 잇는다
         if (!mappedId && boTable) urls.push([legacyKey.post(boTable, wrId), postUrl(already), already]);
+        if (seoTitle && boTable) urls.push([legacyKey.postSeo(boTable, seoTitle), postUrl(already), already]);
         continue;
       }
 
@@ -1100,6 +1103,7 @@ export class MigrateService {
       postMap.set(wrId, id);
       fresh.set(wrId, id);
       if (boTable) urls.push([legacyKey.post(boTable, wrId), postUrl(id), id]);
+      if (seoTitle && boTable) urls.push([legacyKey.postSeo(boTable, seoTitle), postUrl(id), id]);
       result.posts.created += 1;
     }
     // 옛 글 주소(`/bbs/board.php?bo_table=free&wr_id=12` · `/free/12`) → 새 글
@@ -1301,9 +1305,9 @@ export class MigrateService {
     const trimmed = path.replace(/^\/+|\/+$/g, "");
     const php = /\.php$/i.test(trimmed);
     const keys = [
-      ours || php ? legacyUrlKey(trimmed, query) : null,
-      ours && !php ? legacyKey.path(trimmed ? `${trimmed}/index.php` : "index.php") : null,
-    ].filter((k): k is string => Boolean(k));
+      ...(ours || php ? legacyUrlKeys(trimmed, query) : []),
+      ...(ours && !php ? [legacyKey.path(trimmed ? `${trimmed}/index.php` : "index.php")] : []),
+    ];
     for (const key of keys) {
       const { rows } = await this.db.execute(sql`SELECT target FROM legacy_urls WHERE source = ${key} LIMIT 1`);
       if (rows[0]) return String(rows[0].target);
@@ -1740,7 +1744,12 @@ export class MigrateService {
       if (rows.length) {
         result.contents.created += 1;
         // 옛 주소(`/bbs/content.php?co_id=company` · `/content/company`) → 새 페이지 (운영자의 페이지로는 잇지 않는다)
-        await this.saveLegacyUrls([[legacyKey.content(coId), `/${encodeURIComponent(slug)}`, String(rows[0].id)]], result);
+        const pageUrl = `/${encodeURIComponent(slug)}`;
+        const coSeo = String(row.co_seo_title ?? "").trim();
+        await this.saveLegacyUrls([
+          [legacyKey.content(coId), pageUrl, String(rows[0].id)],
+          ...(coSeo ? [[legacyKey.contentSeo(coSeo), pageUrl, String(rows[0].id)] as [string, string, string]] : []),
+        ], result);
       }
     }
     if (result.contents.created) {

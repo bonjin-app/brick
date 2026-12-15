@@ -168,7 +168,8 @@ DATABASE_URL=postgresql://... node scripts/migrate-gnuboard.mjs --dump gnuboard.
 |---|---|
 | `/bbs/board.php?bo_table=free&wr_id=12` · 짧은 주소 `/free/12` | `/board/free/<글 id>` |
 | `/bbs/board.php?bo_table=free` (`page` 같은 인자는 버립니다) · `/free` | `/board/free` |
-| `/bbs/content.php?co_id=company` · `/content/company` | `/company` |
+| 글 제목 주소(그누보드 5.4 `cf_bbs_rewrite` 2) `/free/글-제목` | `/board/free/<글 id>` |
+| `/bbs/content.php?co_id=company` · `/content/company` · 제목 주소 `/content/회사-소개` | `/company` |
 | `/shop/item.php?it_id=…` · `/shop/list.php?ca_id=…` | `/shop/<상품>` · `/shop?category=<분류>` |
 | `/index.php` · `/bbs/login.php` · `/bbs/register.php` · `/bbs/search.php` · `/shop/index.php` | `/` · `/login` · `/register` · `/search` · `/shop` |
 

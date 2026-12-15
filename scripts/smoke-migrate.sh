@@ -562,6 +562,7 @@ echo "── 옛 주소 잇기 (검색엔진 · 외부 링크의 그누보드 �
 # 렌더는 5분 캐시된다 — 요청마다 nonce 를 붙인다
 legacy() { curl -s "$API/api/render/page?path=$1&_=$RANDOM$RANDOM"; }
 SECRET_ID="$(psql_q "SELECT id FROM board_posts WHERE title = '비밀글입니다'")"
+GUEST_ID="$(psql_q "SELECT id FROM board_posts WHERE title = '비회원이 쓴 글'")"
 contains "옮긴 결과가 이은 수를 알린다" "$RUN" '"legacyUrls":'
 contains "옛 글 주소 → 새 글 (301)" "$(legacy 'bbs/board.php&bo_table=free&wr_id=2')" "\"status\":301,\"location\":\"/board/free/$SECRET_ID\""
 contains "bo_table 대소문자를 가리지 않는다 (그누보드처럼)" "$(legacy 'bbs/board.php&bo_table=FREE&wr_id=2')" "/board/free/$SECRET_ID"
@@ -575,10 +576,17 @@ contains "첫 화면 index.php → /" "$(legacy 'index.php')" '"location":"/"'
 # 빈 사이트(스타터 없이 설치)에 옮겼다 — /board · /shop 을 그릴 페이지가 없으면 이어 봐야 404 다
 contains "게시판을 그릴 /board 페이지가 없어 만들었다고 알린다" "$RUN" "/board 페이지가 없어 만들었습니다"
 contains "상품을 그릴 /shop 페이지도" "$RUN" "/shop 페이지가 없어 만들었습니다"
-GUEST_ID="$(psql_q "SELECT id FROM board_posts WHERE title = '비회원이 쓴 글'")"
 contains "이어진 새 글 주소가 실제로 열린다" "$(legacy "board/free/$GUEST_ID")" '"status":200'
 contains "이어진 새 게시판 주소도" "$(legacy 'board/free')" '"status":200'
 contains "이어진 새 상품 주소도" "$(legacy "shop/$ITEM_SLUG")" '"status":200'
+# 그누보드 5.4 의 "글 제목 주소"(cf_bbs_rewrite 2) — 주소에 글 번호가 없다 (wr_seo_title · co_seo_title)
+IMG_ID="$(psql_q "SELECT id FROM board_posts WHERE title = '이미지가 있는 글'")"
+contains "제목 주소 /free/비회원이-쓴-글 → 그 글" "$(legacy 'free/%EB%B9%84%ED%9A%8C%EC%9B%90%EC%9D%B4-%EC%93%B4-%EA%B8%80')" "\"location\":\"/board/free/$GUEST_ID\""
+contains "  프록시가 인코딩된 채로 넘겨도" "$(legacy 'free/%25EB%25B9%2584%25ED%259A%258C%25EC%259B%2590%25EC%259D%25B4-%25EC%2593%25B4-%25EA%25B8%2580')" "/board/free/$GUEST_ID"
+contains "  제목 주소의 대소문자를 가리지 않는다" "$(legacy 'free/IMAGE-POST')" "/board/free/$IMG_ID"
+contains "  내용관리의 제목 주소 /content/회사-소개" "$(legacy 'content/%ED%9A%8C%EC%82%AC-%EC%86%8C%EA%B0%9C')" '"location":"/company"'
+contains "  /content/<co_id> 도" "$(legacy 'content/company')" '"location":"/company"'
+contains "  없는 제목은 404 그대로" "$(legacy 'free/%EC%97%86%EB%8A%94-%EA%B8%80')" '"status":404'
 contains "없는 글 번호는 404 그대로" "$(legacy 'bbs/board.php&bo_table=free&wr_id=999')" '"status":404'
 absent "이동 응답에 내부 키를 싣지 않는다" "$(legacy 'bbs/board.php&bo_table=free&wr_id=2')" "legacyKey"
 sleep 1
