@@ -237,6 +237,16 @@ contains "FAQ 를 옮긴다 (분류 2 · 질문 3 — 답변이 빈 질문은 �
 check "  분류 아래 순서대로" "$(psql_q "SELECT string_agg(f.question, ' / ' ORDER BY f.sort_order) AS x FROM help_faqs f JOIN help_faq_categories c ON c.id = f.category_id WHERE c.name='주문·배송'")" "교환 & 반품은 어떻게 하나요? / 배송은 며칠 걸리나요?"
 check "  답변은 HTML 그대로, 옛 /data/ 주소는 바꾼다" "$(psql_q "SELECT answer AS x FROM help_faqs WHERE question='배송은 며칠 걸리나요?'")" '<p>보통 2~3일 걸립니다.</p><img src="/uploads/editor/2101/box.png">'
 absent "  '옮기지 않는 것' 에 FAQ 가 없다" "$AN" "FAQ —"
+# 1:1 문의 — 예전에는 "구조가 달라 자동 변환이 위험하다" 며 버렸다. 답하지 않은 문의가 이전한 날 사라졌다
+contains "1:1 문의를 옮긴다 (탈퇴·옮기지 않은 회원의 문의는 건너뛴다)" "$RUN" '"tickets":{"created":2,"replies":1}'
+check "  주인 · 상태 · 분류 · 문의 번호" "$(psql_q "SELECT u.email || '|' || t.status || '|' || t.category || '|' || t.ticket_no AS x FROM help_tickets t JOIN users u ON u.id = t.user_id WHERE t.title='배송이 안 와요'")" "hong@old.test|answered|배송|G000001"
+check "  평문 문의는 줄바꿈 그대로" "$(psql_q "SELECT content = E'주문한 지 일주일입니다\\n주문번호 123' AS ok FROM help_tickets WHERE ticket_no='G000001'")" "true"
+check "  답변은 운영자 답변으로, HTML 은 글자로 (문단은 줄로)" "$(psql_q "SELECT r.is_staff || '|' || (r.content = E'확인해 보니\\n내일 도착합니다.') || '|' || u.email AS x FROM help_replies r JOIN help_tickets t ON t.id = r.ticket_id JOIN users u ON u.id = r.author_id WHERE t.ticket_no='G000001'")" "true|true|admin@old.test"
+check "  답변한 때를 지킨다" "$(psql_q "SELECT to_char(answered_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS x FROM help_tickets WHERE ticket_no='G000001'")" "2021-08-01 15:00"
+check "  답을 기다리던 문의는 접수 상태로, 태그는 벗기고 분류가 없으면 일반" "$(psql_q "SELECT status || '|' || category || '|' || content AS x FROM help_tickets WHERE ticket_no='G000003'")" "open|일반|환불 규정이 궁금합니다 & 기간도"
+check "  탈퇴한 회원의 문의는 되살리지 않는다" "$(psql_q "SELECT count(*) AS n FROM help_tickets WHERE title IN ('탈퇴한 사람의 문의','옮기지 않은 회원의 문의')")" "0"
+contains "  옮기지 않은 첨부를 알린다" "$RUN" "1:1 문의의 첨부 1개는 옮기지 않았습니다"
+absent "  '옮기지 않는 것' 에 1:1 문의가 없다" "$AN" "1:1 문의 —"
 # 스크랩 — 예전에는 "글 id 가 달라져 연결할 수 없다" 며 버렸다. 글은 추천 기록처럼 이어진다
 contains "스크랩을 옮긴다 (옮기지 않은 회원·없는 글은 건너뛴다)" "$RUN" '"scraps":{"created":3}'
 check "  모아 둔 날짜 그대로" "$(psql_q "SELECT to_char(s.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS x FROM board_scraps s JOIN users u ON u.id = s.user_id JOIN board_posts p ON p.id = s.post_id WHERE u.email='hong@old.test' AND p.title='비밀글입니다'")" "2021-07-02"
@@ -315,6 +325,7 @@ echo "── 비밀번호 보존 (이전 도구의 성패)"
 LOGIN_MD5="$(curl -s -c "$TMP/hong.txt" -X POST "$API/api/auth/login" -H 'content-type: application/json' \
   -d '{"email":"hong@old.test","password":"password"}')"
 contains "구형 MD5 비밀번호로 로그인 성공" "$LOGIN_MD5" '"role":"member"'
+contains "옮긴 1:1 문의가 그 회원의 문의함에 있다" "$(curl -s -b "$TMP/hong.txt" "$API/api/plugins/brick-helpdesk/my/tickets")" '"ticket_no":"G000001"'
 check "틀린 비밀번호는 거부" \
   "$(code -X POST "$API/api/auth/login" -H 'content-type: application/json' \
       -d '{"email":"hong@old.test","password":"wrongpassword"}')" "401"
@@ -549,6 +560,8 @@ check "주문 중복 없음" "$DUP_ORDERS" "1"
 DUP_ITEMS="$(psql_q "SELECT count(*) FROM shop_order_items")"
 check "주문 항목 중복 없음" "$DUP_ITEMS" "5"
 contains "FAQ 도 건너뜀 (이미 옮긴 분류의 질문은 다시 넣지 않는다)" "$RUN2" '"faqs":{"categories":0,"created":0}'
+contains "1:1 문의도 건너뜀" "$RUN2" '"tickets":{"created":0,"replies":0}'
+check "1:1 문의·답변 중복 없음" "$(psql_q "SELECT count(*) AS n FROM help_replies r JOIN help_tickets t ON t.id = r.ticket_id WHERE t.ticket_no='G000001'")" "1"
 check "FAQ 중복 없음" "$(psql_q "SELECT count(*) AS n FROM help_faqs WHERE question = '비밀번호를 잊었어요'")" "1"
 
 echo "── 선택 이전 (게시판 골라 옮기기)"

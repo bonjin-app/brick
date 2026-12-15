@@ -88,6 +88,8 @@ export interface RunResult {
   scraps: { created: number };
   /** FAQ 분류 · 질문 (헬프데스크 플러그인) */
   faqs: { categories: number; created: number };
+  /** 1:1 문의 · 답변 (헬프데스크 플러그인) */
+  tickets: { created: number; replies: number };
   /** 포인트를 내고 읽은·받은 기록 (그누보드 포인트 내역의 '읽기'·'다운로드') — 다시 내지 않게 */
   passes: { created: number };
   wishlist: { created: number };
@@ -408,7 +410,6 @@ export class MigrateService {
       // 여론 기록이고, 새 사이트에서 이어서 투표받을 대상이 아니다.
       // 진행 중인 설문이 있으면 관리자에서 새로 만드는 것이 맞다.
       ["poll", "설문조사 — 지난 표는 그 시점의 기록이라 이어받을 대상이 아닙니다"],
-      ["qa_content", "1:1 문의 — 구조가 달라 자동 변환이 위험하다"],
       ["popular", "인기검색어"],
       ["group_member", "그룹 접근 회원 — 그누보드는 회원을 하나씩 지정하지만 Brick 의 그룹 권한은 등급으로 정합니다"],
       ["auth", "관리 권한 — 그누보드는 메뉴마다 권한을 주지만 Brick 은 역할(관리자·운영자)로 정합니다"],
@@ -500,6 +501,7 @@ export class MigrateService {
       votes: { created: 0 },
       scraps: { created: 0 },
       faqs: { categories: 0, created: 0 },
+      tickets: { created: 0, replies: 0 },
       passes: { created: 0 },
       wishlist: { created: 0 },
       points: { granted: 0, total: 0 },
@@ -540,6 +542,11 @@ export class MigrateService {
     // FAQ — 예전에는 "분류 구조가 달라 수동 이전을 권한다" 며 버렸다. 구조는 같다(분류 하나 → 질문 여럿)
     if (tables.has(`${prefix}faq`)) {
       await this.importFaqs(dump, tables, prefix, result, warnings);
+    }
+
+    // 1:1 문의 — 옮기지 않으면 아직 답하지 않은 문의가 이전한 날 사라진다(손님은 답을 기다리고 있다)
+    if (tables.has(`${prefix}qa_content`)) {
+      await this.importTickets(dump, tables, prefix, memberMap, result, warnings);
     }
 
     /*
@@ -1515,6 +1522,112 @@ export class MigrateService {
         `FAQ ${result.faqs.created}개(분류 ${result.faqs.categories}개)를 헬프데스크로 옮겼습니다. 답변은 원문 HTML 그대로이니 ` +
           "관리자 → 헬프데스크 → FAQ 에서 확인하세요.",
       );
+    }
+  }
+
+  /**
+   * 1:1 문의(`g5_qa_content`) → 헬프데스크 문의 · 답변.
+   *
+   * 그누보드는 문의와 답변을 한 표에 둔다: `qa_type` 0 이 문의, 1 이 답변이고 답변의 `qa_parent` 가 문의 번호다.
+   * 추가 질문(`qa_related`)은 그누보드에서도 따로 된 문의라 따로 옮긴다.
+   *
+   * - 그누보드 1:1 문의는 회원만 쓴다. 옮기지 않은 회원(빠짐)의 문의는 주인이 없어 건너뛴다
+   * - 탈퇴한 회원(mb_leave_date)의 문의도 건너뛴다 — Brick 은 탈퇴하면 문의를 지운다(개인정보). 이전으로 되살리지 않는다
+   * - 헬프데스크 본문은 평문으로 그린다. HTML 로 쓴 문의(qa_html)는 줄바꿈을 살려 글자만 남긴다
+   * - 상태는 그누보드의 답변 여부(qa_status)를 따른다. 문의 번호는 `G` + 그누보드 번호 — 새 문의(Q…)와 겹치지 않고,
+   *   다시 실행하면 이미 옮긴 문의(와 그 답변)는 건너뛴다
+   * - 휴대폰(qa_hp)은 옮기지 않는다 — 헬프데스크에 그 칸이 없다. 첨부(/data/qa/)는 옮기지 않고 수를 알린다
+   */
+  private async importTickets(
+    dump: string,
+    tables: Map<string, DumpTable>,
+    prefix: string,
+    memberMap: Map<string, string>,
+    result: RunResult,
+    warnings: string[],
+  ): Promise<void> {
+    if (!(await this.tableExists("help_tickets"))) {
+      warnings.push("헬프데스크 플러그인이 켜져 있지 않아 1:1 문의를 옮기지 않았습니다. brick-helpdesk 를 켜고 다시 실행해주세요.");
+      return;
+    }
+    const left = new Set<string>();
+    for (const row of readRows(dump, `${prefix}member`, tables)) {
+      if (String(row.mb_leave_date ?? "").trim()) left.add(String(row.mb_id ?? "").trim());
+    }
+    const plain = (v: unknown, html: boolean) => {
+      let t = String(v ?? "").replace(/\r\n?/g, "\n");
+      if (html) {
+        t = t
+          .replace(/<br\s*\/?>/gi, "\n")
+          .replace(/<\/(p|div|li|h[1-6])>/gi, "\n")
+          .replace(/<[^>]*>/g, "")
+          .replace(/&nbsp;/gi, " ")
+          .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#0?39;/g, "'").replace(/&amp;/g, "&");
+      }
+      return t.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+    };
+    const rows = [...readRows(dump, `${prefix}qa_content`, tables)];
+    const answersOf = new Map<string, Array<Record<string, unknown>>>();
+    for (const row of rows) {
+      if (Number(row.qa_type ?? 0) !== 1) continue;
+      const parent = String(row.qa_parent ?? "");
+      answersOf.set(parent, [...(answersOf.get(parent) ?? []), row]);
+    }
+    let orphan = 0;
+    let files = 0;
+    for (const row of rows) {
+      if (Number(row.qa_type ?? 0) !== 0) continue;
+      const qaId = String(row.qa_id ?? "").trim();
+      const gnuMember = String(row.mb_id ?? "").trim();
+      const userId = memberMap.get(gnuMember);
+      if (!qaId) continue;
+      if (!userId || left.has(gnuMember)) { orphan += 1; continue; }
+      const html = Number(row.qa_html ?? 0) > 0;
+      const title = plain(row.qa_subject, true).replace(/\s+/g, " ").slice(0, 300);
+      const content = plain(row.qa_content, html);
+      if (!title || !content) continue;
+      const answers = (answersOf.get(qaId) ?? [])
+        .map((a) => ({ row: a, at: parseGnuDate(String(a.qa_datetime ?? "")) ?? new Date() }))
+        .sort((a, b) => a.at.getTime() - b.at.getTime());
+      const answered = Number(row.qa_status ?? 0) === 1 || answers.length > 0;
+      const createdAt = parseGnuDate(String(row.qa_datetime ?? "")) ?? new Date();
+      const ticketId = uuidv7();
+      const { rows: made } = await this.db.execute(sql`
+        INSERT INTO help_tickets
+          (id, ticket_no, user_id, author_name, author_email, category, title, content, status, created_at, updated_at, answered_at)
+        VALUES
+          (${ticketId}, ${`G${qaId.padStart(6, "0")}`.slice(0, 20)}, ${userId}::uuid,
+           ${String(row.qa_name ?? "").trim().slice(0, 100) || gnuMember},
+           ${String(row.qa_email ?? "").trim().slice(0, 255) || null},
+           ${String(row.qa_category ?? "").trim().slice(0, 50) || "일반"},
+           ${title}, ${content}, ${answered ? "answered" : "open"},
+           ${createdAt}, ${answers.at(-1)?.at ?? createdAt}, ${answers[0]?.at ?? null})
+        ON CONFLICT (ticket_no) DO NOTHING
+        RETURNING id
+      `);
+      if (!made.length) continue;
+      result.tickets.created += 1;
+      for (const f of [row.qa_file1, row.qa_file2]) if (String(f ?? "").trim()) files += 1;
+      for (const a of answers) {
+        const body = plain(a.row.qa_content, Number(a.row.qa_html ?? 0) > 0);
+        if (!body) continue;
+        const answerer = String(a.row.mb_id ?? "").trim();
+        await this.db.execute(sql`
+          INSERT INTO help_replies (id, ticket_id, author_id, author_name, is_staff, content, created_at)
+          VALUES (${uuidv7()}, ${ticketId}::uuid, ${memberMap.get(answerer) ?? null}::uuid,
+                  ${String(a.row.qa_name ?? "").trim().slice(0, 100) || "운영자"}, true, ${body}, ${a.at})
+        `);
+        result.tickets.replies += 1;
+      }
+    }
+    if (result.tickets.created) {
+      warnings.push(`1:1 문의 ${result.tickets.created}건(답변 ${result.tickets.replies}건)을 헬프데스크로 옮겼습니다.`);
+    }
+    if (orphan) {
+      warnings.push(`1:1 문의 ${orphan}건은 탈퇴했거나 옮기지 않은 회원의 것이라 옮기지 않았습니다.`);
+    }
+    if (files) {
+      warnings.push(`1:1 문의의 첨부 ${files}개는 옮기지 않았습니다(옛 data/qa/ 폴더). 필요하면 문의를 열어 손님에게 다시 받으세요.`);
     }
   }
 

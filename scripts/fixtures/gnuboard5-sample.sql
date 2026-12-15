@@ -205,6 +205,36 @@ INSERT INTO `g5_faq` VALUES
 (3,2,'비밀번호를 잊었어요','<p>로그인 화면의 비밀번호 찾기를 누르세요.</p>',1),
 (4,2,'답변이 빈 질문','',2);
 
+-- 1:1 문의 — 문의(qa_type 0)와 답변(qa_type 1, qa_parent = 문의 번호)이 한 표에 있다.
+-- 탈퇴한 회원(left)·옮기지 않은 회원(ghost)의 문의는 건너뛴다
+CREATE TABLE `g5_qa_content` (
+  `qa_id` int(11) NOT NULL AUTO_INCREMENT,
+  `qa_num` int(11) NOT NULL DEFAULT '0',
+  `qa_parent` int(11) NOT NULL DEFAULT '0',
+  `qa_related` int(11) NOT NULL DEFAULT '0',
+  `mb_id` varchar(20) NOT NULL DEFAULT '',
+  `qa_name` varchar(255) NOT NULL DEFAULT '',
+  `qa_email` varchar(255) NOT NULL DEFAULT '',
+  `qa_hp` varchar(255) NOT NULL DEFAULT '',
+  `qa_type` tinyint(4) NOT NULL DEFAULT '0',
+  `qa_category` varchar(255) NOT NULL DEFAULT '',
+  `qa_html` tinyint(4) NOT NULL DEFAULT '0',
+  `qa_subject` varchar(255) NOT NULL DEFAULT '',
+  `qa_content` text NOT NULL,
+  `qa_status` tinyint(4) NOT NULL DEFAULT '0',
+  `qa_file1` varchar(255) NOT NULL DEFAULT '',
+  `qa_source1` varchar(255) NOT NULL DEFAULT '',
+  `qa_datetime` datetime NOT NULL DEFAULT '0000-00-00 00:00:00',
+  PRIMARY KEY (`qa_id`)
+) ENGINE=MyISAM DEFAULT CHARSET=utf8;
+
+INSERT INTO `g5_qa_content` VALUES
+(1,-1,1,0,'hong','길동','hong@old.test','010-1111-2222',0,'배송',0,'배송이 안 와요','주문한 지 일주일입니다\r\n주문번호 123',1,'','','2021-08-01 09:00:00'),
+(2,-1,1,0,'admin','운영팀','','',1,'배송',1,'Re: 배송이 안 와요','<p>확인해 보니</p><p>내일 도착합니다.</p>',1,'','','2021-08-01 15:00:00'),
+(3,-2,3,0,'staff','운영','staff@old.test','',0,'',1,'환불 규정','<p>환불 <b>규정</b>이 궁금합니다 &amp; 기간도</p>',0,'abc123.pdf','규정.pdf','2021-08-02 10:00:00'),
+(4,-3,4,0,'left','떠남','left@old.test','',0,'',0,'탈퇴한 사람의 문의','지워져야 합니다',0,'','','2021-08-03 10:00:00'),
+(5,-4,5,0,'ghost','유령','','',0,'',0,'옮기지 않은 회원의 문의','주인이 없습니다',0,'','','2021-08-04 10:00:00');
+
 CREATE TABLE `g5_menu` (
   `me_id` int(11) NOT NULL AUTO_INCREMENT,
   `me_code` varchar(255) NOT NULL DEFAULT '',
