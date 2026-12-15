@@ -696,6 +696,9 @@ export class MigrateService {
     const canModerate = await this.tableExists("board_moderators");
     const canLimitChanges = await this.columnsExist("board_boards", ["count_delete", "count_modify"]);
     let limitsDropped = false;
+    // 글자 수 한도(bo_write_min·max · bo_comment_min·max) — "가입인사는 20자 이상" 같은 운영이 이전 뒤에도 남게
+    const canLimitLength = await this.columnsExist("board_boards", ["write_min", "write_max", "comment_min", "comment_max"]);
+    let lengthsDropped = false;
     /*
      * 글 읽기 · 첨부 내려받기 포인트(bo_read_point · bo_download_point) — 그누보드는 음수가 차감, 양수가 적립이다.
      * Brick 은 차감만 둔다(읽기를 적립하면 새로고침으로 쌓인다): 음수는 그 크기로 옮기고 양수는 옮기지 않고 알린다.
@@ -780,6 +783,25 @@ export class MigrateService {
           `);
         }
         {
+          const len = (v: unknown, max: number) => Math.min(max, Math.max(0, Math.floor(Number(v ?? 0)) || 0));
+          const lengths = {
+            writeMin: len(row.bo_write_min, 100_000), writeMax: len(row.bo_write_max, 100_000),
+            commentMin: len(row.bo_comment_min, 5000), commentMax: len(row.bo_comment_max, 5000),
+          };
+          // 최소가 최대보다 큰 설정(그누보드는 받아 준다)은 아무도 못 쓰는 게시판이 되므로 최대를 버린다
+          if (lengths.writeMax > 0 && lengths.writeMin > lengths.writeMax) lengths.writeMax = 0;
+          if (lengths.commentMax > 0 && lengths.commentMin > lengths.commentMax) lengths.commentMax = 0;
+          if (canLimitLength) {
+            await this.db.execute(sql`
+              UPDATE board_boards SET write_min = ${lengths.writeMin}, write_max = ${lengths.writeMax},
+                comment_min = ${lengths.commentMin}, comment_max = ${lengths.commentMax}
+              WHERE id = ${boardId}::uuid
+            `);
+          } else if (Object.values(lengths).some((x) => x > 0)) {
+            lengthsDropped = true;
+          }
+        }
+        {
           const lv = (v: unknown, fallback: number) => Math.min(10, Math.max(1, Math.floor(Number(v ?? fallback)) || fallback));
           const memberLevel = (v: unknown, fallback: number): number | null => {
             const n = lv(v, fallback);
@@ -859,6 +881,9 @@ export class MigrateService {
       warnings.push(
         `게시판 ${rewardsDropped.join(", ")} 은 글 읽기·내려받기에 포인트를 적립하도록 되어 있었습니다 — Brick 은 읽기 적립을 두지 않아(새로고침으로 쌓인다) 옮기지 않았습니다.`,
       );
+    }
+    if (lengthsDropped) {
+      warnings.push("게시판의 글자 수 제한(bo_write_min·max · bo_comment_min·max)이 있었지만 게시판 플러그인이 낡아 옮기지 못했습니다 — 플러그인을 업데이트한 뒤 게시판 설정에서 다시 정하세요.");
     }
     if (limitsDropped) {
       warnings.push("게시판의 '댓글 달린 글 삭제·수정 제한'(bo_count_delete·bo_count_modify)이 있었지만 게시판 플러그인이 낡아 옮기지 못했습니다 — 플러그인을 업데이트한 뒤 게시판 설정에서 직접 지정하세요.");

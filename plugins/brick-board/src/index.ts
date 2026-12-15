@@ -11,7 +11,7 @@ import { hashGuestPassword, verifyGuestPassword } from "./guest.js";
 import { checkGuestSecret } from "@brick/plugin-sdk";
 import { announceCommentsDeleted, removeComments } from "./comments.js";
 import {
-  assertAuthorMayChange, assertCanModify, authorCanChange, boardActor, canModifyPost, canReadSecret, checkWriteInterval,
+  assertAuthorMayChange, assertCanModify, assertLength, authorCanChange, boardActor, canModifyPost, canReadSecret, checkWriteInterval,
   commentAuthorLookup, commentState, loadBoard, requireBoardAct, requireCert, secretPostRef,
   type GuestCheckFor, type IdentityOf, type SecretPostRef,
 } from "./access.js";
@@ -414,7 +414,7 @@ export default definePlugin(async (ctx) => {
     const body = req.body as WritePostInput & { guestPassword?: string };
     const { rows } = await db.execute(sql`
       SELECT p.id, p.author_id, p.guest_password, p.board_id, b.categories, b.allow_secret, b.category_required,
-             b.extra_fields, b.count_modify
+             b.extra_fields, b.count_modify, b.write_min, b.write_max
       FROM board_posts p JOIN board_boards b ON b.id = p.board_id
       WHERE p.id = ${req.params.id}::uuid LIMIT 1
     `);
@@ -431,6 +431,8 @@ export default definePlugin(async (ctx) => {
     if (!title || isBlankContent(content)) {
       throw new BoardError(400, "제목과 내용을 입력해주세요.");
     }
+    // 고칠 때도 같은 한도 — 쓸 때만 보면 짧게 고쳐 우회한다
+    assertLength(post, "write", content, editor);
 
     const cats = Array.isArray(post.categories) ? (post.categories as string[]) : [];
     const category = body.category ? String(body.category).trim() : null;
@@ -592,7 +594,8 @@ export default definePlugin(async (ctx) => {
     };
     const { rows } = await db.execute(sql`
       SELECT p.id, p.title, p.author_id, p.is_secret, p.guest_password, p.thread_id,
-             b.slug, b.title AS board_title, b.comment_role, b.notify_comment, b.comment_point
+             b.slug, b.title AS board_title, b.comment_role, b.notify_comment, b.comment_point,
+             b.comment_min, b.comment_max
       FROM board_posts p JOIN board_boards b ON b.id = p.board_id
       WHERE p.id = ${req.params.id}::uuid LIMIT 1
     `);
@@ -610,6 +613,7 @@ export default definePlugin(async (ctx) => {
     const content = String(body.content ?? "").replace(/<[^>]*>/g, "").trim();
     if (!content) throw new BoardError(400, "댓글 내용을 입력해주세요.");
     if (content.length > 5000) throw new BoardError(400, "댓글이 너무 깁니다.");
+    assertLength(post, "comment", content, actor);
     await assertClean(content);
 
     let guestName: string | null = null;
@@ -868,6 +872,7 @@ ${items}
              list_style, notify_email, notify_comment, group_id, category_required, extra_fields, cert_required,
              count_delete, count_modify, read_point, download_point, write_point, comment_point,
              read_level, write_level, comment_level, download_level, use_signature,
+             write_min, write_max, comment_min, comment_max,
              (SELECT count(*) FROM board_posts p WHERE p.board_id = b.id) AS post_count,
              (SELECT string_agg(u.email, E'\n' ORDER BY u.email) FROM board_moderators m JOIN users u ON u.id = m.user_id
                WHERE m.board_id = b.id) AS moderators
@@ -950,6 +955,17 @@ ${items}
       writeInterval: num(b.write_interval, 5, 0, 3600),
       countDelete: num(b.count_delete, 0, 0, 1000),
       countModify: num(b.count_modify, 0, 0, 1000),
+      // 글자 수 한도 (0 = 없음). 최소가 최대보다 크면 아무도 못 쓰는 게시판이 되므로 거절한다
+      ...((): { writeMin: number; writeMax: number; commentMin: number; commentMax: number } => {
+        const writeMin = num(b.write_min, 0, 0, 100_000);
+        const writeMax = num(b.write_max, 0, 0, 100_000);
+        const commentMin = num(b.comment_min, 0, 0, 5000);
+        const commentMax = num(b.comment_max, 0, 0, 5000);
+        if ((writeMax > 0 && writeMin > writeMax) || (commentMax > 0 && commentMin > commentMax)) {
+          throw new BoardError(400, "최소 글자 수가 최대 글자 수보다 큽니다.");
+        }
+        return { writeMin, writeMax, commentMin, commentMax };
+      })(),
       // 비우면 사이트 공통 적립을 따른다(null) — 0 은 "이 게시판은 적립하지 않는다" 로 다르다
       writePoint: b.write_point === null || b.write_point === undefined || b.write_point === "" ? null : num(b.write_point, 0, 0, 1_000_000),
       commentPoint: b.comment_point === null || b.comment_point === undefined || b.comment_point === "" ? null : num(b.comment_point, 0, 0, 1_000_000),
@@ -1020,7 +1036,8 @@ ${items}
           max_files, write_interval, sort_order, is_visible,
           list_style, notify_email, notify_comment, group_id, category_required, extra_fields, cert_required,
           count_delete, count_modify, read_point, download_point, write_point, comment_point,
-          read_level, write_level, comment_level, download_level, use_signature
+          read_level, write_level, comment_level, download_level, use_signature,
+          write_min, write_max, comment_min, comment_max
         ) VALUES (
           ${id}, ${v.slug}, ${v.title}, ${v.description}, ${v.readRole}, ${v.writeRole},
           ${v.commentRole}, ${v.downloadRole}, ${JSON.stringify(v.categories)}::jsonb, ${v.pageSize},
@@ -1029,7 +1046,8 @@ ${items}
           ${v.listStyle}, ${v.notifyEmail}, ${v.notifyComment}, ${v.groupId}::uuid, ${v.categoryRequired},
           ${JSON.stringify(v.extraFields)}::jsonb, ${v.certRequired},
           ${v.countDelete}, ${v.countModify}, ${v.readPoint}, ${v.downloadPoint}, ${v.writePoint}, ${v.commentPoint},
-          ${v.readLevel}, ${v.writeLevel}, ${v.commentLevel}, ${v.downloadLevel}, ${v.useSignature}
+          ${v.readLevel}, ${v.writeLevel}, ${v.commentLevel}, ${v.downloadLevel}, ${v.useSignature},
+          ${v.writeMin}, ${v.writeMax}, ${v.commentMin}, ${v.commentMax}
         )
       `);
     } catch (err) {
@@ -1066,7 +1084,9 @@ ${items}
           write_point = ${v.writePoint}, comment_point = ${v.commentPoint},
           read_level = ${v.readLevel}, write_level = ${v.writeLevel},
           comment_level = ${v.commentLevel}, download_level = ${v.downloadLevel},
-          use_signature = ${v.useSignature}
+          use_signature = ${v.useSignature},
+          write_min = ${v.writeMin}, write_max = ${v.writeMax},
+          comment_min = ${v.commentMin}, comment_max = ${v.commentMax}
         WHERE id = ${req.params.id}::uuid RETURNING id
       `);
       if (!rows.length) throw new BoardError(404, "게시판을 찾을 수 없습니다.");

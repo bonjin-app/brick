@@ -23,7 +23,7 @@ export async function selectBoard(db: Db, slug: string): Promise<BoardRow | null
            b.categories, b.page_size, b.allow_reply, b.allow_secret, b.allow_vote, b.allow_upload,
            b.max_files, b.write_interval, b.list_style, b.notify_email, b.notify_comment, b.category_required,
            b.extra_fields, b.cert_required, b.count_delete, b.count_modify, b.read_point, b.download_point,
-           b.write_point, b.comment_point, b.use_signature,
+           b.write_point, b.comment_point, b.use_signature, b.write_min, b.write_max, b.comment_min, b.comment_max,
            b.read_level, b.write_level, b.comment_level, b.download_level,
            ARRAY(SELECT m.user_id::text FROM board_moderators m WHERE m.board_id = b.id) AS moderator_ids,
            b.group_id, g.title AS group_title, g.read_role AS group_read_role
@@ -128,6 +128,46 @@ export async function certBlock(
     const msg = (err as Error).message;
     if (msg === t("err.certMinor")) return { key: "err.certMinor", login: false, verify: false };
     return { key: need === "adult" ? "err.certAdult" : "err.certVerified", login: false, verify: true };
+  }
+}
+
+/**
+ * 글자 수 — 사람이 읽는 글자만 센다.
+ *
+ * 태그를 벗기고, `&amp;` 같은 문자 참조는 한 글자로, 띄어쓰기·줄바꿈은 세지 않는다.
+ * 공백이나 빈 줄로 최소 글자를 채우는 일을 막으려는 것이 이 설정의 쓰임이기 때문이다.
+ * 이모지는 코드 포인트 하나를 한 글자로 센다.
+ */
+export function visibleLength(text: string): number {
+  const plain = String(text ?? "")
+    .replace(/<[^>]*>/g, "")
+    .replace(/&nbsp;|&#160;|&#xa0;/gi, " ") // 에디터가 넣는 띄어쓰기
+    .replace(/&(#\d+|#x[0-9a-f]+|[a-z]+);/gi, "x")
+    .replace(/\s+/g, "");
+  return Array.from(plain).length;
+}
+
+/**
+ * 게시판의 글자 수 한도 (그누보드 bo_write_min·max · bo_comment_min·max).
+ * 운영진과 이 게시판의 관리자는 묻지 않는다 — 그누보드도 관리자는 건너뛴다(짧은 공지·안내 댓글).
+ * user 는 boardActor 를 거친 값이어야 게시판 관리자가 운영진으로 보인다.
+ */
+export function assertLength(
+  board: { write_min?: unknown; write_max?: unknown; comment_min?: unknown; comment_max?: unknown },
+  kind: "write" | "comment",
+  text: string,
+  user: SessionUser | null,
+): void {
+  if (hasRole(user, "manager")) return;
+  const min = Number(kind === "write" ? board.write_min : board.comment_min) || 0;
+  const max = Number(kind === "write" ? board.write_max : board.comment_max) || 0;
+  if (min <= 0 && max <= 0) return;
+  const n = visibleLength(text);
+  if (min > 0 && n < min) {
+    throw new BoardError(400, t(kind === "write" ? "err.writeMin" : "err.commentMin", { min, n }));
+  }
+  if (max > 0 && n > max) {
+    throw new BoardError(400, t(kind === "write" ? "err.writeMax" : "err.commentMax", { max, n }));
   }
 }
 

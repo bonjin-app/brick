@@ -264,6 +264,10 @@ check "서명을 평문으로 옮긴다 (줄바꿈 태그는 줄로, 태그·엔
 check "  서명이 없는 회원은 비운다" "$(psql_q "SELECT signature IS NULL AS ok FROM users WHERE email='staff@old.test'")" "true"
 check "서명 보이기를 켠 게시판 (free)" "$(psql_q "SELECT use_signature AS x FROM board_boards WHERE slug='free'")" "true"
 check "  끈 게시판은 끈 채로 (notice)" "$(psql_q "SELECT use_signature AS x FROM board_boards WHERE slug='notice'")" "false"
+# 글자 수 한도(bo_write_min·max · bo_comment_min·max)
+check "글자 수 한도를 옮긴다 (free — 글 10~2000 · 댓글 5~300)" "$(psql_q "SELECT write_min || '/' || write_max || '/' || comment_min || '/' || comment_max AS x FROM board_boards WHERE slug='free'")" "10/2000/5/300"
+check "  최소가 최대보다 큰 설정은 최대를 버린다 (empty — 50/20 → 50/없음)" "$(psql_q "SELECT write_min || '/' || write_max AS x FROM board_boards WHERE slug='empty'")" "50/0"
+check "  한도가 없던 게시판은 없음 (notice)" "$(psql_q "SELECT write_min + write_max + comment_min + comment_max AS x FROM board_boards WHERE slug='notice'")" "0"
 check "  추천인 포인트도 (500)" "$(psql_q "SELECT value ->> 'referralPoint' AS x FROM site_settings WHERE key='plugin:brick-point:settings'")" "500"
 
 echo "── 안 옮기는 것은 말해 준다 (없다고 착각하고 나중에 발견하는 것이 최악이다)"

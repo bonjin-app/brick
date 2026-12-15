@@ -399,5 +399,21 @@
   "모든 회원 (레벨 2 이상)": "All members (level 2+)",
   "profile.private": "This member keeps their profile private.",
   "서명 보이기": "Show signatures",
-  "글 아래에 글쓴이가 마이페이지에 적은 서명을 붙입니다(그누보드의 서명 사용).": "Adds the signature the author wrote on My Page under each post (gnuboard's signature option)."
+  "글 아래에 글쓴이가 마이페이지에 적은 서명을 붙입니다(그누보드의 서명 사용).": "Adds the signature the author wrote on My Page under each post (gnuboard's signature option).",
+  "err.writeMin": "Please write at least {min} characters. (Now {n}, not counting spaces)",
+  "err.writeMax": "Posts can be up to {max} characters. (Now {n}, not counting spaces)",
+  "err.commentMin": "Comments must be at least {min} characters. (Now {n}, not counting spaces)",
+  "err.commentMax": "Comments can be up to {max} characters. (Now {n}, not counting spaces)",
+  "length.min": "At least {min} characters, not counting spaces",
+  "length.max": "Up to {max} characters, not counting spaces",
+  "length.range": "{min}–{max} characters, not counting spaces",
+  "최소 글자 수가 최대 글자 수보다 큽니다.": "The minimum length is larger than the maximum length.",
+  "본문이 이 글자 수보다 짧으면 등록하지 않습니다(그누보드의 최소 글수 제한). 띄어쓰기·줄바꿈과 태그는 세지 않고, 사진만 있는 글도 글자 수는 0입니다. 0이면 제한 없음. 운영진·게시판 관리자는 묻지 않습니다.": "Posts shorter than this are not accepted (like Gnuboard's minimum post length). Spaces, line breaks and tags are not counted, and a post with only photos counts as 0. 0 means no limit. Staff and board moderators are not checked.",
+  "본문이 이 글자 수보다 길면 등록하지 않습니다. 0이면 제한 없음.": "Posts longer than this are not accepted. 0 means no limit.",
+  "\"ㅋㅋ\" 같은 짧은 댓글을 막을 때 씁니다. 0이면 제한 없음.": "Use this to stop very short comments like \"lol\". 0 means no limit.",
+  "0이면 제한 없음(댓글은 원래 5000자까지).": "0 means no limit (comments are capped at 5000 characters anyway).",
+  "글 최소 글자 수": "Minimum post length",
+  "글 최대 글자 수": "Maximum post length",
+  "댓글 최소 글자 수": "Minimum comment length",
+  "댓글 최대 글자 수": "Maximum comment length"
 }

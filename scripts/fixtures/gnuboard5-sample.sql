@@ -189,14 +189,18 @@ CREATE TABLE `g5_board` (
   `bo_write_point` int(11) NOT NULL DEFAULT '0',
   `bo_comment_point` int(11) NOT NULL DEFAULT '0',
   `bo_use_signature` tinyint(4) NOT NULL DEFAULT '0',
+  `bo_write_min` int(11) NOT NULL DEFAULT '0',
+  `bo_write_max` int(11) NOT NULL DEFAULT '0',
+  `bo_comment_min` int(11) NOT NULL DEFAULT '0',
+  `bo_comment_max` int(11) NOT NULL DEFAULT '0',
   PRIMARY KEY (`bo_table`)
 ) ENGINE=MyISAM DEFAULT CHARSET=utf8;
 
 INSERT INTO `g5_board` VALUES
-('notice','community','공지사항','공지 안내입니다',1,10,2,2,15,0,0,2,'','','',1,1,0,0,0,0,0),
-('free','community','자유게시판','',1,2,2,2,20,1,1,2,'연락처','지역','hong',3,5,-10,-20,20,3,1),
-('secret_room','community','비밀게시판','',8,8,8,8,20,0,1,0,'','','ghost_mod',0,0,0,0,-50,0,0),
-('empty','community','글없는게시판','',1,3,2,4,20,0,0,0,'','','',1,1,5,0,5,1,0);
+('notice','community','공지사항','공지 안내입니다',1,10,2,2,15,0,0,2,'','','',1,1,0,0,0,0,0,0,0,0,0),
+('free','community','자유게시판','',1,2,2,2,20,1,1,2,'연락처','지역','hong',3,5,-10,-20,20,3,1,10,2000,5,300),
+('secret_room','community','비밀게시판','',8,8,8,8,20,0,1,0,'','','ghost_mod',0,0,0,0,-50,0,0,0,0,0,0),
+('empty','community','글없는게시판','',1,3,2,4,20,0,0,0,'','','',1,1,5,0,5,1,0,50,20,0,0);
 
 -- ─────────────────────────────────────────────────────
 CREATE TABLE `g5_write_notice` (

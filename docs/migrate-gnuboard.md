@@ -122,6 +122,8 @@ node scripts/migrate-gnuboard.mjs --dump gnuboard.sql --admin-from 9 --manager-f
 **자기소개(`mb_profile`)와 정보 공개(`mb_open`)도 옮깁니다.** 정보를 닫아 둔 회원은 닫힌 채로 옮깁니다 — 이전하며 열면 그
 사람이 감춘 것이 드러납니다. 칸이 없는 오래된 덤프는 Brick 기본(공개)으로 둡니다. 서명(`mb_signature`)은 그누보드가 HTML 을 허용하지만 Brick 서명은
 평문이라 줄바꿈 태그는 줄로 바꾸고 나머지 태그는 벗겨 옮기며, 게시판의 서명 보이기(`bo_use_signature`)도 옮깁니다.
+게시판의 글자 수 제한(`bo_write_min`·`bo_write_max`·`bo_comment_min`·`bo_comment_max`)도 옮깁니다. 최소가 최대보다 큰 설정은
+그누보드에서는 저장되지만 아무도 글을 쓸 수 없으므로 최대를 버리고(제한 없음) 최소만 옮깁니다.
 
 **추천인도 옮깁니다.** 회원의 `mb_recommend`(추천한 사람의 아이디)는 Brick 의 추천인으로 잇고 — 추천인이 옮겨지지 않은
 회원이면 잇지 못한 수를 알립니다 —, 추천인 사용(`cf_use_recommend`)과 추천인 포인트(`cf_recommend_point`)는 사이트 설정과

@@ -8,7 +8,7 @@ import { hashGuestPassword } from "./guest.js";
 import { attachmentKeysOf, deleteStoredFiles } from "./attachments.js";
 import { announceCommentsDeleted, type BoardHooks } from "./comments.js";
 import { sanitizeHtml } from "./sanitize.js";
-import { canReadSecretAsMember, secretPostRef } from "./access.js";
+import { assertLength, canReadSecretAsMember, secretPostRef } from "./access.js";
 
 export interface WritePostInput {
   /** 관련 링크 (최대 2개, http/https 만) — 그누보드의 wr_link1/2 */
@@ -60,6 +60,8 @@ export async function createPost(
   if (isBlankContent(content)) {
     throw new BoardError(400, "내용을 입력해주세요.");
   }
+  // 게시판의 글자 수 한도 — 새니타이즈 뒤에 센다(지워질 태그 속 글자로 채우지 못하게)
+  assertLength(board, "write", content, user);
 
   // 분류가 설정된 게시판이면 목록에 있는 값만 허용한다
   const category = input.category ? String(input.category).trim() : null;

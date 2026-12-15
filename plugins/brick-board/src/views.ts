@@ -320,6 +320,15 @@ function renderPager(current: number, totalPages: number, link: (n: number) => s
 /* ══════════════════════════════════════════════════════
    상세
    ══════════════════════════════════════════════════════ */
+/** 게시판의 글자 수 한도 안내 — 한도가 없으면 아무것도 그리지 않는다. 서버가 같은 규칙으로 막는다(access.ts assertLength) */
+function lengthHint(minRaw: unknown, maxRaw: unknown): string {
+  const min = Number(minRaw) || 0;
+  const max = Number(maxRaw) || 0;
+  if (min <= 0 && max <= 0) return "";
+  const text = min > 0 && max > 0 ? t("length.range", { min, max }) : min > 0 ? t("length.min", { min }) : t("length.max", { max });
+  return `<small class="brick-length-hint">${escapeHtml(text)}</small>`;
+}
+
 export async function renderDetail(
   db: Db,
   board: BoardRow,
@@ -664,6 +673,7 @@ ${commentsHtml || (canComment ? `      <li class="brick-board-empty">${escapeHtm
       ${captchaField()}`
       }
       <textarea name="content" rows="3" placeholder="${escapeHtml(t("comment.placeholder"))}" required></textarea>
+      ${lengthHint(board.comment_min, board.comment_max)}
       <div class="brick-comment-submit">
         ${ctx.user ? `<label><input type="checkbox" name="isSecret" /> ${escapeHtml(t("comment.secretOpt"))}</label>` : ""}
         <span class="brick-reply-to" hidden>${escapeHtml(t("comment.replying"))} <button type="button" data-cancel-reply>${escapeHtml(t("common.cancel"))}</button></span>
@@ -796,6 +806,7 @@ export async function renderWrite(
              data-placeholder="${escapeHtml(t("write.contentPlaceholder"))}">${String(editing?.content ?? "")}</div>
       </div>
       <textarea name="content" hidden></textarea>
+      ${lengthHint(board.write_min, board.write_max)}
     </div>
 
     ${(() => {

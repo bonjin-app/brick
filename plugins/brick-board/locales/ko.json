@@ -206,5 +206,12 @@
   "board.readLevel": "이 게시판은 레벨 {level} 이상 회원만 열람할 수 있습니다.",
   "write.noLevel": "이 게시판에는 레벨 {level} 이상 회원만 글을 쓸 수 있습니다.",
   "err.levelFor": "{act}은(는) 레벨 {level} 이상 회원만 할 수 있습니다.",
-  "profile.private": "정보를 공개하지 않은 회원입니다."
+  "profile.private": "정보를 공개하지 않은 회원입니다.",
+  "err.writeMin": "내용을 {min}자 이상 써 주세요. (지금 {n}자, 띄어쓰기 제외)",
+  "err.writeMax": "내용은 {max}자까지 쓸 수 있습니다. (지금 {n}자, 띄어쓰기 제외)",
+  "err.commentMin": "댓글을 {min}자 이상 써 주세요. (지금 {n}자, 띄어쓰기 제외)",
+  "err.commentMax": "댓글은 {max}자까지 쓸 수 있습니다. (지금 {n}자, 띄어쓰기 제외)",
+  "length.min": "띄어쓰기를 빼고 {min}자 이상",
+  "length.max": "띄어쓰기를 빼고 {max}자까지",
+  "length.range": "띄어쓰기를 빼고 {min}~{max}자"
 }

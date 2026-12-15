@@ -1061,6 +1061,45 @@ printf '{"signature":""}' > "$TMP/sig0.json"
 curl -s -o /dev/null -b "$MEMBER" -X PUT "$API/api/me" -H 'content-type: application/json' --data-binary "@$TMP/sig0.json"
 absent "서명을 지우면 붙지 않는다" "$(curl -s "$API/api/render/page?path=board/signed/$SGP&_=$RANDOM")" 'class=\"brick-signature\"'
 
+echo "── 글자 수 제한 (그누보드 bo_write_min·max · bo_comment_min·max)"
+printf '{"slug":"lenlim","title":"글자 수 게시판","write_role":"member","comment_role":"member","write_interval":0,"moderators":"writer@bd.test","write_min":10,"write_max":30,"comment_min":3,"comment_max":10}' > "$TMP/llb.json"
+contains "한도를 정해 게시판을 만든다" "$(curl -s -b "$ADMIN" -X POST "$BD/admin/boards" -H 'content-type: application/json' --data-binary "@$TMP/llb.json")" '"id"'
+check "  저장된 값 (글 10~30 · 댓글 3~10)" "$(psql_q "SELECT write_min || '/' || write_max || '/' || comment_min || '/' || comment_max AS x FROM board_boards WHERE slug='lenlim'")" "10/30/3/10"
+check "  한도가 없는 게시판은 0 (제한 없음)" "$(psql_q "SELECT write_min + write_max + comment_min + comment_max AS x FROM board_boards WHERE slug='unsigned'")" "0"
+printf '{"slug":"lenbad","title":"잘못된 한도","write_min":50,"write_max":20}' > "$TMP/llbad.json"
+check "최소가 최대보다 크면 거절 (아무도 못 쓰는 게시판)" "$(code -b "$ADMIN" -X POST "$BD/admin/boards" -H 'content-type: application/json' --data-binary "@$TMP/llbad.json")" "400"
+llpost() { curl -s -b "$1" -w ' %{http_code}' -X POST "$BD/boards/lenlim/posts" -H 'content-type: application/json' --data-binary "@$2"; }
+printf '{"title":"짧은 글","content":"<p>가 나 다 라 마</p><p>&nbsp;&nbsp;&nbsp;&nbsp;</p><p>바</p>"}' > "$TMP/ll-short.json"
+R="$(llpost "$MEMBER" "$TMP/ll-short.json")"
+[[ "$R" == *" 400" ]] && ok "띄어쓰기·빈 줄(&nbsp; 넷 — 글자로 세면 10자)로 채운 짧은 글은 거절" || bad "짧은 글 (${R:0:160})"
+contains "  몇 자였는지 알려 준다 (띄어쓰기 제외 6자)" "$R" "지금 6자"
+printf '{"title":"맞는 글","content":"<p>가나다라마 바사아자차</p>"}' > "$TMP/ll-ok.json"
+LLP="$(llpost "$MEMBER" "$TMP/ll-ok.json" | python3 -c "import sys,json;print(json.loads(sys.stdin.read().rsplit(' ',1)[0]).get('id',''))")"
+[[ -n "$LLP" ]] && ok "한도 안의 글 (10자) 은 등록" || bad "한도 안의 글"
+printf '{"title":"긴 글","content":"<p>가나다라마바사아자차가나다라마바사아자차가나다라마바사아자차가</p>"}' > "$TMP/ll-long.json"
+check "최대를 넘는 글 (31자) 은 거절" "$(code -b "$MEMBER" -X POST "$BD/boards/lenlim/posts" -H 'content-type: application/json' --data-binary "@$TMP/ll-long.json")" "400"
+printf '{"title":"문자 참조","content":"<p>&amp;&amp;&amp;&amp;&amp;&amp;&amp;&amp;&amp;&amp;&amp;&amp;&amp;&amp;&amp;&amp;&amp;&amp;&amp;&amp;</p>"}' > "$TMP/ll-ent.json"
+check "문자 참조(&amp;)는 한 글자로 센다 (20자 — 그대로 세면 100자)" "$(code -b "$MEMBER" -X POST "$BD/boards/lenlim/posts" -H 'content-type: application/json' --data-binary "@$TMP/ll-ent.json")" "200"
+printf '{"title":"공지","content":"<p>공지</p>"}' > "$TMP/ll-staff.json"
+check "운영진은 묻지 않는다" "$(code -b "$ADMIN" -X POST "$BD/boards/lenlim/posts" -H 'content-type: application/json' --data-binary "@$TMP/ll-staff.json")" "200"
+check "  이 게시판의 관리자도" "$(code -b "$WRITER" -X POST "$BD/boards/lenlim/posts" -H 'content-type: application/json' --data-binary "@$TMP/ll-staff.json")" "200"
+check "다른 게시판은 한도가 없다" "$(code -b "$MEMBER" -X POST "$BD/boards/unsigned/posts" -H 'content-type: application/json' --data-binary "@$TMP/ll-staff.json")" "200"
+printf '{"title":"맞는 글","content":"<p>짧게</p>"}' > "$TMP/ll-edit.json"
+check "고칠 때도 같은 한도 (짧게 고쳐 우회하지 못한다)" "$(code -b "$MEMBER" -X PUT "$BD/posts/$LLP" -H 'content-type: application/json' --data-binary "@$TMP/ll-edit.json")" "400"
+check "  글은 그대로" "$(psql_q "SELECT content AS x FROM board_posts WHERE id='$LLP'")" "<p>가나다라마 바사아자차</p>"
+llcomment() { code -b "$1" -X POST "$BD/posts/$LLP/comments" -H 'content-type: application/json' --data-binary "@$2"; }
+printf '{"content":"ㅋㅋ"}' > "$TMP/llc-short.json"
+printf '{"content":"좋은 글이네요"}' > "$TMP/llc-ok.json"
+printf '{"content":"가나다라마바사아자차카"}' > "$TMP/llc-long.json"
+check "댓글 최소 미만 (ㅋㅋ) 은 거절" "$(llcomment "$MEMBER" "$TMP/llc-short.json")" "400"
+check "  한도 안의 댓글은 등록" "$(llcomment "$MEMBER" "$TMP/llc-ok.json")" "200"
+check "  최대를 넘는 댓글 (11자) 은 거절" "$(llcomment "$MEMBER" "$TMP/llc-long.json")" "400"
+check "  운영진의 짧은 댓글은 된다" "$(llcomment "$ADMIN" "$TMP/llc-short.json")" "200"
+LL_WRITE="$(curl -s -b "$MEMBER" "$API/api/render/page?path=board/lenlim/write&_=$RANDOM")"
+contains "글쓰기 화면에 한도를 알린다" "$LL_WRITE" "띄어쓰기를 빼고 10~30자"
+absent "  한도가 없는 게시판에는 안내가 없다" "$(curl -s -b "$MEMBER" "$API/api/render/page?path=board/unsigned/write&_=$RANDOM")" 'class=\"brick-length-hint\"'
+contains "댓글 입력칸에도" "$(curl -s -b "$MEMBER" "$API/api/render/page?path=board/lenlim/$LLP&_=$RANDOM")" "띄어쓰기를 빼고 3~10자"
+
 echo "결과: ${PASS}개 통과, ${FAIL}개 실패"
 # 실측을 남긴다(설정됐을 때만) — README 의 표가 실제와 같은지 CI 가 대조한다.
 # 표의 숫자는 조용히 썩는다: 단언을 더해도 아무도 그 줄을 고치지 않는다.
