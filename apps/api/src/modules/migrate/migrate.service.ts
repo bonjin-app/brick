@@ -84,6 +84,8 @@ export interface RunResult {
   contents: { created: number };
   /** 추천 기록 · 위시리스트 */
   votes: { created: number };
+  /** 스크랩 (회원이 모아 둔 글) */
+  scraps: { created: number };
   /** 포인트를 내고 읽은·받은 기록 (그누보드 포인트 내역의 '읽기'·'다운로드') — 다시 내지 않게 */
   passes: { created: number };
   wishlist: { created: number };
@@ -400,7 +402,6 @@ export class MigrateService {
     // 있는데 안 옮기는 것을 명시한다. 없다고 착각하고 나중에 발견하는 것이 최악이다.
     const skipCandidates: Array<[string, string]> = [
       ["memo", "쪽지 — 사적 대화이고 이전 후 맥락이 없다"],
-      ["scrap", "스크랩 — 게시글 id 가 달라져 연결할 수 없다"],
       // Brick 에도 설문조사가 있지만 옮기지 않는다 — 지난 설문의 표는 그 시점의
       // 여론 기록이고, 새 사이트에서 이어서 투표받을 대상이 아니다.
       // 진행 중인 설문이 있으면 관리자에서 새로 만드는 것이 맞다.
@@ -497,6 +498,7 @@ export class MigrateService {
       groups: { created: 0 },
       contents: { created: 0 },
       votes: { created: 0 },
+      scraps: { created: 0 },
       passes: { created: 0 },
       wishlist: { created: 0 },
       points: { granted: 0, total: 0 },
@@ -1044,6 +1046,7 @@ export class MigrateService {
 
     await this.importAttachments(dump, tables, prefix, boTable, boardId, postMap, result);
     await this.importVotes(dump, tables, prefix, boTable, memberMap, postMap, result);
+    await this.importScraps(dump, tables, prefix, boTable, boardId, memberMap, postMap, result);
     await this.importPointPasses(dump, tables, prefix, boTable, memberMap, postMap, result);
   }
 
@@ -1123,6 +1126,48 @@ export class MigrateService {
       if (rows.length) created += 1;
     }
     if (created) result.votes.created += created;
+  }
+
+  /**
+   * 스크랩(`g5_scrap`) — 회원이 "나중에 다시 볼 글" 로 모아 둔 목록.
+   *
+   * 예전에는 "게시글 id 가 달라져 연결할 수 없다" 며 버렸다. 하지만 글은 이 게시판을 옮기며 만든 postMap 으로
+   * 이어진다(추천 기록이 이미 그렇게 옮겨진다). 버리면 회원이 몇 년 모은 목록이 이전한 날 빈다.
+   * 글의 스크랩 수(scrap_count)는 옮긴 기록으로 다시 센다 — 그누보드 글에는 그 수가 없다.
+   */
+  private async importScraps(
+    dump: string,
+    tables: Map<string, DumpTable>,
+    prefix: string,
+    boTable: string,
+    boardId: string,
+    memberMap: Map<string, string>,
+    postMap: Map<string, string>,
+    result: RunResult,
+  ): Promise<void> {
+    const table = `${prefix}scrap`;
+    if (!boTable || !postMap.size || !tables.has(table)) return;
+    if (!(await this.tableExists("board_scraps"))) return;
+    let created = 0;
+    for (const row of readRows(dump, table, tables)) {
+      if (String(row.bo_table ?? "") !== boTable) continue;
+      const postId = postMap.get(String(row.wr_id ?? ""));
+      const userId = memberMap.get(String(row.mb_id ?? "").trim());
+      if (!postId || !userId) continue;
+      const { rows } = await this.db.execute(sql`
+        INSERT INTO board_scraps (user_id, post_id, created_at)
+        VALUES (${userId}::uuid, ${postId}::uuid, ${parseGnuDate(row.ms_datetime) ?? new Date()})
+        ON CONFLICT (user_id, post_id) DO NOTHING
+        RETURNING post_id
+      `);
+      created += rows.length;
+    }
+    if (!created) return;
+    result.scraps.created += created;
+    await this.db.execute(sql`
+      UPDATE board_posts p SET scrap_count = (SELECT count(*) FROM board_scraps s WHERE s.post_id = p.id)
+      WHERE p.board_id = ${boardId}::uuid
+    `);
   }
 
   /* ── 첨부파일 ────────────────────────────────────── */

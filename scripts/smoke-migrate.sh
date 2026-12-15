@@ -232,6 +232,11 @@ check "추천은 +1 로" \
   "$(psql_q "SELECT value FROM board_votes v JOIN board_posts p ON p.id = v.post_id WHERE p.title='비회원이 쓴 글'")" "1"
 check "비추천은 -1 로" \
   "$(psql_q "SELECT value FROM board_votes v JOIN board_posts p ON p.id = v.post_id WHERE p.title='비밀글입니다'")" "-1"
+# 스크랩 — 예전에는 "글 id 가 달라져 연결할 수 없다" 며 버렸다. 글은 추천 기록처럼 이어진다
+contains "스크랩을 옮긴다 (옮기지 않은 회원·없는 글은 건너뛴다)" "$RUN" '"scraps":{"created":3}'
+check "  모아 둔 날짜 그대로" "$(psql_q "SELECT to_char(s.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS x FROM board_scraps s JOIN users u ON u.id = s.user_id JOIN board_posts p ON p.id = s.post_id WHERE u.email='hong@old.test' AND p.title='비밀글입니다'")" "2021-07-02"
+check "  글의 스크랩 수를 다시 센다" "$(psql_q "SELECT scrap_count AS x FROM board_posts WHERE title='비회원이 쓴 글'")" "2"
+absent "  '옮기지 않는 것' 에 스크랩이 없다" "$AN" "스크랩 —"
 # 몇 년 담아 둔 목록이 로그인하는 순간 비어 있으면, 손님이 가장 먼저 알아챈다
 contains "위시리스트를 옮긴다" "$RUN" '"wishlist":{"created":2}'
 check "회원의 목록으로 들어간다" \

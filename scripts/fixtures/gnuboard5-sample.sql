@@ -106,6 +106,23 @@ INSERT INTO `g5_board_good` VALUES
 (1,'free',1,'hong','good','2021-06-05 10:00:00'),
 (2,'free',2,'staff','nogood','2021-06-06 10:00:00');
 
+-- 스크랩 — 회원이 모아 둔 글. 옮기지 않은 회원(ghost)·없는 글(999)은 건너뛴다
+CREATE TABLE `g5_scrap` (
+  `ms_id` int(11) NOT NULL AUTO_INCREMENT,
+  `mb_id` varchar(20) NOT NULL DEFAULT '',
+  `bo_table` varchar(20) NOT NULL DEFAULT '',
+  `wr_id` varchar(15) NOT NULL DEFAULT '',
+  `ms_datetime` datetime NOT NULL DEFAULT '0000-00-00 00:00:00',
+  PRIMARY KEY (`ms_id`)
+) ENGINE=MyISAM DEFAULT CHARSET=utf8;
+
+INSERT INTO `g5_scrap` VALUES
+(1,'hong','free','1','2021-07-01 10:00:00'),
+(2,'hong','free','2','2021-07-02 10:00:00'),
+(3,'staff','free','1','2021-07-03 10:00:00'),
+(4,'ghost','free','1','2021-07-04 10:00:00'),
+(5,'hong','free','999','2021-07-05 10:00:00');
+
 CREATE TABLE `g5_shop_wish` (
   `wi_id` int(11) NOT NULL AUTO_INCREMENT,
   `mb_id` varchar(20) NOT NULL DEFAULT '',
