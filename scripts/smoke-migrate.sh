@@ -281,6 +281,15 @@ contains "최고관리자 → admin" "$ROLES" "admin@old.test|admin|true"
 contains "레벨8 → manager" "$ROLES" "staff@old.test|manager|true"
 contains "일반회원 → member" "$ROLES" "hong@old.test|member|true"
 contains "탈퇴 회원은 비활성" "$ROLES" "left@old.test|member|false"
+contains "접근 차단(mb_intercept_date)된 회원은 정지로" "$ROLES" "noemail@gnuboard.invalid|member|false"
+contains "  차단 날짜가 0 으로 채워진 행은 차단이 아니다 (hong)" "$ROLES" "hong@old.test|member|true"
+contains "  몇 명을 정지로 옮겼는지 알린다" "$RUN" "접근 차단돼 있던 회원 1명은 정지 상태로"
+check "관리자 메모(mb_memo)를 옮긴다 (줄바꿈은 그대로)" "$(psql_q "SELECT admin_memo = E'환불 문의가 잦음\\n전화로 응대' AS ok FROM users WHERE email='hong@old.test'")" "true"
+check "  메모가 없는 회원은 비운다" "$(psql_q "SELECT admin_memo IS NULL AS ok FROM users WHERE email='admin@old.test'")" "true"
+check "생일(mb_birth)을 월·일로 옮긴다 (19900315)" "$(psql_q "SELECT birth_month || '/' || birth_day AS x FROM users WHERE email='hong@old.test'")" "3/15"
+check "  없는 날짜(평년의 2월 29일)는 버린다" "$(psql_q "SELECT birth_month IS NULL AND birth_day IS NULL AS ok FROM users WHERE email='staff@old.test'")" "true"
+check "메일 수신 동의(mb_mailling)를 옮긴다" "$(psql_q "SELECT string_agg(email || ':' || marketing_opt_in, ',' ORDER BY email) AS x FROM users WHERE email IN ('admin@old.test','hong@old.test','staff@old.test','weird@old.test')")" "admin@old.test:true,hong@old.test:true,staff@old.test:false,weird@old.test:false"
+contains "  몇 명이 동의했는지 알린다" "$RUN" "메일 수신에 동의했던 회원 3명"
 contains "이메일 없는 회원은 내부 주소" "$ROLES" "noemail@gnuboard.invalid"
 DUP="$(psql_q "SELECT count(*) FROM users WHERE display_name = '중복회원'")"
 check "이메일이 겹친 회원은 건너뜀" "$DUP" "0"
@@ -306,6 +315,9 @@ contains "bcrypt(\$2y\$) 비밀번호로 로그인 성공" "$LOGIN_BCRYPT" '"rol
 check "형식 불명 계정은 비밀번호 로그인 불가" \
   "$(code -X POST "$API/api/auth/login" -H 'content-type: application/json' \
       -d '{"email":"weird@old.test","password":"plaintext-not-a-hash"}')" "401"
+check "접근 차단된 회원은 로그인 불가 (비밀번호는 맞다)" \
+  "$(code -X POST "$API/api/auth/login" -H 'content-type: application/json' \
+      -d '{"email":"noemail@gnuboard.invalid","password":"password"}')" "401"
 check "탈퇴 회원은 로그인 불가" \
   "$(code -X POST "$API/api/auth/login" -H 'content-type: application/json' \
       -d '{"email":"left@old.test","password":"password"}')" "401"

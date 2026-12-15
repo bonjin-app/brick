@@ -121,6 +121,31 @@ function cleanIntro(v: unknown): string | null {
   return s || null;
 }
 
+/** 관리자 메모(mb_memo) — 회원에게 보이지 않는 운영 기록. 관리 화면과 같은 2,000자 */
+function cleanMemo(v: unknown): string | null {
+  const s = String(v ?? "").replace(/\r\n?/g, "\n").replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, "").trim().slice(0, 2000);
+  return s || null;
+}
+
+/** 생일(mb_birth — 'YYYYMMDD' 또는 'YYYY-MM-DD'). Brick 은 월·일만 둔다. 없는 날짜(평년의 2월 29일 등)는 버린다 */
+function parseBirth(v: unknown): { month: number; day: number } | null {
+  const m = /^(\d{4})-?(\d{2})-?(\d{2})$/.exec(String(v ?? "").trim());
+  if (!m) return null;
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const date = new Date(Date.UTC(y, mo - 1, d));
+  if (y < 1900 || date.getUTCMonth() !== mo - 1 || date.getUTCDate() !== d) return null;
+  return { month: mo, day: d };
+}
+
+/**
+ * 접근 차단(mb_intercept_date — 'YYYYMMDD'). 그누보드는 관리자가 "접근차단" 을 고른 날짜를 적고 그날부터 로그인을 막는다.
+ * 날짜가 아직 오지 않은 행도 차단으로 본다 — Brick 에는 예약 정지가 없고, 막아야 할 사람을 열어 두는 쪽이 더 나쁘다.
+ */
+function isIntercepted(v: unknown): boolean {
+  const s = String(v ?? "").trim();
+  return /^\d{8}$/.test(s) && s !== "00000000";
+}
+
 @Injectable()
 export class MigrateService {
   private readonly log = new Logger("Migrate");
@@ -555,6 +580,8 @@ export class MigrateService {
     const seenEmails = new Set<string>();
     let batch: Array<Record<string, unknown>> = [];
     let noHash = 0;
+    let blocked = 0;
+    let optedIn = 0;
 
     const flush = async () => {
       if (!batch.length) return;
@@ -565,10 +592,12 @@ export class MigrateService {
           await this.db.execute(sql`
             INSERT INTO users
               (id, email, password_hash, display_name, role, level, is_active,
-               age_confirmed, marketing_opt_in, profile_intro, profile_public, signature, created_at, updated_at)
+               age_confirmed, marketing_opt_in, profile_intro, profile_public, signature,
+               admin_memo, birth_month, birth_day, created_at, updated_at)
             VALUES
               (${m.id}, ${m.email}, ${m.passwordHash}, ${m.displayName}, ${m.role}, ${m.level},
-               ${m.isActive}, true, false, ${m.profileIntro}, ${m.profilePublic}, ${m.signature}, ${m.createdAt}, now())
+               ${m.isActive}, true, ${m.marketingOptIn}, ${m.profileIntro}, ${m.profilePublic}, ${m.signature},
+               ${m.adminMemo}, ${m.birthMonth}, ${m.birthDay}, ${m.createdAt}, now())
             ON CONFLICT (email) DO NOTHING
           `);
           const { rows } = await this.db.execute(sql`
@@ -603,6 +632,13 @@ export class MigrateService {
 
       const legacy = wrapLegacyHash(String(row.mb_password ?? ""));
       if (!legacy) noHash += 1;
+      const left = Boolean(String(row.mb_leave_date ?? "").trim());
+      const intercepted = isIntercepted(row.mb_intercept_date);
+      if (intercepted && !left) blocked += 1;
+      // 메일 수신 동의(mb_mailling) — 회원이 같은 사이트에서 고른 것이다. 옮기지 않으면 소식지를 받던 사람이 모두 거부로 바뀐다
+      const marketingOptIn = !left && Number(row.mb_mailling ?? 0) === 1;
+      if (marketingOptIn) optedIn += 1;
+      const birth = parseBirth(row.mb_birth);
 
       batch.push({
         id: uuidv7(),
@@ -615,8 +651,13 @@ export class MigrateService {
         role: levelToRole(Number(row.mb_level ?? 1) || 1, plan.levelMapping),
         // 회원 레벨도 그대로 — 역할로만 옮기면 레벨 2 와 7 이 같은 "회원" 이 되어 레벨로 닫은 게시판이 열린다
         level: Math.min(10, Math.max(1, Math.floor(Number(row.mb_level ?? 2)) || 2)),
-        // 그누보드의 mb_leave_date 가 있으면 탈퇴한 회원이다
-        isActive: !String(row.mb_leave_date ?? "").trim(),
+        // 그누보드의 mb_leave_date 가 있으면 탈퇴한 회원이고, mb_intercept_date 가 있으면 운영자가 접근을 막은 회원이다.
+        // 차단을 옮기지 않으면 막아 둔 사람이 이전한 날부터 다시 로그인한다
+        isActive: !left && !intercepted,
+        marketingOptIn,
+        adminMemo: cleanMemo(row.mb_memo),
+        birthMonth: birth?.month ?? null,
+        birthDay: birth?.day ?? null,
         /*
          * 자기소개(mb_profile)와 정보 공개(mb_open). 정보를 닫아 둔 회원을 이전하며 열면 그 사람이 감춘 것이 드러난다 —
          * mb_open 이 0 이면 닫힌 채로 옮긴다. 칸이 없는 덤프(오래된 그누보드)는 공개(Brick 기본)로 둔다.
@@ -658,6 +699,12 @@ export class MigrateService {
       if (missing) warnings.push(`추천인 ${missing}명은 옮겨지지 않은 회원(탈퇴·빠짐)이라 잇지 못했습니다.`);
     }
 
+    if (blocked) {
+      warnings.push(`그누보드에서 접근 차단돼 있던 회원 ${blocked}명은 정지 상태로 옮겼습니다(mb_intercept_date) — 관리자 → 회원에서 풀 수 있습니다.`);
+    }
+    if (optedIn) {
+      warnings.push(`메일 수신에 동의했던 회원 ${optedIn}명은 광고 수신 동의를 그대로 옮겼습니다(mb_mailling). 그누보드에는 동의한 날짜가 없어 Brick 에도 남지 않습니다.`);
+    }
     if (noHash > 0) {
       warnings.push(
         `회원 ${noHash}명은 비밀번호 형식을 알 수 없어 비밀번호 로그인이 막혔습니다. ` +
