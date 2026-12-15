@@ -300,7 +300,7 @@ ${searchForm}
 </div>`;
 }
 
-function renderPager(current: number, totalPages: number, link: (n: number) => string): string {
+export function renderPager(current: number, totalPages: number, link: (n: number) => string): string {
   const window = 5;
   const start = Math.max(1, current - Math.floor(window / 2));
   const end = Math.min(totalPages, start + window - 1);
@@ -551,11 +551,11 @@ ${listedFiles
       const own = Boolean(ctx.user && ctx.user.id === c.author_id) || isManager || !c.author_id;
       // 지운 댓글의 자리 — 아래 달린 답글이 무엇에 대한 것인지 흐름만 남긴다(작성자·단추 없음)
       if (state === "deleted") {
-        return `    <li class="brick-comment brick-comment-deleted" style="--d:${Math.min(3, Number(c.depth ?? 0))}" data-id="${escapeHtml(c.id)}">
+        return `    <li class="brick-comment brick-comment-deleted" id="comment-${escapeHtml(c.id)}" style="--d:${Math.min(3, Number(c.depth ?? 0))}" data-id="${escapeHtml(c.id)}">
       <div class="brick-comment-body"><em class="brick-hidden">${escapeHtml(t("comment.deleted"))}</em></div>
     </li>`;
       }
-      return `    <li class="brick-comment" style="--d:${Math.min(3, Number(c.depth ?? 0))}" data-id="${escapeHtml(c.id)}">
+      return `    <li class="brick-comment" id="comment-${escapeHtml(c.id)}" style="--d:${Math.min(3, Number(c.depth ?? 0))}" data-id="${escapeHtml(c.id)}">
       <div class="brick-comment-head">
         ${authorChip(c.author_name, c.author_id, c.author_avatar)}
         <time>${shortDate(c.created_at)}</time>

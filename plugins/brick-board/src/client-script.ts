@@ -292,7 +292,9 @@ ${CAPTCHA_WIDGET_JS}
           : '<dl class="brick-profile-stats">' +
               '<div><dt>' + ${JSON.stringify(t("profile.joined"))} + '</dt><dd>' + joinedText + '</dd></div>' +
               (st && !st.hidden ? '<div><dt>' + ${JSON.stringify(t("profile.posts"))} + '</dt><dd>' + st.posts + '</dd></div><div><dt>' + ${JSON.stringify(t("profile.comments"))} + '</dt><dd>' + st.comments + '</dd></div>' : '') +
-            '</dl>') +
+            '</dl>' +
+            // 그누보드의 "전체게시물" — 이 회원이 쓴 글 · 댓글을 새글 화면에서 모아 본다(정보 공개를 끈 회원은 내지 않는다)
+            '<a class="brick-profile-more" href="/new?member=' + encodeURIComponent(id) + '">' + ${JSON.stringify(t("profile.activity"))} + '</a>') +
         '<button type="button" class="brick-profile-close" aria-label="' + ${JSON.stringify(t("common.close"))} + '">&times;</button>';
       card.querySelector('.brick-profile-close').addEventListener('click', closeCard);
     });
@@ -649,6 +651,7 @@ ${CAPTCHA_WIDGET_CSS}
 .brick-main .brick-author .brick-author-name,.brick-author .brick-author-name{font:inherit;font-size:inherit;color:inherit;background:none;border:0;border-radius:0;padding:0;cursor:pointer;font-weight:600;text-decoration:none;line-height:inherit}
 .brick-main .brick-author .brick-author-name:hover,.brick-author .brick-author-name:hover{color:var(--color-primary-text, #b63a2e);text-decoration:underline;background:none;border:0}
 .brick-author span.brick-author-name{cursor:default;font-weight:500}
+.brick-profile-more{display:inline-block;margin-top:8px;font-size:13px;color:var(--color-primary,#d0402c);text-decoration:none}
 .brick-profile-card{position:absolute;z-index:30;top:calc(100% + 8px);left:0;min-width:240px;padding:14px 16px 12px;border-radius:var(--radius-lg, 14px);
   background:var(--color-bg, #fff);border:1px solid var(--color-line, #e4e4ea);box-shadow:var(--shadow-md, 0 8px 28px rgba(0,0,0,.12));font-size:13.5px}
 .brick-profile-intro{margin:10px 0 0;font-size:13.5px;line-height:1.6;white-space:pre-line;word-break:break-word;color:var(--color-text, #17171c);max-height:9.6em;overflow:auto}

@@ -1100,6 +1100,82 @@ contains "글쓰기 화면에 한도를 알린다" "$LL_WRITE" "띄어쓰기를 
 absent "  한도가 없는 게시판에는 안내가 없다" "$(curl -s -b "$MEMBER" "$API/api/render/page?path=board/unsigned/write&_=$RANDOM")" 'class=\"brick-length-hint\"'
 contains "댓글 입력칸에도" "$(curl -s -b "$MEMBER" "$API/api/render/page?path=board/lenlim/$LLP&_=$RANDOM")" "띄어쓰기를 빼고 3~10자"
 
+echo "── 새글 모아보기 (그누보드 bbs/new.php)"
+printf '{"slug":"newpub","title":"새글공개판","read_role":"guest","write_role":"member","comment_role":"member","download_role":"guest","write_interval":0}' > "$TMP/nb1.json"
+printf '{"slug":"newmem","title":"새글회원판","read_role":"member","write_role":"member","comment_role":"member","download_role":"member","write_interval":0}' > "$TMP/nb2.json"
+check "새글용 공개 게시판" "$(code -b "$ADMIN" -X POST "$BD/admin/boards" -H 'content-type: application/json' --data-binary "@$TMP/nb1.json")" "200"
+check "새글용 회원 게시판" "$(code -b "$ADMIN" -X POST "$BD/admin/boards" -H 'content-type: application/json' --data-binary "@$TMP/nb2.json")" "200"
+npost() { printf '{"title":"%s","content":"<p>본문</p>"%s}' "$3" "${4:-}" > "$TMP/np.json"; curl -s -b "$1" -X POST "$BD/boards/$2/posts" -H 'content-type: application/json' --data-binary "@$TMP/np.json" | python3 -c "import sys,json;print(json.load(sys.stdin).get('id',''))"; }
+NW_PUB="$(npost "$MEMBER" newpub 새글공개글)"
+NW_MEM="$(npost "$MEMBER" newmem 새글회원글)"
+NW_SEC="$(npost "$MEMBER" newpub 새글비밀글 ',"isSecret":true')"
+NW_ADM="$(npost "$ADMIN" newpub 새글관리자글)"
+NW_FREE="$(npost "$ADMIN" free 새글자유판글)"
+[[ -n "$NW_PUB" && -n "$NW_MEM" && -n "$NW_SEC" && -n "$NW_ADM" && -n "$NW_FREE" ]] && ok "새글용 글 다섯" || bad "새글용 글 작성 실패 ($NW_PUB/$NW_MEM/$NW_SEC/$NW_ADM)"
+ncomment() { printf '{"content":"%s"%s}' "$3" "${4:-}" > "$TMP/nc.json"; curl -s -b "$1" -X POST "$BD/posts/$2/comments" -H 'content-type: application/json' --data-binary "@$TMP/nc.json" | python3 -c "import sys,json;print(json.load(sys.stdin).get('id',''))"; }
+NW_C="$(ncomment "$MEMBER" "$NW_ADM" 새글댓글본문)"
+NW_CS="$(ncomment "$MEMBER" "$NW_ADM" 새글비밀댓글 ',"isSecret":true')"
+[[ -n "$NW_C" && -n "$NW_CS" ]] && ok "새글용 댓글 둘" || bad "새글용 댓글 실패 ($NW_C/$NW_CS)"
+new_guest() { curl -s "$API/api/render/page?path=new${1:-}&_=$RANDOM$RANDOM"; }
+new_as() { curl -s -b "$1" "$API/api/render/page?path=new${2:-}&_=$RANDOM$RANDOM"; }
+NG="$(new_guest)"
+contains "/new 는 따로 만들지 않아도 열린다 — 공개 게시판의 새 글" "$NG" "새글공개글"
+contains "  게시판 이름과 함께" "$NG" "새글공개판"
+absent "  회원 게시판의 글은 비회원에게 안 보인다" "$NG" "새글회원글"
+absent "  비밀글은 빠진다" "$NG" "새글비밀글"
+contains "  댓글도 한 줄로 — 그 댓글 자리로 바로 간다" "$NG" "#comment-$NW_C"
+contains "  댓글 내용이 보인다" "$NG" "새글댓글본문"
+absent "  비밀 댓글은 빠진다" "$NG" "새글비밀댓글"
+absent "  비밀 댓글의 자리(id)도 내지 않는다" "$NG" "$NW_CS"
+contains "프로필 카드에서 그 회원의 글 · 댓글로 간다 (그누보드 전체게시물)" "$(curl -s "$API/api/render/page?path=board/newpub/$NW_ADM&_=$RANDOM")" "/new?member="
+contains "글 상세에 댓글 자리(앵커)가 있다" "$(curl -s "$API/api/render/page?path=board/newpub/$NW_ADM&_=$RANDOM")" "id=\\\"comment-$NW_C\\\""
+NM="$(new_as "$MEMBER")"
+contains "회원에게는 회원 게시판의 글도" "$NM" "새글회원글"
+absent "  자기 비밀글도 모아보기에는 섞지 않는다" "$NM" "새글비밀글"
+NP="$(new_guest '&type=post')"
+contains "종류: 글만" "$NP" "새글관리자글"
+absent "  댓글은 빠진다" "$NP" "새글댓글본문"
+NC="$(new_guest '&type=comment')"
+contains "종류: 댓글만" "$NC" "새글댓글본문"
+absent "  댓글 없는 글은 빠진다" "$NC" "새글공개글"
+MEMBER_UID="$(psql_q "SELECT id FROM users WHERE email='member@bd.test'")"
+MEMBER_NAME="$(psql_q "SELECT display_name FROM users WHERE email='member@bd.test'")"
+NB="$(new_guest "&member=$MEMBER_UID")"
+contains "회원 한 사람의 글 · 댓글 (그누보드 전체게시물)" "$NB" "$MEMBER_NAME 님의 글"
+contains "  그 회원의 글" "$NB" "새글공개글"
+contains "  그 회원의 댓글" "$NB" "새글댓글본문"
+absent "  다른 사람의 글은 빠진다" "$NB" ">새글관리자글<"
+psql_q "UPDATE users SET profile_public = false WHERE id='$MEMBER_UID'" >/dev/null
+NBH="$(new_guest "&member=$MEMBER_UID")"
+contains "정보 공개를 끈 회원의 활동은 남에게 모아 보여 주지 않는다" "$NBH" "정보를 공개하지 않은 회원입니다."
+absent "  글 목록도 없다" "$NBH" "새글공개글"
+contains "  본인은 본다" "$(new_as "$MEMBER" "&member=$MEMBER_UID")" "새글공개글"
+psql_q "UPDATE users SET profile_public = true WHERE id='$MEMBER_UID'" >/dev/null
+check "없는 회원은 빈 결과 (오류가 아니다)" "$(curl -s "$API/api/render/page?path=new&member=00000000-0000-4000-8000-000000000000&_=$RANDOM" | python3 -c "import sys,json;d=json.load(sys.stdin);print(d.get('status'), '찾을 수 없는 회원' in d.get('html',''))")" "200 True"
+printf '{"slug":"newgrp","title":"새글그룹","read_role":"guest"}' > "$TMP/ng.json"
+NGID="$(curl -s -b "$ADMIN" -X POST "$BD/admin/groups" -H 'content-type: application/json' --data-binary "@$TMP/ng.json" | python3 -c "import sys,json;print(json.load(sys.stdin).get('id',''))")"
+psql_q "UPDATE board_boards SET group_id='$NGID' WHERE slug='newpub'" >/dev/null
+NGR="$(new_guest '&group=newgrp')"
+contains "게시판 그룹으로 거른다" "$NGR" "새글공개글"
+contains "  (거르기 전에는 그룹 없는 게시판의 새 글도 있다)" "$NG" "새글자유판글"
+absent "  다른 그룹 · 그룹 없는 게시판의 글은 빠진다" "$NGR" "새글자유판글"
+contains "  그룹 고르기" "$NG$NGR" ">새글그룹</option>"
+psql_q "UPDATE board_groups SET read_role='member' WHERE id='$NGID'" >/dev/null
+NGM="$(new_guest)"
+absent "회원 전용 그룹에 든 공개 게시판의 글은 비회원에게 안 보인다" "$NGM" "새글공개글"
+absent "  그 그룹은 고르기에도 없다" "$NGM" ">새글그룹</option>"
+psql_q "UPDATE board_groups SET read_role='guest' WHERE id='$NGID'" >/dev/null
+psql_q "UPDATE board_boards SET read_point = 10 WHERE slug='newpub'" >/dev/null
+NRP="$(new_guest)"
+contains "읽기 포인트를 받는 게시판의 댓글은 자리만 남는다" "$NRP" "#comment-$NW_C"
+absent "  내용은 싣지 않는다 (값을 치르기 전에 읽히면 안 된다)" "$NRP" "새글댓글본문"
+psql_q "UPDATE board_boards SET read_point = 0 WHERE slug='newpub'" >/dev/null
+TOTAL_NEW="$(psql_q "SELECT count(*) AS n FROM board_posts p JOIN board_boards b ON b.id=p.board_id LEFT JOIN board_groups g ON g.id=b.group_id WHERE p.is_secret=false AND b.is_visible AND b.read_role='guest' AND coalesce(g.read_role,'guest')='guest' AND b.cert_required=''")"
+[[ "$TOTAL_NEW" -gt 20 ]] && ok "쪽을 넘길 만큼 글이 있다 ($TOTAL_NEW)" || bad "새글 쪽나눔을 시험할 글이 모자란다 ($TOTAL_NEW)"
+contains "쪽 넘기기" "$NG" 'class=\"brick-pager\"'
+contains "  거른 조건을 쪽 링크가 지킨다" "$(new_guest '&type=post')" "type=post&amp;page=2"
+absent "  둘째 쪽에는 맨 앞의 새 글이 없다" "$(new_guest '&page=2')" "새글댓글본문"
+
 echo "결과: ${PASS}개 통과, ${FAIL}개 실패"
 # 실측을 남긴다(설정됐을 때만) — README 의 표가 실제와 같은지 CI 가 대조한다.
 # 표의 숫자는 조용히 썩는다: 단언을 더해도 아무도 그 줄을 고치지 않는다.

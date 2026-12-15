@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 import type { BoardAct, BoardRow, Db, SessionUser } from "./types.js";
-import { BoardError, actLevel, effectiveReadRole, hasLevel, hasRole } from "./types.js";
+import { BoardError, MEMBER_LEVEL, actLevel, effectiveReadRole, hasLevel, hasRole, rankOf } from "./types.js";
 /**
  * 비회원 비밀번호 확인 — 호출하는 쪽이 대입 방어(checkGuestSecret)를 씌워 넘긴다.
  * 이 파일은 요청(IP)을 모르므로 확인 방법을 받아 쓴다.
@@ -428,4 +428,43 @@ export async function canReadSecret(
 /** 비회원 비밀번호를 받지 않는 자리(화면 렌더 · 답변 작성)의 열람 판정 — 회원·운영진·원글 작성자만 통과한다 */
 export function canReadSecretAsMember(post: SecretPostRef, user: SessionUser | null, db: Pick<Db, "execute">): Promise<boolean> {
   return canReadSecret(post, user, undefined, () => async () => false, db);
+}
+
+/**
+ * 이 사람이 볼 수 있는 글 — 검색 · 새글 모아보기처럼 **여러 게시판을 한꺼번에** 훑는 통로의 조건.
+ * (`b` = board_boards, `g` = board_groups LEFT JOIN, `p` = board_posts)
+ *
+ *   - 비밀글은 **전부 뺀다**. 작성자에게만 보여 주는 것도 가능하지만, 모아 보는 화면에 자기 비밀글이
+ *     섞이면 그 화면을 남에게 보여 주며 새어 나간다.
+ *   - 읽기 권한 · 그룹 권한 · 회원 레벨 · 본인인증 게시판 · 숨긴 게시판.
+ *
+ * 검색과 새글이 따로 적으면 언젠가 한쪽에만 새 권한이 빠진다(그룹 권한이 실제로 그랬다) — 한 곳에 둔다.
+ */
+export function viewerPostsSql(viewer: { role: string; level?: number } | null) {
+  const rank = rankOf(viewer?.role ?? "guest");
+  // 회원 레벨 — 비회원은 0, 레벨을 모르는 회원은 가입 기본값 2 (hasLevel 과 같은 규칙)
+  const level = viewer ? Number(viewer.level ?? 2) || 2 : 0;
+  return sql`
+    p.is_secret = false
+    -- 읽기 권한을 등급으로 비교한다. 문자열 비교로는 순서를 알 수 없다.
+    -- 모르는 값은 3(admin)으로 봐서 **막는 쪽으로** 실패한다 — 오타 하나로
+    -- 비공개 게시판이 열리면 안 된다.
+    AND CASE b.read_role
+          WHEN 'guest' THEN 0 WHEN 'member' THEN 1
+          WHEN 'manager' THEN 2 WHEN 'admin' THEN 3 ELSE 3
+        END <= ${rank}
+    -- 그룹 권한도 — 목록이 쓰는 실효 권한(게시판과 그룹 중 엄격한 쪽)과 같아야 한다.
+    -- 전에는 게시판 권한만 봐서 회원 전용 그룹 안의 글이 비회원 검색 결과에 나왔다
+    AND CASE coalesce(g.read_role, 'guest')
+          WHEN 'guest' THEN 0 WHEN 'member' THEN 1
+          WHEN 'manager' THEN 2 WHEN 'admin' THEN 3 ELSE 3
+        END <= ${rank}
+    AND b.is_visible = true
+    -- 회원 레벨(그누보드 bo_read_level) — 실효 읽기 권한이 "회원" 일 때만 뜻이 있다(actLevel 과 같은 규칙: 비운 칸은 레벨 2,
+    -- 가입 레벨 1 회원은 회원 게시판을 못 읽는다). 운영진은 통과
+    AND (${rank} >= 2 OR ${level} >= coalesce(b.read_level, ${MEMBER_LEVEL})
+         OR (b.read_role = 'guest' AND coalesce(g.read_role, 'guest') = 'guest'))
+    -- 본인인증을 요구하는 게시판은 모아 보는 화면에 내지 않는다(확인은 게시판에 들어가서) — 운영진은 본다
+    AND (b.cert_required = '' OR ${rank} >= 2)
+  `;
 }
