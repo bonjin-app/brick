@@ -176,6 +176,35 @@ INSERT INTO `g5_content` VALUES
 ('company',1,'회사소개','<h2>우리 회사</h2><p>2012년에 시작했습니다.</p>',120),
 ('privacy',0,'개인정보처리방침','제1조 (목적)\n이 방침은 …',44);
 
+-- FAQ — 분류(faq_master) 아래 질문. 질문도 에디터로 써서 HTML 이 섞인다. 답변이 빈 질문은 건너뛴다
+CREATE TABLE `g5_faq_master` (
+  `fm_id` int(11) NOT NULL AUTO_INCREMENT,
+  `fm_subject` varchar(255) NOT NULL DEFAULT '',
+  `fm_head_html` text NOT NULL,
+  `fm_tail_html` text NOT NULL,
+  `fm_order` int(11) NOT NULL DEFAULT '0',
+  PRIMARY KEY (`fm_id`)
+) ENGINE=MyISAM DEFAULT CHARSET=utf8;
+
+INSERT INTO `g5_faq_master` VALUES
+(1,'주문·배송','','',1),
+(2,'회원','','',2);
+
+CREATE TABLE `g5_faq` (
+  `fa_id` int(11) NOT NULL AUTO_INCREMENT,
+  `fm_id` int(11) NOT NULL DEFAULT '0',
+  `fa_subject` text NOT NULL,
+  `fa_content` text NOT NULL,
+  `fa_order` int(11) NOT NULL DEFAULT '0',
+  PRIMARY KEY (`fa_id`)
+) ENGINE=MyISAM DEFAULT CHARSET=utf8;
+
+INSERT INTO `g5_faq` VALUES
+(1,1,'<p>배송은 <b>며칠</b> 걸리나요?</p>','<p>보통 2~3일 걸립니다.</p><img src="/data/editor/2101/box.png">',2),
+(2,1,'교환 &amp; 반품은 어떻게 하나요?','<p>마이페이지에서 신청하세요.</p>',1),
+(3,2,'비밀번호를 잊었어요','<p>로그인 화면의 비밀번호 찾기를 누르세요.</p>',1),
+(4,2,'답변이 빈 질문','',2);
+
 CREATE TABLE `g5_menu` (
   `me_id` int(11) NOT NULL AUTO_INCREMENT,
   `me_code` varchar(255) NOT NULL DEFAULT '',

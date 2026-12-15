@@ -86,6 +86,8 @@ export interface RunResult {
   votes: { created: number };
   /** 스크랩 (회원이 모아 둔 글) */
   scraps: { created: number };
+  /** FAQ 분류 · 질문 (헬프데스크 플러그인) */
+  faqs: { categories: number; created: number };
   /** 포인트를 내고 읽은·받은 기록 (그누보드 포인트 내역의 '읽기'·'다운로드') — 다시 내지 않게 */
   passes: { created: number };
   wishlist: { created: number };
@@ -407,10 +409,8 @@ export class MigrateService {
       // 진행 중인 설문이 있으면 관리자에서 새로 만드는 것이 맞다.
       ["poll", "설문조사 — 지난 표는 그 시점의 기록이라 이어받을 대상이 아닙니다"],
       ["qa_content", "1:1 문의 — 구조가 달라 자동 변환이 위험하다"],
-      ["faq", "FAQ — 분류 구조가 달라 수동 이전을 권한다"],
       ["popular", "인기검색어"],
       ["group_member", "그룹 접근 회원 — 그누보드는 회원을 하나씩 지정하지만 Brick 의 그룹 권한은 등급으로 정합니다"],
-      ["faq_master", "FAQ 분류 — FAQ 본문과 함께 수동 이전을 권합니다"],
       ["auth", "관리 권한 — 그누보드는 메뉴마다 권한을 주지만 Brick 은 역할(관리자·운영자)로 정합니다"],
       ["config", "기본 설정 — 값의 뜻이 서로 달라 옮기면 틀린 설정이 됩니다 (사업자정보·가입 레벨·추천인 사용만 가져옵니다)"],
       ["mail", "회원 메일 발송 이력 — 지난 발송 기록이고 이어받을 대상이 아닙니다"],
@@ -499,6 +499,7 @@ export class MigrateService {
       contents: { created: 0 },
       votes: { created: 0 },
       scraps: { created: 0 },
+      faqs: { categories: 0, created: 0 },
       passes: { created: 0 },
       wishlist: { created: 0 },
       points: { granted: 0, total: 0 },
@@ -534,6 +535,11 @@ export class MigrateService {
      */
     if (tables.has(`${prefix}content`)) {
       await this.importContents(dump, tables, prefix, result, warnings);
+    }
+
+    // FAQ — 예전에는 "분류 구조가 달라 수동 이전을 권한다" 며 버렸다. 구조는 같다(분류 하나 → 질문 여럿)
+    if (tables.has(`${prefix}faq`)) {
+      await this.importFaqs(dump, tables, prefix, result, warnings);
     }
 
     /*
@@ -1439,6 +1445,75 @@ export class MigrateService {
       warnings.push(
         `내용관리 ${result.contents.created}개를 페이지로 옮겼습니다. 원문 HTML 을 그대로 넣었으니 ` +
           "관리자 → 페이지에서 확인하세요.",
+      );
+    }
+  }
+
+  /**
+   * FAQ(`g5_faq_master` 분류 · `g5_faq` 질문) → 헬프데스크 FAQ.
+   *
+   * 그누보드의 FAQ 는 분류(fm_subject) 아래 질문(fa_subject)·답변(fa_content)이 순서(fa_order)대로 있고, 헬프데스크도
+   * 분류 → 질문 구조다. "수동 이전을 권한다" 는 질문 수십 개를 손으로 옮기라는 말이었다.
+   *
+   * - 질문은 그누보드 에디터로 쓰여 HTML 이 섞인다. Brick 의 질문은 평문(제목 자리)이라 태그를 벗긴다
+   * - 답변은 페이지 이전과 같이 운영자가 쓴 HTML 을 그대로 두고, 옛 /data/ 주소만 바꾼다
+   * - 분류 주소는 `faq-<fm_id>`. 다시 실행하면 이미 옮긴 분류는 건너뛴다(질문이 두 번 들어가지 않게)
+   */
+  private async importFaqs(
+    dump: string,
+    tables: Map<string, DumpTable>,
+    prefix: string,
+    result: RunResult,
+    warnings: string[],
+  ): Promise<void> {
+    if (!(await this.tableExists("help_faqs"))) {
+      warnings.push("헬프데스크 플러그인이 켜져 있지 않아 FAQ 를 옮기지 않았습니다. brick-helpdesk 를 켜고 다시 실행해주세요.");
+      return;
+    }
+    const plainQuestion = (v: unknown) =>
+      String(v ?? "")
+        .replace(/<br\s*\/?>/gi, " ")
+        .replace(/<[^>]*>/g, "")
+        .replace(/&nbsp;/gi, " ")
+        .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#0?39;/g, "'").replace(/&amp;/g, "&")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 500);
+
+    // 분류 — 그누보드 분류 번호 → Brick 분류 id. 질문만 있고 분류 표가 없는 덤프는 분류 없이 넣는다
+    const categoryMap = new Map<string, string | null>();
+    for (const row of readRows(dump, `${prefix}faq_master`, tables)) {
+      const fmId = String(row.fm_id ?? "").trim();
+      if (!fmId) continue;
+      const { rows } = await this.db.execute(sql`
+        INSERT INTO help_faq_categories (id, name, slug, sort_order)
+        VALUES (${uuidv7()}, ${String(row.fm_subject ?? "").trim().slice(0, 100) || `FAQ ${fmId}`},
+                ${`faq-${normalizeSlug(fmId)}`}, ${Math.floor(Number(row.fm_order ?? 0)) || 0})
+        ON CONFLICT (slug) DO NOTHING
+        RETURNING id
+      `);
+      // 이미 있는 분류(다시 실행) — 그 분류의 질문은 이미 옮겼으므로 건너뛴다
+      categoryMap.set(fmId, rows[0] ? String(rows[0].id) : null);
+      if (rows[0]) result.faqs.categories += 1;
+    }
+
+    for (const row of readRows(dump, `${prefix}faq`, tables)) {
+      const fmId = String(row.fm_id ?? "").trim();
+      if (categoryMap.has(fmId) && categoryMap.get(fmId) === null) continue;
+      const question = plainQuestion(row.fa_subject);
+      const answer = rewriteLegacyMediaUrls(String(row.fa_content ?? "").trim());
+      if (!question || !answer) continue;
+      await this.db.execute(sql`
+        INSERT INTO help_faqs (id, category_id, question, answer, sort_order)
+        VALUES (${uuidv7()}, ${categoryMap.get(fmId) ?? null}::uuid, ${question}, ${answer},
+                ${Math.floor(Number(row.fa_order ?? 0)) || 0})
+      `);
+      result.faqs.created += 1;
+    }
+    if (result.faqs.created) {
+      warnings.push(
+        `FAQ ${result.faqs.created}개(분류 ${result.faqs.categories}개)를 헬프데스크로 옮겼습니다. 답변은 원문 HTML 그대로이니 ` +
+          "관리자 → 헬프데스크 → FAQ 에서 확인하세요.",
       );
     }
   }

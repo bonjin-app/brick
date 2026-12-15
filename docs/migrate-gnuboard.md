@@ -168,6 +168,7 @@ DATABASE_URL=postgresql://... node scripts/migrate-gnuboard.mjs --dump gnuboard.
 | `g5_board_file` | 첨부파일 | 원본 이름·크기·내려받은 수 — **파일 자체는 복사해야 합니다**(아래) |
 | `g5_content` | 페이지 | 회사소개·이용안내 같은 정적 페이지. 본문 HTML 을 그대로 |
 | `g5_board_good` | 추천·비추천 | 누가 눌렀는지까지 (수만 옮기면 같은 회원이 또 추천할 수 있습니다) |
+| `g5_faq_master` · `g5_faq` | 헬프데스크 FAQ | 분류와 순서 그대로 · 질문은 평문으로(에디터 태그를 벗긴다) · 답변은 원문 HTML 그대로, 옛 `/data/` 주소만 바꿉니다 · 헬프데스크 플러그인을 켜야 옮깁니다 |
 | `g5_scrap` | 스크랩 | 회원이 모아 둔 글과 모은 날짜 · 글의 스크랩 수는 옮긴 기록으로 다시 셉니다 |
 | `g5_config` | 사업자정보 · 가입 레벨 · 추천인 | 상호·대표자·사업자등록번호·통신판매업 신고번호·주소·연락처·개인정보 보호책임자, 가입 레벨(`cf_register_level`), 추천인 사용·포인트(`cf_use_recommend`·`cf_recommend_point`) **만** |
 | `g5_shop_wish` | 위시리스트 | 회원이 담아 둔 상품 |

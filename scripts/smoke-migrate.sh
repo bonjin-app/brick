@@ -78,7 +78,7 @@ if [[ "$(curl -s "$API/api/install/status")" == *not_installed* ]]; then
 fi
 curl -s -c "$CK" -X POST "$API/api/auth/login" -H 'content-type: application/json' \
   -d '{"email":"new-admin@brick.test","password":"adminpass123"}' >/dev/null
-for pl in brick-board brick-point brick-shop; do
+for pl in brick-board brick-point brick-shop brick-helpdesk; do
   contains "$pl 활성화" "$(curl -s -b "$CK" -X POST "$API/api/plugins/$pl/activate")" '"ok":true'
 done
 
@@ -232,6 +232,11 @@ check "추천은 +1 로" \
   "$(psql_q "SELECT value FROM board_votes v JOIN board_posts p ON p.id = v.post_id WHERE p.title='비회원이 쓴 글'")" "1"
 check "비추천은 -1 로" \
   "$(psql_q "SELECT value FROM board_votes v JOIN board_posts p ON p.id = v.post_id WHERE p.title='비밀글입니다'")" "-1"
+# FAQ — 예전에는 "분류 구조가 달라 수동 이전을 권한다" 며 버렸다. 분류 → 질문 구조는 같다
+contains "FAQ 를 옮긴다 (분류 2 · 질문 3 — 답변이 빈 질문은 건너뛴다)" "$RUN" '"faqs":{"categories":2,"created":3}'
+check "  분류 아래 순서대로" "$(psql_q "SELECT string_agg(f.question, ' / ' ORDER BY f.sort_order) AS x FROM help_faqs f JOIN help_faq_categories c ON c.id = f.category_id WHERE c.name='주문·배송'")" "교환 & 반품은 어떻게 하나요? / 배송은 며칠 걸리나요?"
+check "  답변은 HTML 그대로, 옛 /data/ 주소는 바꾼다" "$(psql_q "SELECT answer AS x FROM help_faqs WHERE question='배송은 며칠 걸리나요?'")" '<p>보통 2~3일 걸립니다.</p><img src="/uploads/editor/2101/box.png">'
+absent "  '옮기지 않는 것' 에 FAQ 가 없다" "$AN" "FAQ —"
 # 스크랩 — 예전에는 "글 id 가 달라져 연결할 수 없다" 며 버렸다. 글은 추천 기록처럼 이어진다
 contains "스크랩을 옮긴다 (옮기지 않은 회원·없는 글은 건너뛴다)" "$RUN" '"scraps":{"created":3}'
 check "  모아 둔 날짜 그대로" "$(psql_q "SELECT to_char(s.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS x FROM board_scraps s JOIN users u ON u.id = s.user_id JOIN board_posts p ON p.id = s.post_id WHERE u.email='hong@old.test' AND p.title='비밀글입니다'")" "2021-07-02"
@@ -543,6 +548,8 @@ DUP_ORDERS="$(psql_q "SELECT count(*) FROM shop_orders WHERE order_no = '2021060
 check "주문 중복 없음" "$DUP_ORDERS" "1"
 DUP_ITEMS="$(psql_q "SELECT count(*) FROM shop_order_items")"
 check "주문 항목 중복 없음" "$DUP_ITEMS" "5"
+contains "FAQ 도 건너뜀 (이미 옮긴 분류의 질문은 다시 넣지 않는다)" "$RUN2" '"faqs":{"categories":0,"created":0}'
+check "FAQ 중복 없음" "$(psql_q "SELECT count(*) AS n FROM help_faqs WHERE question = '비밀번호를 잊었어요'")" "1"
 
 echo "── 선택 이전 (게시판 골라 옮기기)"
 node "$ROOT/scripts/reset-test-db.mjs" >/dev/null
