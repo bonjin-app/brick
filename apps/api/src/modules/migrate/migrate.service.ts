@@ -5,6 +5,8 @@ import { USE_REFERRAL_KEY } from "../users/referral.js";
 import { uuidv7 } from "uuidv7";
 import type { BrickDb } from "@brick/database";
 import { DB } from "../../runtime.module.js";
+import { legacyKey } from "./legacy-urls.js";
+import { ROUTER_PAGES } from "../install/starters.js";
 import { PluginLoaderService } from "../plugins/plugin-loader.service.js";
 import { detectPrefix, parseTables, readRows, type DumpRow, type DumpTable } from "./dump-parser.js";
 import {
@@ -76,8 +78,11 @@ export interface AnalyzeResult {
 export interface RunResult {
   members: { created: number; skipped: number };
   boards: { created: number; skipped: number };
-  posts: { created: number };
+  /** skipped — 이전을 다시 실행했을 때 이미 옮겨 둔 글 */
+  posts: { created: number; skipped: number };
   comments: { created: number };
+  /** 옛 주소 → 새 주소 대응표에 새로 적은 수 (손님 화면이 301 로 잇는다) */
+  legacyUrls: number;
   /** 첨부파일 · 게시판 그룹 · 내용관리(페이지) */
   attachments: { created: number };
   groups: { created: number };
@@ -493,8 +498,9 @@ export class MigrateService {
     const result: RunResult = {
       members: { created: 0, skipped: 0 },
       boards: { created: 0, skipped: 0 },
-      posts: { created: 0 },
+      posts: { created: 0, skipped: 0 },
       comments: { created: 0 },
+      legacyUrls: 0,
       attachments: { created: 0 },
       groups: { created: 0 },
       contents: { created: 0 },
@@ -528,6 +534,7 @@ export class MigrateService {
 
     if (tables.has(`${prefix}board`)) {
       await this.importBoards(dump, tables, prefix, plan, memberMap, result, warnings, groupMap);
+      if (result.boards.created + result.boards.skipped > 0) await this.ensureRouterPage("board", warnings);
     }
 
     /*
@@ -570,6 +577,26 @@ export class MigrateService {
 
     if (plan.shop !== false && hasYoungcart(tables, prefix)) {
       await this.importShop(dump, tables, prefix, memberMap, result, warnings, plan);
+    }
+
+    /*
+     * 옛 사이트의 대표 주소 — 즐겨찾기 · 외부 링크가 가장 많이 가리키는 곳이다. 무엇이든 옮긴 사이트에만 둔다
+     * (대응표에 있을 때만 이어지므로, 그누보드에서 오지 않은 사이트에는 아무 영향이 없다).
+     */
+    await this.saveLegacyUrls(
+      [
+        [legacyKey.path("index.php"), "/", null],
+        [legacyKey.path("bbs/login.php"), "/login", null],
+        [legacyKey.path("bbs/register.php"), "/register", null],
+        [legacyKey.path("bbs/search.php"), "/search", null],
+      ],
+      result,
+    );
+    if (result.legacyUrls) {
+      warnings.push(
+        `옛 주소 ${result.legacyUrls}개를 새 주소로 이었습니다 — 검색엔진 · 외부 링크로 옛 주소(/bbs/board.php?bo_table=…)에 ` +
+          "들어온 손님은 새 주소로 옮겨 갑니다(301). 옛 도메인을 이 사이트로 연결해야 동작합니다.",
+      );
     }
 
     result.durationMs = Date.now() - started;
@@ -801,6 +828,7 @@ export class MigrateService {
         SELECT id FROM board_boards WHERE slug = ${slug} LIMIT 1
       `);
       let boardId: string;
+      const boardExisted = Boolean(existing[0]);
       if (existing[0]) {
         // 멱등: 이미 있으면 그 게시판에 글만 채운다
         boardId = String(existing[0].id);
@@ -923,8 +951,10 @@ export class MigrateService {
       if (tables.has(writeTable)) {
         // 게시판이 정의한 여분 필드만 글에서 가져온다 — 이름 없는 칸의 값은 보여줄 자리가 없다
         await this.importPosts(dump, tables, writeTable, boardId, memberMap, result, plan,
-          gnuExtraFields(row).map((f) => f.key), table, prefix);
+          gnuExtraFields(row).map((f) => f.key), table, prefix, slug, boardExisted);
       }
+      // 옛 게시판 주소(`/bbs/board.php?bo_table=free` · 짧은 주소 `/free`) → 새 게시판
+      await this.saveLegacyUrls([[legacyKey.board(table), `/board/${encodeURIComponent(slug)}`, null]], result);
     }
     if (chargesDropped) {
       warnings.push("게시판의 글 읽기·내려받기 포인트(bo_read_point·bo_download_point)가 있었지만 게시판 플러그인이 낡아 옮기지 못했습니다 — 플러그인을 업데이트한 뒤 게시판 설정에서 직접 지정하세요.");
@@ -979,13 +1009,27 @@ export class MigrateService {
     /** 그누보드 쪽 게시판 이름 (첨부파일이 `g5_board_file` 에서 이 이름으로 묶여 있다) */
     boTable = "",
     prefix = "",
+    /** 새 게시판 주소 — 옛 글 주소를 이을 곳 */
+    boardSlug = "",
+    /** 게시판이 이미 있었다 (다시 실행) — 이미 옮긴 글을 다시 넣지 않는다 */
+    boardExisted = false,
   ): Promise<void> {
     // 본문의 /data/ 이미지 주소를 /uploads/ 로 — 안 바꾸면 옮긴 사이트의
     // 이미지가 전부 깨진다. 리버스 프록시를 쓰는 운영자만 끈다.
     const fixMedia = (html: string): string =>
       plan.imageRewrite === false ? html : rewriteLegacyMediaUrls(html, plan.oldBaseUrl);
-    /** 그누보드 wr_id → Brick uuid */
+    /** 그누보드 wr_id → Brick uuid (이미 옮겨 둔 글 포함) */
     const postMap = new Map<string, string>();
+    /**
+     * 이번 실행에서 **새로 넣은** 글. 댓글 · 첨부는 이 글에만 붙인다 — 이미 옮긴 글에는 지난 실행이 붙여 두었다.
+     *
+     * 예전에는 게시판이 이미 있으면 "그 게시판에 글만 채운다" 며 글을 전부 다시 넣었다. 이전 도구의 경고 여럿이
+     * "플러그인을 올린 뒤 다시 옮기세요" 라고 권하는데, 그대로 따르면 모든 글 · 댓글 · 첨부가 두 벌이 됐다.
+     */
+    const fresh = new Map<string, string>();
+    const known = await this.knownPosts(boTable, boardId, boardExisted);
+    const urls: Array<[string, string, string | null]> = [];
+    const postUrl = (id: string) => `/board/${encodeURIComponent(boardSlug)}/${id}`;
 
     // 1단계: 원글
     for (const row of readRows(dump, writeTable, tables)) {
@@ -993,9 +1037,22 @@ export class MigrateService {
       const wrId = String(row.wr_id ?? "");
       if (!wrId) continue;
 
+      const parsed = parseGnuDate(row.wr_datetime);
+      const title = String(row.wr_subject ?? "(제목 없음)").slice(0, 300);
+      const authorName = String(row.wr_name ?? "이름없음").slice(0, 100);
+      const mappedId = known.byWrId.get(wrId);
+      const already = mappedId ?? (parsed ? known.take(title, parsed, authorName) : undefined);
+      if (already) {
+        postMap.set(wrId, already);
+        result.posts.skipped += 1;
+        // 대응표가 생기기 전에 옮긴 글 — 이제라도 옛 주소를 잇는다
+        if (!mappedId && boTable) urls.push([legacyKey.post(boTable, wrId), postUrl(already), already]);
+        continue;
+      }
+
       const id = uuidv7();
       const authorId = memberMap.get(String(row.mb_id ?? "")) ?? null;
-      const created = parseGnuDate(row.wr_datetime) ?? new Date();
+      const created = parsed ?? new Date();
 
       await this.db.execute(sql`
         INSERT INTO board_posts
@@ -1005,8 +1062,8 @@ export class MigrateService {
         VALUES
           (${id}, ${boardId}::uuid,
            ${authorId ? sql`${authorId}::uuid` : sql`NULL`},
-           ${String(row.wr_name ?? "이름없음").slice(0, 100)},
-           ${String(row.wr_subject ?? "(제목 없음)").slice(0, 300)},
+           ${authorName},
+           ${title},
            ${fixMedia(convertContent(row.wr_content, row.wr_option))},
            ${String(row.ca_name ?? "").slice(0, 50) || null},
            ${String(row.wr_option ?? "").includes("notice")},
@@ -1020,13 +1077,18 @@ export class MigrateService {
            ${created}, ${created})
       `);
       postMap.set(wrId, id);
+      fresh.set(wrId, id);
+      if (boTable) urls.push([legacyKey.post(boTable, wrId), postUrl(id), id]);
       result.posts.created += 1;
     }
+    // 옛 글 주소(`/bbs/board.php?bo_table=free&wr_id=12` · `/free/12`) → 새 글
+    await this.saveLegacyUrls(urls, result);
 
     // 2단계: 댓글
     for (const row of readRows(dump, writeTable, tables)) {
       if (Number(row.wr_is_comment ?? 0) !== 1) continue;
-      const parent = postMap.get(String(row.wr_parent ?? ""));
+      // 이번에 넣은 글에만 붙인다 — 이미 옮긴 글의 댓글은 지난 실행이 옮겼다
+      const parent = fresh.get(String(row.wr_parent ?? ""));
       // 원글이 없는 댓글은 버린다 — 어디에 붙일지 알 수 없다
       if (!parent) continue;
 
@@ -1057,10 +1119,91 @@ export class MigrateService {
       `);
     }
 
-    await this.importAttachments(dump, tables, prefix, boTable, boardId, postMap, result);
+    // 첨부도 새로 넣은 글에만 — 추천 · 스크랩 · 이용권은 겹치면 건너뛰므로 전체 지도를 준다
+    await this.importAttachments(dump, tables, prefix, boTable, boardId, fresh, result);
     await this.importVotes(dump, tables, prefix, boTable, memberMap, postMap, result);
     await this.importScraps(dump, tables, prefix, boTable, boardId, memberMap, postMap, result);
     await this.importPointPasses(dump, tables, prefix, boTable, memberMap, postMap, result);
+  }
+
+  /**
+   * 이미 옮겨 둔 글 — 이전을 다시 실행할 때 같은 글을 두 번 넣지 않는다.
+   *
+   * 대응표(`legacy_urls`)의 글 키가 먼저다. 대응표가 생기기 전에 옮긴 게시판은 제목 · 작성 시각 · 글쓴이 이름이
+   * 모두 같은 글을 같은 글로 본다(작성 시각이 깨져 있던 글은 알아볼 수 없어 다시 들어간다).
+   */
+  private async knownPosts(
+    boTable: string,
+    boardId: string,
+    boardExisted: boolean,
+  ): Promise<{ byWrId: Map<string, string>; take: (title: string, created: Date, author: string) => string | undefined }> {
+    const byWrId = new Map<string, string>();
+    const loose = new Map<string, string[]>();
+    const looseKey = (title: string, created: Date, author: string) => `${title}\u0000${created.toISOString()}\u0000${author}`;
+    const take = (title: string, created: Date, author: string) => loose.get(looseKey(title, created, author))?.shift();
+    if (!boardExisted || !boTable) return { byWrId, take };
+
+    const head = `${legacyKey.board(boTable)}:`;
+    const { rows } = await this.db.execute(sql`
+      SELECT l.source, l.target_id FROM legacy_urls l
+      JOIN board_posts p ON p.id = l.target_id
+      WHERE left(l.source, ${head.length}) = ${head} AND p.board_id = ${boardId}::uuid
+    `);
+    for (const r of rows) byWrId.set(String(r.source).slice(head.length), String(r.target_id));
+
+    const claimed = new Set(byWrId.values());
+    const { rows: posts } = await this.db.execute(sql`
+      SELECT id, title, created_at, author_name FROM board_posts WHERE board_id = ${boardId}::uuid
+    `);
+    for (const p of posts) {
+      if (claimed.has(String(p.id))) continue;
+      const key = looseKey(String(p.title), new Date(String(p.created_at)), String(p.author_name ?? ""));
+      const list = loose.get(key) ?? [];
+      list.push(String(p.id));
+      loose.set(key, list);
+    }
+    return { byWrId, take };
+  }
+
+  /**
+   * 게시판 · 쇼핑몰 라우팅 페이지. `/board/free` 는 slug "board" 페이지의 게시판 블록이, `/shop/…` 은 "shop" 페이지의
+   * 상점 블록이 그린다. 스타터는 이 페이지를 만들지만 빈 사이트(스타터 "blank")에는 없다 — 거기에 옮기면 옮긴
+   * 게시판 · 상품이 전부 404 였고, 옛 주소를 이어도 404 로 이어졌다. 그 주소에 페이지가 없을 때만 만든다.
+   */
+  private async ensureRouterPage(kind: keyof typeof ROUTER_PAGES, warnings: string[]): Promise<void> {
+    const page = ROUTER_PAGES[kind];
+    const { rows } = await this.db.execute(sql`
+      INSERT INTO pages (id, slug, title, blocks, plain_text, status, seo, published_at)
+      VALUES (${uuidv7()}, ${page.slug}, ${page.title}, ${JSON.stringify(page.blocks)}::jsonb,
+              ${page.plainText}, 'published', '{}'::jsonb, now())
+      ON CONFLICT (slug) DO NOTHING
+      RETURNING id
+    `);
+    if (rows.length) {
+      warnings.push(
+        `옮긴 ${kind === "board" ? "게시판" : "상품"}을 보여 줄 /${page.slug} 페이지가 없어 만들었습니다 — 관리자 → 페이지에서 고칠 수 있습니다.`,
+      );
+    }
+  }
+
+  /**
+   * 옛 주소 → 새 주소를 대응표에 적는다. 같은 옛 주소는 새 값으로 덮는다(게시판 주소를 바꾸고 다시 옮긴 경우).
+   * 새로 적은 수만 센다 — 다시 실행해도 "몇 개를 이었다" 가 부풀지 않게.
+   */
+  private async saveLegacyUrls(rows: Array<[string, string, string | null]>, result: RunResult): Promise<void> {
+    for (let i = 0; i < rows.length; i += 500) {
+      const chunk = rows.slice(i, i + 500);
+      const { rows: saved } = await this.db.execute(sql`
+        INSERT INTO legacy_urls (source, target, target_id)
+        VALUES ${sql.join(
+          chunk.map(([source, target, id]) => sql`(${source.slice(0, 300)}, ${target.slice(0, 500)}, ${id ? sql`${id}::uuid` : sql`NULL`})`),
+          sql`, `,
+        )}
+        ON CONFLICT (source) DO UPDATE SET target = excluded.target, target_id = excluded.target_id
+        RETURNING (xmax = 0) AS inserted
+      `);
+      result.legacyUrls += saved.filter((r) => r.inserted === true || r.inserted === "t").length;
+    }
   }
 
   /**
@@ -1446,7 +1589,11 @@ export class MigrateService {
         RETURNING id
       `);
       // 이미 그 주소에 페이지가 있으면 덮지 않는다 — 운영자가 만든 것이 우선이다
-      if (rows.length) result.contents.created += 1;
+      if (rows.length) {
+        result.contents.created += 1;
+        // 옛 주소(`/bbs/content.php?co_id=company` · `/content/company`) → 새 페이지 (운영자의 페이지로는 잇지 않는다)
+        await this.saveLegacyUrls([[legacyKey.content(coId), `/${encodeURIComponent(slug)}`, String(rows[0].id)]], result);
+      }
     }
     if (result.contents.created) {
       warnings.push(
@@ -1718,6 +1865,8 @@ export class MigrateService {
 
     /** 영카트 ca_id → Brick 분류 uuid */
     const catMap = new Map<string, string>();
+    /** 옛 상품 · 분류 주소 → 새 주소 */
+    const shopUrls: Array<[string, string, string | null]> = [];
     /** 영카트 it_id → Brick 상품 uuid */
     const itemMap = new Map<string, string>();
 
@@ -1738,6 +1887,7 @@ export class MigrateService {
         `);
         if (existing[0]) {
           catMap.set(caId, String(existing[0].id));
+          shopUrls.push([legacyKey.shopCategory(caId), `/shop?category=${encodeURIComponent(slug)}`, null]);
           continue;
         }
 
@@ -1752,6 +1902,7 @@ export class MigrateService {
                   ${String(row.ca_use ?? "1") === "1"})
         `);
         catMap.set(caId, id);
+        shopUrls.push([legacyKey.shopCategory(caId), `/shop?category=${encodeURIComponent(slug)}`, null]);
         result.shop.categories += 1;
       }
     }
@@ -1770,6 +1921,7 @@ export class MigrateService {
       if (existing[0]) {
         // 멱등: 이미 옮긴 상품은 건너뛰고 지도만 채운다 (주문 항목이 참조한다)
         itemMap.set(itId, String(existing[0].id));
+        shopUrls.push([legacyKey.item(itId), `/shop/${encodeURIComponent(slug)}`, String(existing[0].id)]);
         result.shop.skipped += 1;
         continue;
       }
@@ -1809,8 +1961,14 @@ export class MigrateService {
            ${String(row.it_notax ?? "0") === "1"})
       `);
       itemMap.set(itId, id);
+      shopUrls.push([legacyKey.item(itId), `/shop/${encodeURIComponent(slug)}`, id]);
       result.shop.products += 1;
     }
+
+    if (itemMap.size) await this.ensureRouterPage("shop", warnings);
+    // 옛 상품 · 분류 주소(`/shop/item.php?it_id=…` · `/shop/list.php?ca_id=…`) → 새 주소
+    await this.saveLegacyUrls(shopUrls, result);
+    if (itemMap.size) await this.saveLegacyUrls([[legacyKey.path("shop/index.php"), "/shop", null]], result);
 
     // ── 3. 옵션 ──
     //

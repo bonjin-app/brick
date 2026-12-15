@@ -48,7 +48,19 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ slug?: stri
   if (!res.ok) {
     return errorPage(500, "페이지를 그리는 중 문제가 생겼습니다", "잠시 후 새로 고쳐 주세요. 계속되면 관리자에게 알려주세요.");
   }
-  const { html, status } = (await res.json()) as { html: string; status: number };
+  const { html, status, location } = (await res.json()) as { html: string; status: number; location?: string };
+  /*
+   * 그누보드에서 옮긴 사이트의 옛 주소(`/bbs/board.php?bo_table=free&wr_id=12`) — API 가 대응표에서 찾은 새 주소로
+   * 영구 이동(301)시킨다. 검색엔진은 301 을 보고 색인을 새 주소로 옮긴다(404 면 색인이 빠진다).
+   * 이 사이트 안의 경로만 보낸다 — `//다른도메인` 은 열린 리다이렉트다(API 도 같은 검사를 한다).
+   */
+  if (status === 301 && location && /^\/(?![/\\])/.test(location) && !/[\r\n\\]/.test(location)) {
+    return new Response(null, {
+      status: 301,
+      // 헤더에는 ASCII 만 들어간다 — 한글 주소가 섞여 있으면 퍼센트 인코딩한다(넣지 않으면 Response 가 던진다)
+      headers: { location: /[^\x21-\x7e]/.test(location) ? encodeURI(location) : location, "cache-control": "public, max-age=3600" },
+    });
+  }
   // 서버 렌더 HTML 은 80KB 안팎 — br/gzip 으로 눌러 내보낸다 (Next 는 Route Handler 응답을 압축하지 않는다)
   const headers = new Headers({ "content-type": "text/html; charset=utf-8" });
   /*

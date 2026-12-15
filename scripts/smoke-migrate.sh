@@ -135,7 +135,7 @@ echo "── 실제 이전"
 RUN="$(curl -s -b "$CK" -X POST "$MG/run" -H 'content-type: application/json' --data-binary "@$TMP/body.json")"
 contains "회원 이전" "$RUN" '"members":{"created":6'
 contains "게시판 4개 생성" "$RUN" '"boards":{"created":4'
-contains "글 이전" "$RUN" '"posts":{"created":6}'
+contains "글 이전" "$RUN" '"posts":{"created":6,"skipped":0}'
 contains "댓글 이전" "$RUN" '"comments":{"created":2}'
 contains "포인트 이월" "$RUN" '"granted":2'
 
@@ -541,7 +541,42 @@ echo "── 과거 주문을 옮겨도 재고가 줄지 않는다"
 STOCK="$(psql_q "SELECT stock FROM shop_products WHERE name = '기본 티셔츠'")"
 check "재고는 영카트 값 그대로 (50)" "$STOCK" "50"
 
+echo "── 옛 주소 잇기 (검색엔진 · 외부 링크의 그누보드 주소가 404 가 되지 않는다)"
+# 렌더는 5분 캐시된다 — 요청마다 nonce 를 붙인다
+legacy() { curl -s "$API/api/render/page?path=$1&_=$RANDOM$RANDOM"; }
+SECRET_ID="$(psql_q "SELECT id FROM board_posts WHERE title = '비밀글입니다'")"
+contains "옮긴 결과가 이은 수를 알린다" "$RUN" '"legacyUrls":'
+contains "옛 글 주소 → 새 글 (301)" "$(legacy 'bbs/board.php&bo_table=free&wr_id=2')" "\"status\":301,\"location\":\"/board/free/$SECRET_ID\""
+contains "bo_table 대소문자를 가리지 않는다 (그누보드처럼)" "$(legacy 'bbs/board.php&bo_table=FREE&wr_id=2')" "/board/free/$SECRET_ID"
+contains "목록 주소는 게시판으로 (page 같은 인자는 버린다)" "$(legacy 'bbs/board.php&bo_table=free&page=3')" '"location":"/board/free"'
+contains "짧은 주소 /free/2 도" "$(legacy 'free/2')" "/board/free/$SECRET_ID"
+contains "짧은 주소 /free 도" "$(legacy 'free')" '"location":"/board/free"'
+contains "내용관리 주소 → 옮긴 페이지" "$(legacy 'bbs/content.php&co_id=company')" '"location":"/company"'
+ITEM_SLUG="$(psql_q "SELECT slug FROM shop_products WHERE name = '기본 티셔츠'")"
+contains "상품 주소 → 옮긴 상품" "$(legacy 'shop/item.php&it_id=20200101120000')" "\"location\":\"/shop/$ITEM_SLUG\""
+contains "첫 화면 index.php → /" "$(legacy 'index.php')" '"location":"/"'
+# 빈 사이트(스타터 없이 설치)에 옮겼다 — /board · /shop 을 그릴 페이지가 없으면 이어 봐야 404 다
+contains "게시판을 그릴 /board 페이지가 없어 만들었다고 알린다" "$RUN" "/board 페이지가 없어 만들었습니다"
+contains "상품을 그릴 /shop 페이지도" "$RUN" "/shop 페이지가 없어 만들었습니다"
+GUEST_ID="$(psql_q "SELECT id FROM board_posts WHERE title = '비회원이 쓴 글'")"
+contains "이어진 새 글 주소가 실제로 열린다" "$(legacy "board/free/$GUEST_ID")" '"status":200'
+contains "이어진 새 게시판 주소도" "$(legacy 'board/free')" '"status":200'
+contains "이어진 새 상품 주소도" "$(legacy "shop/$ITEM_SLUG")" '"status":200'
+contains "없는 글 번호는 404 그대로" "$(legacy 'bbs/board.php&bo_table=free&wr_id=999')" '"status":404'
+absent "이동 응답에 내부 키를 싣지 않는다" "$(legacy 'bbs/board.php&bo_table=free&wr_id=2')" "legacyKey"
+sleep 1
+HITS="$(psql_q "SELECT hits FROM legacy_urls WHERE source = 'board:free:2'")"
+[[ "${HITS:-0}" -ge 3 ]] && ok "옛 주소로 들어온 횟수를 센다 ($HITS)" || bad "옛 주소로 들어온 횟수를 센다 (기대 3 이상, 실제 $HITS)"
+psql_q "INSERT INTO legacy_urls (source, target) VALUES ('board:evil', '//evil.example/x'), ('board:evil2', '/ok' || chr(10) || 'x')" >/dev/null
+contains "다른 도메인으로는 보내지 않는다 (열린 리다이렉트)" "$(legacy 'bbs/board.php&bo_table=evil')" '"status":404'
+contains "줄바꿈이 든 주소도 보내지 않는다" "$(legacy 'bbs/board.php&bo_table=evil2')" '"status":404'
+psql_q "INSERT INTO pages (id, slug, title, blocks, plain_text, status, seo, published_at) VALUES (gen_random_uuid(), 'free', '운영자 페이지', '[]'::jsonb, '', 'published', '{}'::jsonb, now())" >/dev/null
+contains "운영자가 만든 페이지가 옛 주소보다 먼저다" "$(legacy 'free')" '"status":200'
+psql_q "DELETE FROM pages WHERE slug = 'free'" >/dev/null
+
 echo "── 멱등성 (다시 실행해도 중복이 없다)"
+# 대응표가 생기기 전에 옮긴 사이트를 흉내 낸다 — 글 하나의 대응을 지우고 다시 실행해도 그 글이 두 벌이 되지 않아야 한다
+psql_q "DELETE FROM legacy_urls WHERE source = 'board:free:2'" >/dev/null
 RUN2="$(curl -s -b "$CK" -X POST "$MG/run" -H 'content-type: application/json' --data-binary "@$TMP/body.json")"
 contains "두 번째 실행은 회원을 건너뜀" "$RUN2" '"created":0'
 contains "게시판도 건너뜀" "$RUN2" '"boards":{"created":0'
@@ -549,6 +584,12 @@ DUP_MEMBERS="$(psql_q "SELECT count(*) FROM users WHERE email = 'hong@old.test'"
 check "회원 중복 없음" "$DUP_MEMBERS" "1"
 DUP_BOARDS="$(psql_q "SELECT count(*) FROM board_boards WHERE slug = 'notice'")"
 check "게시판 중복 없음" "$DUP_BOARDS" "1"
+check "게시글 중복 없음 (게시판이 이미 있어도 글을 다시 넣지 않는다)" "$(psql_q "SELECT count(*) AS n FROM board_posts WHERE title = '비밀글입니다'")" "1"
+check "댓글 중복 없음 (이미 옮긴 글의 댓글을 다시 붙이지 않는다)" "$(psql_q "SELECT count(*) AS n FROM board_comments")" "2"
+check "첨부 중복 없음" "$(psql_q "SELECT count(*) AS n FROM board_attachments")" "3"
+contains "다시 실행하면 이미 옮긴 글은 건너뛴다" "$RUN2" '"posts":{"created":0,"skipped":6}'
+contains "옛 주소는 지운 하나만 새로 센다 (나머지는 이미 이어져 있다)" "$RUN2" '"legacyUrls":1,'
+check "대응표가 생기기 전에 옮긴 글도 알아보고 옛 주소를 다시 잇는다" "$(psql_q "SELECT l.target_id::text = p.id::text AS same FROM legacy_urls l JOIN board_posts p ON p.title = '비밀글입니다' WHERE l.source = 'board:free:2'")" "true"
 PT_AFTER="$(psql_q "SELECT sum(remaining) FROM point_ledger pl JOIN users u ON u.id = pl.user_id WHERE u.email = 'admin@old.test'")"
 check "포인트가 두 배로 늘지 않음" "$PT_AFTER" "800"
 contains "상품도 건너뜀" "$RUN2" '"products":0'
@@ -588,7 +629,7 @@ check "포인트 플러그인이 없으면 테이블도 없음" "$NO_POINT" "tru
 # 사용자가 points=false 로 명시적으로 껐으므로 경고할 것이 없다.
 # 경고를 내면 "내가 끈 것"에 대해 잔소리하는 셈이다.
 absent "명시적으로 끈 포인트에는 경고하지 않음" "$RUN3" "포인트 플러그인이 활성화"
-contains "고르지 않은 게시판의 글은 이전되지 않음" "$RUN3" '"posts":{"created":2}' 
+contains "고르지 않은 게시판의 글은 이전되지 않음" "$RUN3" '"posts":{"created":2,"skipped":0}' 
 
 echo "── 감사 로그"
 AUDIT="$(psql_q "SELECT count(*) FROM audit_logs WHERE action = 'migrate.gnuboard'")"

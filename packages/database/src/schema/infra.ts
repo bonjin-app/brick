@@ -71,3 +71,17 @@ export const auditLogs = pgTable(
     index("audit_logs_target_idx").on(t.targetType, t.targetId),
   ],
 );
+
+/**
+ * 그누보드에서 옮긴 사이트의 옛 주소 → 새 주소 (마이그레이션 0028). 이전 도구가 채우고, 손님 화면은 페이지를
+ * 못 찾았을 때만 본다. 키 규칙은 `apps/api/src/modules/migrate/legacy-urls.ts` 한 곳에 있다.
+ */
+export const legacyUrls = pgTable("legacy_urls", {
+  source: varchar("source", { length: 300 }).primaryKey(),
+  target: varchar("target", { length: 500 }).notNull(),
+  /** 옮긴 글 — 이전을 다시 실행할 때 이미 옮긴 글을 알아본다 */
+  targetId: uuid("target_id"),
+  hits: integer("hits").notNull().default(0),
+  lastHitAt: timestamp("last_hit_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});

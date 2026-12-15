@@ -460,6 +460,31 @@ function starterBoards(code: string): Array<{
  */
 type SampleImages = Record<string, string>;
 
+/**
+ * 라우팅 페이지 — 메뉴가 가리키는 주소가 실제로 렌더되게 한다.
+ *
+ * /board/notice 는 slug "board" 페이지의 board 블록이 pathTail 로
+ * 라우팅해야 뜬다. 이 페이지가 없으면 **스타터의 메뉴가 404 를 가리킨다** —
+ * 실제로 그랬고, 스모크가 게시판 경로 검증을 우회해서 놓쳤었다.
+ *
+ * 그누보드 이전도 같은 페이지를 쓴다 — 빈 사이트에 옮기면 옮긴 게시판 · 상품이 전부 404 였다.
+ */
+export const ROUTER_PAGES = {
+  board: {
+    slug: "board",
+    title: "게시판",
+    blocks: [{ block: "brick-board/board", props: {} }] as Node[],
+    plainText: "게시판",
+  },
+  shop: {
+    slug: "shop",
+    title: "쇼핑몰",
+    // storefront 블록이 목록·상세·장바구니·기획전을 URL 로 전환한다
+    blocks: [{ block: "brick-shop/storefront", props: {} }] as Node[],
+    plainText: "쇼핑몰 상품",
+  },
+};
+
 function starterPages(code: string, siteName: string, img: SampleImages = {}): Array<{
   slug: string; title: string; blocks: Node[]; plainText: string;
 }> {
@@ -480,26 +505,9 @@ function starterPages(code: string, siteName: string, img: SampleImages = {}): A
   });
   const cta = (props: Record<string, unknown>): Node => ({ block: "core/cta", props });
 
-  /**
-   * 라우팅 페이지 — 메뉴가 가리키는 주소가 실제로 렌더되게 한다.
-   *
-   * /board/notice 는 slug "board" 페이지의 board 블록이 pathTail 로
-   * 라우팅해야 뜬다. 이 페이지가 없으면 **스타터의 메뉴가 404 를 가리킨다** —
-   * 실제로 그랬고, 스모크가 게시판 경로 검증을 우회해서 놓쳤었다.
-   */
-  const boardRouter = {
-    slug: "board",
-    title: "게시판",
-    blocks: [{ block: "brick-board/board", props: {} }],
-    plainText: "게시판",
-  };
-  const shopRouter = {
-    slug: "shop",
-    title: "쇼핑몰",
-    // storefront 블록이 목록·상세·장바구니·기획전을 URL 로 전환한다
-    blocks: [{ block: "brick-shop/storefront", props: {} }],
-    plainText: "쇼핑몰 상품",
-  };
+  // 라우팅 페이지 — 메뉴가 가리키는 /board/… · /shop/… 이 실제로 렌더되게 한다 (ROUTER_PAGES)
+  const boardRouter = ROUTER_PAGES.board;
+  const shopRouter = ROUTER_PAGES.shop;
 
   /**
    * 소개 페이지 — 모든 유형에 있다.

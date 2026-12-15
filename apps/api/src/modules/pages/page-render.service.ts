@@ -6,9 +6,9 @@ import {
   publicUrl, toAbsoluteUrl,
   type Locale,
 } from "@brick/core";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import type { BrickDb } from "@brick/database";
-import { menus, pages, siteSettings } from "@brick/database";
+import { legacyUrls, menus, pages, siteSettings } from "@brick/database";
 import {
   EMPTY_BUSINESS_INFO, toTemplateVars, type BusinessInfo,
 } from "../site/business-info.js";
@@ -20,6 +20,7 @@ import { bypassesMaintenance } from "../site/maintenance-mode.js";
 import { MaintenanceModeService } from "../site/maintenance-mode.service.js";
 import { DB, CACHE } from "../../runtime.module.js";
 import { dedupeStyles } from "./dedupe-styles.js";
+import { isSafeLegacyTarget, legacyUrlKey } from "../migrate/legacy-urls.js";
 import { FRAME_PATH, FRAME_SLOT, splitThemeFrame, type ThemeFrame } from "./theme-frame.js";
 
 /** 여는 태그 뒤에 속성을 넣을 수 없는 요소 — 표시를 달지 않고 상자로 감싼다 */
@@ -132,6 +133,10 @@ export interface RenderedPage {
   status: number;
   /** 실제로 매칭된 페이지 slug (하위 경로 매칭 시 요청 경로와 다르다) */
   slug?: string;
+  /** 301 로 보낼 곳 — 그누보드 옛 주소가 대응표에 있을 때만 (`status` 301) */
+  location?: string;
+  /** 어느 옛 주소 키로 이어졌나 — 찾은 횟수를 센다. 손님에게 내보내지 않는다 */
+  legacyKey?: string;
 }
 
 /** 렌더를 요청한 사용자 — 블록에 전달된다 */
@@ -237,17 +242,44 @@ export class PageRenderService {
     // 틀은 키를 따로 쓴다 — 같은 키면 공개 요청(/api/render/page?path=__frame__)이 캐시에 든 틀을 그대로 받아 간다
     const cacheKey = `render:page:${themeStamp}:${opts.frame ? "frame:" : ""}${path}${queryKey}`;
 
-    if (cacheable) {
-      const cached = await this.cache.get<RenderedPage>(cacheKey);
-      if (cached) return cached;
+    let result = cacheable ? await this.cache.get<RenderedPage>(cacheKey) : null;
+    if (!result) {
+      result = await this.compute(path, query, user, preview, opts.includeUnpublished === true, null, opts.frame === true);
+      // 페이지 slug 기준으로 태그를 달아야 무효화가 정확하다 (하위 경로 포함)
+      if (cacheable) {
+        await this.cache.setWithTags(cacheKey, result, ["pages", `page:${result.slug ?? path}`], 300);
+      }
     }
-
-    const result = await this.compute(path, query, user, preview, opts.includeUnpublished === true, null, opts.frame === true);
-    // 페이지 slug 기준으로 태그를 달아야 무효화가 정확하다 (하위 경로 포함)
-    if (cacheable) {
-      await this.cache.setWithTags(cacheKey, result, ["pages", `page:${result.slug ?? path}`], 300);
+    if (result.legacyKey) {
+      /*
+       * 옛 주소로 들어온 횟수 — 운영자가 "아직도 옛 링크로 손님이 오는가" 를 보고 대응표를 언제 놓을지 정한다.
+       * 캐시에서 꺼낸 이동도 센다(캐시 키에 들어 있으니 여기서 센다). 응답을 기다리게 하지 않는다.
+       */
+      const key = result.legacyKey;
+      void this.db
+        .update(legacyUrls)
+        .set({ hits: sql`${legacyUrls.hits} + 1`, lastHitAt: new Date() })
+        .where(eq(legacyUrls.source, key))
+        .catch((err: unknown) => this.logger.warn(`옛 주소 집계 실패: ${String(err)}`));
+      return { html: "", status: result.status, location: result.location };
     }
     return result;
+  }
+
+  /**
+   * 그누보드 옛 주소 → 새 주소 (페이지를 못 찾았을 때만 부른다 — 운영자가 만든 페이지가 언제나 먼저다).
+   * 대응표는 이전 도구가 채운다. 키 규칙은 legacy-urls.ts 한 곳에 있다.
+   */
+  private async legacyRedirect(path: string, query: Record<string, string>): Promise<RenderedPage | null> {
+    const key = legacyUrlKey(path, query);
+    if (!key) return null;
+    const [row] = await this.db
+      .select({ target: legacyUrls.target })
+      .from(legacyUrls)
+      .where(eq(legacyUrls.source, key))
+      .limit(1);
+    if (!row || !isSafeLegacyTarget(row.target)) return null;
+    return { html: "", status: 301, location: row.target, legacyKey: key };
   }
 
   /**
@@ -382,6 +414,16 @@ export class PageRenderService {
      * 매칭된 나머지("01a0...")를 pathTail로 블록에 넘긴다.
      * 게시판 상세처럼 URL에 식별자가 들어가는 화면을 페이지 하나로 처리할 수 있다.
      */
+    /*
+     * 그누보드 옛 주소(`*.php`)는 Brick 의 어떤 화면과도 겹치지 않는다 — 화면을 찾기 전에 본다.
+     * 404 까지 기다리면 `/shop/item.php` 를 쇼핑몰 화면이 상품 주소로 받아 "없는 상품" 을 그려 버린다.
+     */
+    const legacyPhp = !preview && !frame && !editing && /\.php$/i.test(path);
+    if (legacyPhp) {
+      const moved = await this.legacyRedirect(path, query);
+      if (moved) return moved;
+    }
+
     const segments = path.split("/").filter(Boolean);
     let page: Pick<typeof pages.$inferSelect, "slug" | "title" | "blocks" | "seo"> | undefined;
     let pathTail = "";
@@ -507,6 +549,13 @@ export class PageRenderService {
           seo: {},
         });
         return { html, status: 200, slug: screen.path };
+      }
+
+      // 그누보드의 짧은 주소(`/free/12`)면 새 주소로 보낸다 — 운영자의 페이지 · 화면이 먼저라 여기서 본다
+      // (`.php` 주소는 위에서 이미 봤다. 미리보기 · 틀 요청에는 해당 없다)
+      if (!preview && !frame && !editing && !legacyPhp) {
+        const moved = await this.legacyRedirect(path, query);
+        if (moved) return moved;
       }
 
       const html = await this.themes.render("page", {
