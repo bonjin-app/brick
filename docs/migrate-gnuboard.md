@@ -172,6 +172,7 @@ DATABASE_URL=postgresql://... node scripts/migrate-gnuboard.mjs --dump gnuboard.
 | `/bbs/content.php?co_id=company` · `/content/company` · 제목 주소 `/content/회사-소개` | `/company` |
 | `/shop/item.php?it_id=…` · `/shop/list.php?ca_id=…` | `/shop/<상품>` · `/shop?category=<분류>` |
 | `/index.php` · `/bbs/login.php` · `/bbs/register.php` · `/bbs/search.php` · `/shop/index.php` | `/` · `/login` · `/register` · `/search` · `/shop` |
+| `/shop/couponzone.php` (영카트 쿠폰존) | `/shop/coupon-zone` — 쿠폰 자체는 옮기지 않는다(아래) |
 
 - **옛 도메인을 이 사이트로 연결해야 동작합니다.** DNS 를 새 서버로 돌리거나, 옛 서버에서 모든 요청을 새 도메인의 같은 경로로 보내세요.
 - 운영자가 만든 페이지가 언제나 먼저입니다 — `/free` 라는 페이지를 만들면 짧은 주소 `/free` 는 그 페이지를 엽니다.

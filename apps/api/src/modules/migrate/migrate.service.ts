@@ -2125,7 +2125,13 @@ export class MigrateService {
     if (itemMap.size) await this.ensureRouterPage("shop", warnings);
     // 옛 상품 · 분류 주소(`/shop/item.php?it_id=…` · `/shop/list.php?ca_id=…`) → 새 주소
     await this.saveLegacyUrls(shopUrls, result);
-    if (itemMap.size) await this.saveLegacyUrls([[legacyKey.path("shop/index.php"), "/shop", null]], result);
+    // 쇼핑몰 첫 화면과 쿠폰존(영카트 메뉴에 흔히 걸린다) — 쿠폰 자체는 옮기지 않지만 주소는 새 쿠폰존으로 잇는다
+    if (itemMap.size) {
+      await this.saveLegacyUrls([
+        [legacyKey.path("shop/index.php"), "/shop", null],
+        [legacyKey.path("shop/couponzone.php"), "/shop/coupon-zone", null],
+      ], result);
+    }
 
     // ── 3. 옵션 ──
     //

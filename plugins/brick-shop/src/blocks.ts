@@ -31,6 +31,7 @@ export function registerStorefrontBlocks(
   ctx: PluginContext,
   db: Db,
   settings: () => Promise<ShopSettings>,
+  extra: { zoneBlock?: Parameters<PluginContext["registerBlock"]>[0] } = {},
 ): void {
   bindI18n(ctx);
 
@@ -692,6 +693,10 @@ ${buyScript(`${shopBase}/cart`)}${DETAIL_EXTRAS_SCRIPT()}${GALLERY_SCRIPT}${rest
       if (seg[0] === "wishlist") {
         blockCtx.setSeo?.({ title: t("wish.title") });
         return wishlistBlock.render({}, blockCtx);
+      }
+      // 쿠폰존 — 스타터가 만든 shop 페이지가 이 주소를 먼저 집는다(위 cards 의 사정과 같다)
+      if (seg[0] === "coupon-zone" && extra.zoneBlock) {
+        return extra.zoneBlock.render({}, blockCtx);
       }
       if (seg[0] === "coupons") {
         blockCtx.setSeo?.({ title: t("coupons.title") });

@@ -40,7 +40,7 @@ ${couponScript(t)}${COUPON_CSS}`;
   return { couponsBlock };
 }
 
-const COUPON_CSS = `
+export const COUPON_CSS = `
 <style>
 .brick-coupon-list { display: grid; gap: 12px; }
 .brick-coupon {

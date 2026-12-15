@@ -434,6 +434,73 @@ check "쿠폰함의 그 장은 그 한 건의 주문을 가리킨다" \
   "$(psql_q "SELECT uc.used_order_no = o.order_no FROM shop_user_coupons uc JOIN shop_coupons c ON c.id = uc.coupon_id
              JOIN shop_orders o ON o.coupon_code = 'RACEGIFT' WHERE c.code = 'RACEGIFT'")" "true"
 
+echo "── 쿠폰존 (영카트 shop/couponzone.php — 회원이 스스로 받는다)"
+TODAY="$(python3 -c "from datetime import datetime;from zoneinfo import ZoneInfo;print(datetime.now(ZoneInfo('Asia/Seoul')).strftime('%Y-%m-%d'))")"
+YESTERDAY="$(python3 -c "from datetime import datetime,timedelta;from zoneinfo import ZoneInfo;print((datetime.now(ZoneInfo('Asia/Seoul'))-timedelta(days=1)).strftime('%Y-%m-%d'))")"
+# c1 은 앞에서 탈퇴했다 — 이 구간은 새 회원(c4, 등급 없음)으로 받는다
+printf '{"email":"c4@cp.test","password":"password123",%s"displayName":"손님4"}' "$CONSENT" > "$TMP/r4.json"
+curl -s -X POST "$API/api/register" -H 'content-type: application/json' --data-binary "@$TMP/r4.json" >/dev/null
+printf '{"email":"c4@cp.test","password":"password123"}' > "$TMP/l4.json"
+curl -s -c "$TMP/c4.txt" -X POST "$API/api/auth/login" -H 'content-type: application/json' --data-binary "@$TMP/l4.json" >/dev/null
+C1="$TMP/c4.txt"
+zone_coupon() {  # zone_coupon <코드> <추가 JSON 조각> → id
+  printf '{"code":"%s","name":"%s 쿠폰","discount_type":"fixed","discount_value":2000%s}' "$1" "$1" "$2" > "$TMP/zc.json"
+  curl -s -b "$CK" -X POST "$SHOP/admin/coupons" -H 'content-type: application/json' --data-binary "@$TMP/zc.json" | jq_get "['id']"
+}
+ZF="$(zone_coupon ZONEFREE ',"zone_listed":true')"
+[[ -n "$ZF" ]] && ok "쿠폰존 쿠폰 등록" || bad "쿠폰존 쿠폰 등록 실패"
+check "쿠폰존에 걸면 발급형이 함께 켜진다 (코드를 아는 누구나 쓰면 받는 뜻이 없다)" "$(psql_q "SELECT requires_issue FROM shop_coupons WHERE id='$ZF'")" "true"
+ZGUEST="$(curl -s "$SHOP/coupon-zone")"
+contains "누구나 쿠폰존 목록을 본다" "$ZGUEST" "ZONEFREE 쿠폰"
+absent "  코드는 내지 않는다 (받기 전에 코드가 새면 발급형이 무너진다)" "$ZGUEST" '"code"'
+check "비회원은 받을 수 없다" "$(code -X POST "$SHOP/coupon-zone/$ZF/claim")" "401"
+check "회원이 받는다" "$(code -b "$C1" -X POST "$SHOP/coupon-zone/$ZF/claim")" "200"
+check "  두 번 받지 못한다" "$(code -b "$C1" -X POST "$SHOP/coupon-zone/$ZF/claim")" "409"
+contains "  받은 쿠폰은 쿠폰함에 (주문서에서 고를 수 있다)" "$(curl -s -b "$C1" "$SHOP/me/coupons")" '"code":"ZONEFREE"'
+# 단추 문구는 인라인 스크립트에도 있다 — 문구가 아니라 단추 마크업으로 본다
+contains "  쿠폰존 화면은 받았다고 알린다" "$(curl -s -b "$C1" "$API/api/render/page?path=shop/coupon-zone&_=$RANDOM")" 'class=\"brick-zone-btn is-done\" href=\"/shop/coupons\"'
+absent "  (비회원 화면에는 그 단추가 없다)" "$(curl -s "$API/api/render/page?path=shop/coupon-zone&_=$RANDOM")" 'brick-zone-btn is-done\"' 
+contains "비회원의 쿠폰존 화면은 로그인으로 안내한다" "$(curl -s "$API/api/render/page?path=shop/coupon-zone&_=$RANDOM")" "로그인하고 받기"
+ZN="$(zone_coupon ZONENOT ',"requires_issue":true')"
+check "쿠폰존에 걸지 않은 발급형 쿠폰은 받을 수 없다" "$(code -b "$C1" -X POST "$SHOP/coupon-zone/$ZN/claim")" "404"
+ZO="$(zone_coupon ZONEOLD ",\"zone_listed\":true,\"ends_at\":\"$YESTERDAY\"")"
+absent "기간이 지난 쿠폰은 목록에 없다" "$(curl -s "$SHOP/coupon-zone")" "ZONEOLD 쿠폰"
+check "  받을 수도 없다" "$(code -b "$C1" -X POST "$SHOP/coupon-zone/$ZO/claim")" "404"
+ZT="$(zone_coupon ZONETODAY ",\"zone_listed\":true,\"ends_at\":\"$TODAY\"")"
+contains "종료일이 오늘이면 오늘 끝까지 받는다" "$(curl -s "$SHOP/coupon-zone")" "ZONETODAY 쿠폰"
+check "  종료 시각은 사이트 시간대의 그날 끝" "$(psql_q "SELECT to_char(ends_at AT TIME ZONE 'Asia/Seoul', 'YYYY-MM-DD HH24:MI:SS') AS x FROM shop_coupons WHERE id='$ZT'")" "$TODAY 23:59:59"
+contains "  관리 폼에는 그 날짜 그대로" "$(curl -s -b "$CK" "$SHOP/admin/coupons?q=ZONETODAY")" "\"ends_at\":\"$TODAY\""
+printf '{"code":"ZONEBAD","name":"x","discount_type":"fixed","discount_value":1000,"ends_at":"2026-02-31"}' > "$TMP/zbad.json"
+check "없는 날짜(2월 31일)는 400 (DB 오류 500 이 아니라)" "$(code -b "$CK" -X POST "$SHOP/admin/coupons" -H 'content-type: application/json' --data-binary "@$TMP/zbad.json")" "400"
+printf '{"code":"ZONEBAD","name":"x","discount_type":"fixed","discount_value":1000,"starts_at":"%s","ends_at":"%s"}' "$TODAY" "$YESTERDAY" > "$TMP/zbad.json"
+check "종료일이 시작일보다 앞서면 400" "$(code -b "$CK" -X POST "$SHOP/admin/coupons" -H 'content-type: application/json' --data-binary "@$TMP/zbad.json")" "400"
+ZG="$(zone_coupon ZONEGOLD ",\"zone_listed\":true,\"grade_id\":\"$GOLD\"")"
+check "등급 전용 쿠폰은 그 등급이 아니면 못 받는다" "$(code -b "$C1" -X POST "$SHOP/coupon-zone/$ZG/claim")" "403"
+check "  그 등급 회원은 받는다" "$(code -b "$C2" -X POST "$SHOP/coupon-zone/$ZG/claim")" "200"
+ZL="$(zone_coupon ZONELAST ',"zone_listed":true,"zone_limit":1')"
+# wait 에 pid 를 준다 — 그냥 wait 하면 이 스크립트가 띄운 API 서버까지 기다려 멈춘다
+( code -b "$C1" -X POST "$SHOP/coupon-zone/$ZL/claim" > "$TMP/zl1.txt" ) & ZW1=$!
+( code -b "$C2" -X POST "$SHOP/coupon-zone/$ZL/claim" > "$TMP/zl2.txt" ) & ZW2=$!
+wait "$ZW1" "$ZW2"
+check "남은 한 장을 둘이 동시에 받으면 한 사람만 (쿠폰 행을 잠근다)" "$(printf '%s\n%s\n' "$(cat "$TMP/zl1.txt")" "$(cat "$TMP/zl2.txt")" | sort | tr '\n' ' ')" "200 409 "
+check "  나간 장수도 하나" "$(psql_q "SELECT count(*) AS n FROM shop_user_coupons WHERE coupon_id='$ZL'")" "1"
+contains "  다 나가면 화면이 그렇다고 알린다" "$(curl -s -b "$C1" "$API/api/render/page?path=shop/coupon-zone&_=$RANDOM")$(curl -s -b "$C2" "$API/api/render/page?path=shop/coupon-zone&_=$RANDOM")" "모두 나감"
+contains "포인트 플러그인 활성화" "$(curl -s -b "$CK" -X POST "$API/api/plugins/brick-point/activate")" '"ok":true'
+ZP="$(zone_coupon ZONEPOINT ',"zone_listed":true,"zone_point":500')"
+contains "포인트 교환 쿠폰은 값을 알린다" "$(curl -s "$SHOP/coupon-zone")" '"point":500'
+check "포인트가 모자라면 못 받는다" "$(code -b "$C1" -X POST "$SHOP/coupon-zone/$ZP/claim")" "400"
+check "  그리고 쿠폰도 들어가지 않는다" "$(psql_q "SELECT count(*) AS n FROM shop_user_coupons WHERE coupon_id='$ZP'")" "0"
+C1_ID="$(psql_q "SELECT id FROM users WHERE email='c4@cp.test'")"
+printf '{"adjust":800,"reason":"쿠폰존 시험"}' > "$TMP/zadj.json"
+curl -s -b "$CK" -X PUT "$API/api/plugins/brick-point/admin/balances/$C1_ID" -H 'content-type: application/json' --data-binary "@$TMP/zadj.json" >/dev/null
+check "포인트가 있으면 내고 받는다" "$(code -b "$C1" -X POST "$SHOP/coupon-zone/$ZP/claim")" "200"
+check "  잔액이 그만큼 준다 (800 → 300)" "$(psql_q "SELECT sum(remaining) AS n FROM point_ledger WHERE user_id='$C1_ID'")" "300"
+check "  포인트 내역에 쿠폰 교환으로 남는다" "$(psql_q "SELECT count(*) AS n FROM point_ledger WHERE user_id='$C1_ID' AND ref_type='shop.coupon_zone' AND ref_id='$ZP' AND amount = -500")" "1"
+check "  다시 누르면 409 — 포인트는 두 번 빠지지 않는다" "$(code -b "$C1" -X POST "$SHOP/coupon-zone/$ZP/claim"; echo -n " "; psql_q "SELECT sum(remaining) AS n FROM point_ledger WHERE user_id='$C1_ID'")" "409 300"
+printf '{"slug":"shop","title":"쇼핑몰","status":"published","blocks":[{"block":"brick-shop/storefront","props":{}}]}' > "$TMP/shoppage.json"
+curl -s -b "$CK" -X POST "$API/api/pages" -H 'content-type: application/json' --data-binary "@$TMP/shoppage.json" >/dev/null
+contains "shop 페이지가 있는 사이트에서도 /shop/coupon-zone 은 쿠폰존이다 (상품 slug 로 읽지 않는다)" "$(curl -s "$API/api/render/page?path=shop/coupon-zone&_=$RANDOM")" "ZONEFREE 쿠폰"
+
 echo "결과: ${PASS}개 통과, ${FAIL}개 실패"
 # 실측을 남긴다(설정됐을 때만) — README 의 표가 실제와 같은지 CI 가 대조한다.
 # 표의 숫자는 조용히 썩는다: 단언을 더해도 아무도 그 줄을 고치지 않는다.

@@ -1,3 +1,4 @@
+import { registerCouponZone } from "./coupon-zone.js";
 import { definePlugin, isUniqueViolation, isValidBusinessNo, maskEmail, rawResponse, searchExcerpt, siteToday } from "@brick/plugin-sdk";
 import { sql } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
@@ -1386,7 +1387,12 @@ export default definePlugin(async (ctx) => {
     const { rows } = await db.execute(sql`
       SELECT id, code, name, discount_type, discount_value, min_amount, max_discount,
              usage_limit, used_count, is_active,
-             per_user_limit, first_purchase_only, grade_id, requires_issue, birthday_auto
+             per_user_limit, first_purchase_only, grade_id, requires_issue, birthday_auto,
+             zone_listed, zone_point, zone_limit,
+             (SELECT count(*) FROM shop_user_coupons uc WHERE uc.coupon_id = shop_coupons.id) AS issued_count,
+             -- 폼의 날짜 칸은 사이트 시간대의 날짜를 받는다(UTC 로 자르면 한국 시간 오전 9시 전에 하루가 어긋난다)
+             to_char(starts_at AT TIME ZONE ${SITE_TZ}, 'YYYY-MM-DD') AS starts_at,
+             to_char(ends_at AT TIME ZONE ${SITE_TZ}, 'YYYY-MM-DD') AS ends_at
       FROM shop_coupons ${cWhere} ORDER BY created_at DESC LIMIT 30 OFFSET ${(page - 1) * 30}
     `);
     const { rows: cnt } = await db.execute(sql`SELECT count(*) AS n FROM shop_coupons ${cWhere}`);
@@ -1401,11 +1407,13 @@ export default definePlugin(async (ctx) => {
       await db.execute(sql`
         INSERT INTO shop_coupons
           (id, code, name, discount_type, discount_value, min_amount, max_discount, usage_limit,
-           is_active, per_user_limit, first_purchase_only, grade_id, requires_issue, birthday_auto)
+           is_active, per_user_limit, first_purchase_only, grade_id, requires_issue, birthday_auto,
+           starts_at, ends_at, zone_listed, zone_point, zone_limit)
         VALUES (${id}, ${c.code}, ${c.name}, ${c.type}, ${c.value}, ${c.minAmount}, ${c.maxDiscount},
                 ${c.usageLimit}, ${c.isActive},
                 ${c.perUserLimit}, ${c.firstPurchaseOnly}, ${c.gradeId}::uuid, ${c.requiresIssue},
-                ${c.birthdayAuto})
+                ${c.birthdayAuto}, ${dayStart(c.startsOn)}, ${dayEnd(c.endsOn)},
+                ${c.zoneListed}, ${c.zonePoint}, ${c.zoneLimit})
       `);
     } catch (err) {
       if (isUniqueViolation(err, "shop_coupons_code")) {
@@ -1425,7 +1433,9 @@ export default definePlugin(async (ctx) => {
         usage_limit = ${c.usageLimit}, is_active = ${c.isActive},
         per_user_limit = ${c.perUserLimit}, first_purchase_only = ${c.firstPurchaseOnly},
         grade_id = ${c.gradeId}::uuid, requires_issue = ${c.requiresIssue},
-        birthday_auto = ${c.birthdayAuto}
+        birthday_auto = ${c.birthdayAuto},
+        starts_at = ${dayStart(c.startsOn)}, ends_at = ${dayEnd(c.endsOn)},
+        zone_listed = ${c.zoneListed}, zone_point = ${c.zonePoint}, zone_limit = ${c.zoneLimit}
       WHERE id = ${req.params.id}::uuid
     `);
     return { ok: true };
@@ -3252,7 +3262,8 @@ export default definePlugin(async (ctx) => {
     },
   });
 
-  registerStorefrontBlocks(ctx, db, settings);
+  const { zoneBlock } = registerCouponZone(ctx, db, pointsPort);
+  registerStorefrontBlocks(ctx, db, settings, { zoneBlock });
 
   /**
    * 헤더에 장바구니. 담기는 상품 상세에서 되지만 **담은 다음에 갈 곳이
@@ -3499,6 +3510,24 @@ function validateCoupon(b: Record<string, unknown>) {
   }
   const gradeId = String(b.grade_id ?? "").trim() || null;
   if (gradeId && !UUID_RE.test(gradeId)) throw new ShopError(400, "등급이 올바르지 않습니다.");
+  const day = (v: unknown) => {
+    const s = String(v ?? "").trim().slice(0, 10);
+    if (!s) return null;
+    // 왕복으로 본다 — Date.parse 는 2월 31일을 3월 3일로 받아 주고, 그대로 DB 에 가면 500 이 난다
+    const back = new Date(`${s}T00:00:00Z`);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(s) || !Number.isFinite(back.getTime()) || back.toISOString().slice(0, 10) !== s) {
+      throw new ShopError(400, "날짜 형식이 올바르지 않습니다.");
+    }
+    return s;
+  };
+  const startsOn = day(b.starts_at);
+  const endsOn = day(b.ends_at);
+  if (startsOn && endsOn && startsOn > endsOn) throw new ShopError(400, "종료일이 시작일보다 앞섭니다.");
+  const zoneListed = b.zone_listed === true || b.zone_listed === "true";
+  const zonePoint = num(b.zone_point) ?? 0;
+  if (!Number.isFinite(zonePoint) || zonePoint < 0) throw new ShopError(400, "쿠폰존 교환 포인트는 0 이상이어야 합니다.");
+  const zoneLimit = num(b.zone_limit);
+  if (zoneLimit !== null && !(zoneLimit >= 1)) throw new ShopError(400, "쿠폰존 수량은 1 이상이어야 합니다.");
   return {
     code,
     name: String(b.name ?? "").trim() || code,
@@ -3513,11 +3542,22 @@ function validateCoupon(b: Record<string, unknown>) {
     gradeId,
     // 생일 쿠폰은 발급형이어야 한다 — 코드형이면 "자동 지급"이 의미가 없다
     // (코드를 아는 누구나 쓸 수 있으니). 켜면 발급형을 함께 켠다.
+    // 쿠폰존도 마찬가지 — 받는 것이 곧 발급이다
     requiresIssue:
       b.requires_issue === true || b.requires_issue === "true" ||
-      b.birthday_auto === true || b.birthday_auto === "true",
+      b.birthday_auto === true || b.birthday_auto === "true" || zoneListed,
+    startsOn, endsOn, zoneListed, zonePoint, zoneLimit,
     birthdayAuto: b.birthday_auto === true || b.birthday_auto === "true",
   };
+}
+
+/** 날짜만 받은 시작일 — 사이트 시간대의 그날 0시 */
+function dayStart(d: string | null) {
+  return d ? sql`(${d}::date::timestamp AT TIME ZONE ${SITE_TZ})` : sql`NULL`;
+}
+/** 날짜만 받은 종료일 — 그날 끝까지. 다음 날 0시에서 1ms 를 빼 둔다(화면의 "~까지" 날짜가 그날로 찍힌다) */
+function dayEnd(d: string | null) {
+  return d ? sql`((${d}::date + 1)::timestamp AT TIME ZONE ${SITE_TZ}) - interval '1 millisecond'` : sql`NULL`;
 }
 
 function slugConflict(err: unknown, label: string): unknown {

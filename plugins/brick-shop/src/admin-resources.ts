@@ -305,6 +305,17 @@ export const COUPON_RESOURCE: AdminResource = {
     { name: "birthday_auto", label: "생일 자동 지급", type: "boolean",
       help: "켜면 생일(월·일)을 등록한 회원의 쿠폰함에 생일날 자동 지급됩니다. 발급형이 함께 켜집니다. " +
         "같은 쿠폰은 회원당 한 번 — 매년 주려면 해마다 쿠폰을 새로 만드세요." },
+    // 기간 — 날짜만 받는다. 시작일은 그날 0시, 종료일은 그날 끝까지(사이트 시간대)
+    { name: "starts_at", label: "사용 시작일", type: "date", help: "비우면 바로 쓸 수 있습니다." },
+    { name: "ends_at", label: "사용 종료일", type: "date", inList: true,
+      help: "그날 자정 직전까지 쓸 수 있습니다. 비우면 기한이 없습니다. 쿠폰존에서는 이 날까지 받을 수 있습니다." },
+    { name: "zone_listed", label: "쿠폰존에 걸기", type: "boolean",
+      help: "켜면 회원이 /shop/coupon-zone 에서 스스로 받아 갑니다(영카트 쿠폰존). 발급형이 함께 켜집니다." },
+    { name: "zone_point", label: "쿠폰존 교환 포인트", type: "number",
+      help: "0 이면 무료로 받습니다. 정하면 그만큼 포인트를 내고 받습니다." },
+    { name: "zone_limit", label: "쿠폰존 수량", type: "number",
+      help: "이만큼 나가면 더 받을 수 없습니다. 비우면 무제한. 발급 API 로 준 것도 함께 셉니다." },
+    { name: "issued_count", label: "지급됨", type: "number", readOnly: true, inList: true },
     { name: "used_count", label: "사용됨", type: "number", readOnly: true, inList: true },
     { name: "is_active", label: "활성", type: "boolean", inList: true },
   ],

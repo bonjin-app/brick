@@ -569,5 +569,21 @@
   "taxinv.invoiceNo": "승인번호",
   "taxinv.view": "계산서 보기",
   "taxinv.rejected": "이전 요청이 거부되었습니다: {reason} 내용을 고쳐 다시 요청할 수 있습니다.",
-  "taxinv.legal": "부가가치세법 제32조"
+  "taxinv.legal": "부가가치세법 제32조",
+  "zone.title": "쿠폰존",
+  "zone.lead": "로그인하고 쿠폰을 받아 가세요. 받은 쿠폰은 쿠폰함에 들어가고, 주문서에서 고를 수 있습니다.",
+  "zone.empty": "지금 받을 수 있는 쿠폰이 없습니다.",
+  "zone.free": "무료",
+  "zone.forPoint": "{point}P 로 교환",
+  "zone.firstPurchase": "첫 구매 전용",
+  "zone.gradeOnly": "{grade} 등급 전용",
+  "zone.remaining": "남은 수량 {n}장",
+  "zone.claim": "받기",
+  "zone.exchange": "교환하기",
+  "zone.claimed": "받음 · 쿠폰함 보기",
+  "zone.login": "로그인하고 받기",
+  "zone.soldOut": "모두 나감",
+  "zone.gradeLocked": "등급 전용",
+  "zone.confirmPoint": "{point}P 를 내고 이 쿠폰을 받을까요? 받은 뒤에는 포인트를 돌려받을 수 없습니다.",
+  "zone.fail": "쿠폰을 받지 못했습니다. 다시 시도해 주세요."
 }
