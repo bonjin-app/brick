@@ -291,9 +291,26 @@ check "  한도가 없던 게시판은 없음 (notice)" "$(psql_q "SELECT write_
 check "  추천인 포인트도 (500)" "$(psql_q "SELECT value ->> 'referralPoint' AS x FROM site_settings WHERE key='plugin:brick-point:settings'")" "500"
 
 echo "── 안 옮기는 것은 말해 준다 (없다고 착각하고 나중에 발견하는 것이 최악이다)"
-contains "메뉴는 옮기지 않는 이유를 적는다" "$AN" "끊긴 링크"
+absent "메뉴는 이제 옮긴다 ('옮기지 않는 것' 에 없다)" "$AN" "g5_menu"
 contains "기본 설정도 (사업자정보·가입 레벨·추천인 사용만 가져온다고 적는다)" "$AN" "사업자정보·가입 레벨·추천인 사용만 가져옵니다"
 contains "관리 권한도" "$AN" "역할(관리자·운영자)로 정합니다"
+
+echo "── 메뉴 (옛 주소를 대응표로 바꿔 머리 메뉴로 — 빈 사이트라 머리 메뉴가 없었다)"
+MENU="$(curl -s "$API/api/menus/header")"
+NAV="$(printf '%s' "$MENU" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const f=(xs,d)=>xs.map(i=>"  ".repeat(d)+i.label+" "+i.url+"\n"+f(i.children||[],d+1)).join("");process.stdout.write(f(JSON.parse(s).items,0))})')"
+contains "옛 첫 화면 → /" "$NAV" "처음으로 /"
+contains "링크 없는 상위 메뉴는 # 로, 하위는 그 아래" "$NAV" "커뮤니티 #"
+contains "  옛 도메인의 절대주소 → 새 게시판" "$NAV" "  자유게시판 /board/free"
+contains "  상대 주소도" "$NAV" "  공지사항 /board/notice"
+contains "www 가 붙은 옛 도메인 → 옮긴 페이지" "$NAV" "회사소개 /company"
+contains "다른 사이트 링크는 그대로" "$NAV" "블로그 https://blog.example.net/"
+contains "디렉터리 링크(/shop/) → 쇼핑몰" "$NAV" "쇼핑몰 /shop"
+check "me_order 순서대로 (메뉴 코드 순서와 다르다)" "$(printf '%s' "$NAV" | grep -v '^ ' | cut -d' ' -f1 | tr '\n' ',')" "처음으로,커뮤니티,블로그,쇼핑몰,회사소개,"
+absent "쓰지 않는 메뉴(me_use 0)는 뺀다" "$NAV" "숨긴"
+absent "새 주소를 찾지 못한 옛 링크는 뺀다 (끊긴 링크)" "$NAV" "옛 이벤트"
+absent "javascript: 링크는 뺀다" "$NAV" "스크립트"
+contains "뺀 메뉴를 알린다" "$RUN" "메뉴 옛 이벤트, 스크립트 은 새 주소를 찾지 못해"
+contains "옮긴 수 (상위 5 · 하위 2)" "$RUN" '"menu":{"created":7}'
 
 echo "── 회원 검증"
 ROLES="$(psql_q "SELECT email, role, is_active FROM users WHERE email LIKE '%old.test' OR email LIKE '%gnuboard.invalid' ORDER BY email")"
@@ -588,6 +605,7 @@ check "게시글 중복 없음 (게시판이 이미 있어도 글을 다시 넣�
 check "댓글 중복 없음 (이미 옮긴 글의 댓글을 다시 붙이지 않는다)" "$(psql_q "SELECT count(*) AS n FROM board_comments")" "2"
 check "첨부 중복 없음" "$(psql_q "SELECT count(*) AS n FROM board_attachments")" "3"
 contains "다시 실행하면 이미 옮긴 글은 건너뛴다" "$RUN2" '"posts":{"created":0,"skipped":6}'
+absent "다시 실행해도 지난번에 옮긴 메뉴를 '이미 있다' 고 하지 않는다" "$RUN2" "머리 메뉴가 이미 있어"
 contains "옛 주소는 지운 하나만 새로 센다 (나머지는 이미 이어져 있다)" "$RUN2" '"legacyUrls":1,'
 check "대응표가 생기기 전에 옮긴 글도 알아보고 옛 주소를 다시 잇는다" "$(psql_q "SELECT l.target_id::text = p.id::text AS same FROM legacy_urls l JOIN board_posts p ON p.title = '비밀글입니다' WHERE l.source = 'board:free:2'")" "true"
 PT_AFTER="$(psql_q "SELECT sum(remaining) FROM point_ledger pl JOIN users u ON u.id = pl.user_id WHERE u.email = 'admin@old.test'")"
@@ -619,9 +637,16 @@ curl -s -c "$CK" -X POST "$API/api/auth/login" -H 'content-type: application/jso
   -d '{"email":"a2@brick.test","password":"adminpass123"}' >/dev/null
 curl -s -b "$CK" -X POST "$API/api/plugins/brick-board/activate" >/dev/null
 
+# 운영자가 이미 만든 머리 메뉴는 덮지 않는다
+printf '%s' '{"items":[{"label":"운영자 메뉴","url":"/"}]}' > "$TMP/menu.json"
+curl -s -b "$CK" -X PUT "$API/api/menus/header" -H 'content-type: application/json' --data-binary "@$TMP/menu.json" >/dev/null
 make_body "$TMP/sel.json" 'boards=["notice"]' 'points=false'
 RUN3="$(curl -s -b "$CK" -X POST "$MG/run" -H 'content-type: application/json' --data-binary "@$TMP/sel.json")"
 contains "고른 게시판만 생성" "$RUN3" '"boards":{"created":1'
+contains "운영자가 만든 머리 메뉴는 덮지 않고 알린다" "$RUN3" "머리 메뉴가 이미 있어"
+HDR="$(curl -s "$API/api/menus/header")"
+contains "  머리 메뉴는 그대로" "$HDR" '"label":"운영자 메뉴"'
+absent "  그누보드 메뉴가 섞이지 않는다" "$HDR" "공지사항"
 ONLY="$(psql_q "SELECT count(*) FROM board_boards")"
 check "게시판 1개만" "$ONLY" "1"
 NO_POINT="$(psql_q "SELECT to_regclass('point_ledger') IS NULL")"

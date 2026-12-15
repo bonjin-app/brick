@@ -1,11 +1,12 @@
-import { BadRequestException, Inject, Injectable, Logger } from "@nestjs/common";
+import { BadRequestException, Inject, Injectable, Logger, Optional } from "@nestjs/common";
+import type { CacheProvider } from "@brick/core";
 import { sql } from "drizzle-orm";
 import { REGISTER_LEVEL_KEY } from "../users/register-level.js";
 import { USE_REFERRAL_KEY } from "../users/referral.js";
 import { uuidv7 } from "uuidv7";
 import type { BrickDb } from "@brick/database";
-import { DB } from "../../runtime.module.js";
-import { legacyKey } from "./legacy-urls.js";
+import { CACHE, DB } from "../../runtime.module.js";
+import { legacyKey, legacyUrlKey } from "./legacy-urls.js";
 import { ROUTER_PAGES } from "../install/starters.js";
 import { PluginLoaderService } from "../plugins/plugin-loader.service.js";
 import { detectPrefix, parseTables, readRows, type DumpRow, type DumpTable } from "./dump-parser.js";
@@ -75,6 +76,23 @@ export interface AnalyzeResult {
   warnings: string[];
 }
 
+/** 메뉴 둘이 같은가 — 항목의 이름 · 링크 · 하위만 본다(jsonb 가 돌려주는 키 순서와 상관없이) */
+function sameMenu(a: unknown[], b: unknown[]): boolean {
+  const canon = (xs: unknown[]): unknown[] =>
+    xs.map((x) => {
+      const i = (x ?? {}) as { label?: unknown; url?: unknown; children?: unknown };
+      return [String(i.label ?? ""), String(i.url ?? ""), canon(Array.isArray(i.children) ? i.children : [])];
+    });
+  return JSON.stringify(canon(a)) === JSON.stringify(canon(b));
+}
+
+/** 머리 메뉴 항목 — 관리자 메뉴 화면이 저장하는 모양 그대로 (site.controller 의 MenuItem) */
+interface MenuItemOut {
+  label: string;
+  url: string;
+  children?: MenuItemOut[];
+}
+
 export interface RunResult {
   members: { created: number; skipped: number };
   boards: { created: number; skipped: number };
@@ -83,6 +101,8 @@ export interface RunResult {
   comments: { created: number };
   /** 옛 주소 → 새 주소 대응표에 새로 적은 수 (손님 화면이 301 로 잇는다) */
   legacyUrls: number;
+  /** 머리 메뉴로 옮긴 항목 수 (하위 포함) — 머리 메뉴가 비어 있을 때만 옮긴다 */
+  menu: { created: number };
   /** 첨부파일 · 게시판 그룹 · 내용관리(페이지) */
   attachments: { created: number };
   groups: { created: number };
@@ -164,6 +184,8 @@ export class MigrateService {
   constructor(
     @Inject(DB) private readonly db: BrickDb,
     private readonly plugins: PluginLoaderService,
+    /** 손님 화면 캐시 — 옮긴 메뉴 · 페이지가 5분 늦게 보이지 않게 비운다 (CLI 에는 없다) */
+    @Optional() @Inject(CACHE) private readonly cache?: CacheProvider,
   ) {}
 
   /**
@@ -420,15 +442,6 @@ export class MigrateService {
       ["auth", "관리 권한 — 그누보드는 메뉴마다 권한을 주지만 Brick 은 역할(관리자·운영자)로 정합니다"],
       ["config", "기본 설정 — 값의 뜻이 서로 달라 옮기면 틀린 설정이 됩니다 (사업자정보·가입 레벨·추천인 사용만 가져옵니다)"],
       ["mail", "회원 메일 발송 이력 — 지난 발송 기록이고 이어받을 대상이 아닙니다"],
-      /*
-       * 메뉴는 옮기지 않는다.
-       *
-       * 그누보드 메뉴는 옛 사이트의 주소(`/bbs/board.php?bo_table=free`)를 가리키고,
-       * 우리 주소 체계는 다르다. 자동으로 바꾸면 끊긴 링크가 메뉴에 남는데,
-       * 그건 없는 것보다 나쁘다 — 손님이 먼저 누른다.
-       * (게시판·페이지는 이미 옮겨졌으므로 관리자 → 메뉴에서 고르기만 하면 된다)
-       */
-      ["menu", "메뉴 — 옛 주소를 가리켜 그대로 옮기면 끊긴 링크가 됩니다 (관리자 → 메뉴에서 새로 만드세요)"],
       ["visit", "방문 기록 — IP 원문이 들어 있어 옮기지 않는다"],
       ["login", "접속 기록"],
       ["autosave", "자동저장"],
@@ -501,6 +514,7 @@ export class MigrateService {
       posts: { created: 0, skipped: 0 },
       comments: { created: 0 },
       legacyUrls: 0,
+      menu: { created: 0 },
       attachments: { created: 0 },
       groups: { created: 0 },
       contents: { created: 0 },
@@ -592,6 +606,13 @@ export class MigrateService {
       ],
       result,
     );
+    // 메뉴 — 옛 주소를 가리키므로 대응표를 다 채운 뒤에 옮긴다
+    if (tables.has(`${prefix}menu`)) {
+      await this.importMenu(dump, tables, prefix, plan, result, warnings);
+    }
+    // 손님 화면 캐시를 비운다 — 옮긴 메뉴 · 라우팅 페이지 · 옛 주소 이동이 바로 보이게
+    await this.cache?.invalidateTag("pages").catch(() => undefined);
+
     if (result.legacyUrls) {
       warnings.push(
         `옛 주소 ${result.legacyUrls}개를 새 주소로 이었습니다 — 검색엔진 · 외부 링크로 옛 주소(/bbs/board.php?bo_table=…)에 ` +
@@ -1163,6 +1184,133 @@ export class MigrateService {
       loose.set(key, list);
     }
     return { byWrId, take };
+  }
+
+  /**
+   * 메뉴(`g5_menu`) → 머리 메뉴.
+   *
+   * 예전에는 "옛 주소를 가리켜 그대로 옮기면 끊긴 링크가 된다" 며 버렸다. 이제 옛 주소 대응표가 있으니 링크를 새 주소로
+   * 바꿔 옮길 수 있다 — 게시판이 수십 개인 사이트의 메뉴를 손으로 다시 짜지 않아도 된다.
+   *
+   * - 그누보드 메뉴는 `me_code` 두 자리가 1단, 네 자리가 그 아래 2단이다. `me_order` 순서, 쓰지 않는 메뉴(`me_use` 0)는 뺀다
+   * - 링크는 대응표로 바꾼다. 다른 사이트 링크는 그대로, 새 주소를 찾지 못한 옛 사이트 링크는 빼고 알린다(끊긴 링크는
+   *   없는 것보다 나쁘다 — 손님이 먼저 누른다). 하위 메뉴가 있는 항목은 링크 없이(`#`) 남긴다
+   * - **머리 메뉴가 비어 있을 때만** 옮긴다. 운영자 · 스타터가 만든 메뉴를 덮지 않는다
+   */
+  private async importMenu(
+    dump: string,
+    tables: Map<string, DumpTable>,
+    prefix: string,
+    plan: MigratePlan,
+    result: RunResult,
+    warnings: string[],
+  ): Promise<void> {
+    const rows = [...readRows(dump, `${prefix}menu`, tables)]
+      .filter((r) => /^(\d{2}|\d{4})$/.test(String(r.me_code ?? "").trim()) && String(r.me_name ?? "").trim())
+      .sort((a, b) => (Number(a.me_order ?? 0) || 0) - (Number(b.me_order ?? 0) || 0)
+        || String(a.me_code).localeCompare(String(b.me_code)));
+    const used = (r: DumpRow) => String(r.me_use ?? "1").trim() !== "0";
+
+    const dropped: string[] = [];
+    const item = async (r: DumpRow, children: MenuItemOut[]): Promise<MenuItemOut | null> => {
+      const label = String(r.me_name).trim().slice(0, 100);
+      const url = await this.resolveLegacyLink(String(r.me_link ?? ""), plan.oldBaseUrl);
+      if (url) return { label, url, ...(children.length ? { children } : {}) };
+      if (children.length) return { label, url: "#", children };
+      dropped.push(label);
+      return null;
+    };
+
+    const items: MenuItemOut[] = [];
+    for (const top of rows.filter((r) => String(r.me_code).trim().length === 2 && used(r))) {
+      const code = String(top.me_code).trim();
+      const children: MenuItemOut[] = [];
+      for (const sub of rows.filter((r) => String(r.me_code).trim().length === 4 && String(r.me_code).startsWith(code) && used(r))) {
+        const child = await item(sub, []);
+        if (child && children.length < 50) children.push(child);
+      }
+      const made = await item(top, children);
+      if (made && items.length < 50) items.push(made);
+    }
+    if (!items.length) return;
+
+    const { rows: current } = await this.db.execute(sql`SELECT id, items FROM menus WHERE location = 'header' LIMIT 1`);
+    const existing = current[0];
+    const existingItems = Array.isArray(existing?.items) ? (existing.items as unknown[]) : [];
+    // 다시 실행 — 지난번에 옮긴 메뉴 그대로면 아무것도 하지 않는다 (jsonb 는 키 순서를 바꿔 돌려주므로 순서를 맞춰 비교한다)
+    if (existingItems.length && sameMenu(existingItems, items)) return;
+    if (existingItems.length) {
+      warnings.push(
+        `머리 메뉴가 이미 있어 그누보드 메뉴(${items.length}개 항목)를 옮기지 않았습니다 — 운영자가 만든 메뉴를 덮지 않습니다. ` +
+          "그누보드 메뉴로 바꾸려면 관리자 → 메뉴에서 머리 메뉴를 비워 저장한 뒤 다시 실행하세요.",
+      );
+      return;
+    }
+    if (existing) {
+      await this.db.execute(sql`UPDATE menus SET items = ${JSON.stringify(items)}::jsonb, updated_at = now() WHERE id = ${String(existing.id)}::uuid`);
+    } else {
+      await this.db.execute(sql`INSERT INTO menus (id, location, items) VALUES (${uuidv7()}, 'header', ${JSON.stringify(items)}::jsonb)`);
+    }
+    result.menu.created = items.reduce((n, i) => n + 1 + (i.children?.length ?? 0), 0);
+    if (dropped.length) {
+      warnings.push(
+        `메뉴 ${dropped.join(", ")} 은 새 주소를 찾지 못해 옮기지 않았습니다(옮기지 않은 게시판 · 옛 사이트에만 있던 화면) — ` +
+          "관리자 → 메뉴에서 직접 넣으세요.",
+      );
+    }
+  }
+
+  /**
+   * 옛 사이트 링크 → 새 주소. 대응표에 없으면 null.
+   *
+   * 그누보드 메뉴 링크는 보통 절대주소(`https://old.example.com/bbs/board.php?bo_table=free`)다. 옛 사이트 주소를 모르면
+   * 도메인으로는 가를 수 없으므로 먼저 대응표에서 찾고, 못 찾았을 때 옛 사이트 도메인이 아니면 다른 사이트 링크로 그대로 둔다.
+   * 디렉터리 링크(`/shop/`)는 그 안의 `index.php` 로도 찾는다.
+   */
+  private async resolveLegacyLink(link: string, oldBaseUrl?: string): Promise<string | null> {
+    const raw = link.trim();
+    if (!raw || raw === "#") return null;
+    // 내보내는 것은 대응표의 새 주소이거나 http(s) 절대주소뿐이다 — `javascript:` · `mailto:` 는 어느 쪽도 되지 못해 빠진다
+    const absolute = /^https?:\/\//i.test(raw);
+    let url: URL;
+    try {
+      url = new URL(raw, "http://legacy.invalid/");
+    } catch {
+      return null;
+    }
+    let oldHost = "";
+    let oldPath = "";
+    try {
+      if (oldBaseUrl) {
+        const base = new URL(oldBaseUrl);
+        oldHost = base.host.replace(/^www\./i, "").toLowerCase();
+        oldPath = base.pathname.replace(/\/+$/, "");
+      }
+    } catch { /* 옛 주소가 이상하면 도메인으로 가르지 않는다 */ }
+    const host = url.host.replace(/^www\./i, "").toLowerCase();
+    /*
+     * 다른 사이트 링크를 옛 사이트로 착각하면 안 된다 — `https://blog.example.net/` 의 뿌리를 옛 첫 화면(`/`)으로 바꾸면
+     * 메뉴의 블로그 링크가 우리 첫 화면이 된다. 옛 사이트 주소를 알면 도메인으로 가르고, 모르면 그누보드에만 있는
+     * `.php` 주소만 대응표에서 찾는다(짧은 주소 · 디렉터리는 어느 사이트에나 있는 모양이다).
+     */
+    if (absolute && oldHost && host !== oldHost) return raw.slice(0, 500);
+    const ours = !absolute || Boolean(oldHost);
+    let path = url.pathname;
+    if (oldPath && path.toLowerCase().startsWith(`${oldPath.toLowerCase()}/`)) path = path.slice(oldPath.length);
+    const query = Object.fromEntries(url.searchParams);
+    const trimmed = path.replace(/^\/+|\/+$/g, "");
+    const php = /\.php$/i.test(trimmed);
+    const keys = [
+      ours || php ? legacyUrlKey(trimmed, query) : null,
+      ours && !php ? legacyKey.path(trimmed ? `${trimmed}/index.php` : "index.php") : null,
+    ].filter((k): k is string => Boolean(k));
+    for (const key of keys) {
+      const { rows } = await this.db.execute(sql`SELECT target FROM legacy_urls WHERE source = ${key} LIMIT 1`);
+      if (rows[0]) return String(rows[0].target);
+    }
+    // 옛 사이트 도메인인데 새 주소가 없으면 끊긴 링크다. 옛 사이트 주소를 모르면 다른 사이트 링크로 그대로 둔다
+    if (absolute && !oldHost) return raw.slice(0, 500);
+    return null;
   }
 
   /**

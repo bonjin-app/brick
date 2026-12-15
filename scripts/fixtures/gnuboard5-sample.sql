@@ -240,11 +240,24 @@ CREATE TABLE `g5_menu` (
   `me_code` varchar(255) NOT NULL DEFAULT '',
   `me_name` varchar(255) NOT NULL DEFAULT '',
   `me_link` varchar(255) NOT NULL DEFAULT '',
+  `me_target` varchar(255) NOT NULL DEFAULT '',
+  `me_order` int(11) NOT NULL DEFAULT '0',
+  `me_use` tinyint(4) NOT NULL DEFAULT '0',
   PRIMARY KEY (`me_id`)
 ) ENGINE=MyISAM DEFAULT CHARSET=utf8;
 
 INSERT INTO `g5_menu` VALUES
-(1,'10','커뮤니티','/bbs/board.php?bo_table=free');
+(1,'10','커뮤니티','','self',1,1),
+(2,'1010','자유게시판','https://old.example.com/bbs/board.php?bo_table=free','self',1,1),
+(3,'1020','공지사항','/bbs/board.php?bo_table=notice','self',2,1),
+(4,'1030','숨긴 하위','/bbs/board.php?bo_table=free','self',3,0),
+(5,'20','회사소개','https://www.old.example.com/bbs/content.php?co_id=company','self',9,1),
+(6,'30','블로그','https://blog.example.net/','blank',3,1),
+(7,'40','옛 이벤트','https://old.example.com/event/old.php','self',4,1),
+(8,'50','쇼핑몰','https://old.example.com/shop/','self',5,1),
+(9,'60','숨긴 메뉴','/bbs/board.php?bo_table=free','self',6,0),
+(10,'70','스크립트','javascript:alert(1)','self',7,1),
+(11,'05','처음으로','https://old.example.com/','self',0,1);
 
 CREATE TABLE `g5_board` (
   `bo_table` varchar(20) NOT NULL DEFAULT '',
