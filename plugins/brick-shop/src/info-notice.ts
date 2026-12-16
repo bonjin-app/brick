@@ -497,6 +497,23 @@ export function infoNoticeRows(raw: unknown): Array<[string, string]> {
   return out;
 }
 
+/** "상세 설명을 보라" 는 자리 표시 — 값이 아니므로 다른 곳(네이버쇼핑 EP)에 옮겨 적지 않는다 */
+const PLACEHOLDER = /^(상품\s*)?(상세\s*(설명|페이지)?|상품\s*페이지)\s*(참조|참고)$/;
+
+/**
+ * 고시에서 한 항목의 값 — 이름 후보를 앞에서부터 찾는다. 자리 표시("상품 상세설명 참조")와 빈 값은 없는 것으로.
+ * 네이버쇼핑 EP 의 제조사 · 원산지가 이것을 쓴다 — 운영자가 같은 것을 두 번 적지 않게.
+ */
+export function infoNoticeValue(raw: unknown, labels: readonly string[]): string {
+  const rows = infoNoticeRows(raw);
+  for (const want of labels) {
+    const hit = rows.find(([l]) => l === want);
+    const v = hit?.[1].trim() ?? "";
+    if (v && !PLACEHOLDER.test(v)) return v;
+  }
+  return "";
+}
+
 /** 관리 화면의 글 칸 — 한 줄에 "항목: 내용" */
 export function formatInfoNotice(raw: unknown): string {
   return infoNoticeRows(raw).map(([l, v]) => `${l}: ${v}`).join("\n");

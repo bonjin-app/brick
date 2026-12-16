@@ -1468,9 +1468,9 @@ mkprod() { # slug 이름 가격 추가JSON
   printf '{"slug":"%s","name":"%s","price":%s,"status":"selling","image_url":"/uploads/%s.jpg"%s}' "$1" "$2" "$3" "$1" "$4" > "$TMP/ep-$1.json"
   curl -s -b "$CK" -X POST "$SHOP/admin/products" -H 'content-type: application/json' --data-binary "@$TMP/ep-$1.json" | jq_get "['id']"
 }
-EPA="$(mkprod ep-pot '스텐\t냄비' 40000 ",\"category_id\":\"$EPC3\"")"
+EPA="$(mkprod ep-pot '스텐\t냄비' 40000 ",\"category_id\":\"$EPC3\",\"info_type\":\"kitchenware\",\"info_text\":\"제조자: 달빛키친\\n제조국: 대한민국\"")"
 EPB="$(mkprod ep-free '무료배송 수저' 9000 ',"free_shipping":true')"
-EPN="$(mkprod ep-cheap '행주' 5000 '')"
+EPN="$(mkprod ep-cheap '행주' 5000 ',"info_type":"etc"')"
 mkprod ep-adult '성인 상품' 30000 ',"adult_only":true' >/dev/null
 mkprod ep-out '재고 없음' 8000 ',"stock":0' >/dev/null
 mkprod ep-opt '옵션 다 품절' 8000 ',"options_text":"빨강|0|0\n파랑|0|0"' >/dev/null
@@ -1480,7 +1480,7 @@ curl -s -b "$CK" -X POST "$SHOP/admin/products" -H 'content-type: application/js
 psql_q "UPDATE shop_products SET status = 'hidden' WHERE slug = 'ep-hidden'" >/dev/null
 EPF="$(curl -s "$SHOP/ep/naver")"
 check "탭으로 나눈 글 (text/plain)" "$(curl -s -o /dev/null -w '%{content_type}' "$SHOP/ep/naver")" "text/plain; charset=utf-8"
-check "첫 줄은 칸 이름 (필수 칸이 영카트와 같은 이름)" "$(head -1 <<< "$EPF" | tr '\t' ',')" "id,title,price_pc,link,image_link,category_name1,category_name2,category_name3,category_name4,point,review_count,shipping"
+check "첫 줄은 칸 이름 (필수 칸이 영카트와 같은 이름)" "$(head -1 <<< "$EPF" | tr '\t' ',')" "id,title,price_pc,link,image_link,category_name1,category_name2,category_name3,category_name4,point,review_count,shipping,maker,origin"
 # 한 줄을 칸 이름으로 읽는다 — 칸 수가 머리와 다르면 그 줄은 네이버가 버린다
 ep_row() { /usr/bin/python3 -c "
 import sys
@@ -1496,6 +1496,9 @@ check "주소는 절대 주소 (네이버는 사이트 안 경로를 열 수 없
 check "분류는 큰 분류부터 세 단계" "$(ep_row "$EPF" "$EPA" "'/'.join([r['category_name1'],r['category_name2'],r['category_name3'],r['category_name4']])")" "생활/주방/냄비/"
 check "분류 없는 상품도 category_name1 은 채운다 (필수)" "$(ep_row "$EPF" "$EPN" "r['category_name1']!=''")" "True"
 # 배송비 — 주문서와 같은 규칙: 무료배송 상품 0, 기준(50,000) 이상 0, 아니면 기본 배송비
+# 제조사 · 원산지 — 운영자가 상품정보 제공고시에 이미 적은 것을 쓴다 (두 번 적지 않게)
+check "제조사 · 원산지는 고시의 제조자 · 제조국에서" "$(ep_row "$EPF" "$EPA" "r['maker']+'|'+r['origin']")" "달빛키친|대한민국"
+check "  '상품 상세설명 참조' 는 값이 아니라 비운다 (품목만 고르고 적지 않은 상품)" "$(ep_row "$EPF" "$EPN" "r['maker']+'|'+r['origin']+'|'")" "||"
 check "무료배송 상품은 0" "$(ep_row "$EPF" "$EPB" "r['shipping']")" "0"
 check "기본 배송비" "$(ep_row "$EPF" "$EPN" "r['shipping']")" "3000"
 CNT_IDS="$(/usr/bin/python3 -c "
@@ -1504,7 +1507,7 @@ check "팔 수 없는 상품은 싣지 않는다 (성인·재고 0·옵션 전�
 # 요약 EP — 바뀐 것만, class(I/U/D)·update_time 을 붙여
 psql_q "UPDATE shop_products SET created_at = now() - interval '3 days' WHERE slug = 'ep-free'" >/dev/null
 EPS="$(curl -s "$SHOP/ep/naver/summary")"
-check "요약 EP 의 칸 이름" "$(head -1 <<< "$EPS" | tr '\t' ',')" "id,title,price_pc,link,image_link,category_name1,category_name2,category_name3,category_name4,point,shipping,class,update_time"
+check "요약 EP 의 칸 이름" "$(head -1 <<< "$EPS" | tr '\t' ',')" "id,title,price_pc,link,image_link,category_name1,category_name2,category_name3,category_name4,point,shipping,maker,origin,class,update_time"
 check "새 상품은 I" "$(ep_row "$EPS" "$EPA" "r['class']")" "I"
 check "전부터 있던 상품은 U" "$(ep_row "$EPS" "$EPB" "r['class']")" "U"
 check "update_time 은 '연-월-일 시:분:초'" "$(ep_row "$EPS" "$EPA" "__import__('re').fullmatch(r'\d{4}-\d\d-\d\d \d\d:\d\d:\d\d', r['update_time']) is not None")" "True"

@@ -17,22 +17,30 @@
  *   - **성인 상품은 싣지 않는다.** 사이트에서는 본인인증 전에 사진·이름을 가리는데, EP 는 로그인 없이 읽히는 파일이다.
  *   - **주소는 절대 주소.** 사진이 `/uploads/…` 처럼 사이트 안 경로로 저장돼 있어도 네이버는 그것을 열 수 없다.
  *
- * 하지 않는 것: 상품별 브랜드·제조사·원산지(상품에 그 칸이 아직 없다 — 권장 칸이라 비워도 수집된다),
+ * 제조사(`maker`) · 원산지(`origin`)는 상품정보 제공고시에서 가져온다 — 운영자가 이미 법정 항목으로 적었다
+ * (제조자 · 생산자 / 제조국 · 원산지). "상품 상세설명 참조" 같은 자리 표시는 값이 아니므로 비운다.
+ *
+ * 하지 않는 것: 브랜드(고시에 그 항목이 없다 — 권장 칸이라 비워도 수집된다),
  * 모바일 가격·쿠폰·카드 할인(가격은 상품의 판매가 하나다), 네이버 분류 번호 매칭.
  */
 import { sql } from "drizzle-orm";
 import { toAbsoluteUrl } from "@brick/plugin-sdk";
 import type { Db, ShopSettings } from "./types.js";
+import { infoNoticeValue } from "./info-notice.js";
+
+/** 고시의 어느 항목을 EP 칸으로 — 품목마다 이름이 다르다(공산품은 제조자 · 제조국, 농수산물은 생산자 · 원산지) */
+const MAKER_LABELS = ["제조자", "생산자", "제조판매업자", "제작자 또는 공급자"] as const;
+const ORIGIN_LABELS = ["제조국", "원산지", "제조국 또는 원산지"] as const;
 
 export const EP_FULL_COLUMNS = [
   "id", "title", "price_pc", "link", "image_link",
   "category_name1", "category_name2", "category_name3", "category_name4",
-  "point", "review_count", "shipping",
+  "point", "review_count", "shipping", "maker", "origin",
 ] as const;
 export const EP_SUMMARY_COLUMNS = [
   "id", "title", "price_pc", "link", "image_link",
   "category_name1", "category_name2", "category_name3", "category_name4",
-  "point", "shipping", "class", "update_time",
+  "point", "shipping", "maker", "origin", "class", "update_time",
 ] as const;
 
 /** 칸 하나 — 탭·줄바꿈은 칸과 줄을 가르는 글자라 공백으로, 앞뒤 공백은 지운다 */
@@ -62,6 +70,8 @@ interface EpRow {
   sellable: boolean;
   is_new: boolean;
   updated: string;
+  maker: string;
+  origin: string;
 }
 
 /**
@@ -91,7 +101,7 @@ const CATEGORY_PATH = sql`
 async function loadRows(db: Db, where: ReturnType<typeof sql>, since: Date | null): Promise<EpRow[]> {
   const { rows } = await db.execute(sql`
     SELECT p.id::text AS id, p.slug, p.name, p.price, coalesce(nullif(p.image_url, ''), p.thumb_url) AS image_url,
-           p.free_shipping, p.review_count,
+           p.free_shipping, p.review_count, p.info_notice,
            (${CATEGORY_PATH}) AS cats,
            ${SELLABLE} AS sellable,
            ${since ? sql`p.created_at >= ${since}` : sql`false`} AS is_new,
@@ -108,6 +118,8 @@ async function loadRows(db: Db, where: ReturnType<typeof sql>, since: Date | nul
       free_shipping: Boolean(r.free_shipping), review_count: Number(r.review_count ?? 0),
       cat1: cats[0] ?? null, cat2: cats[1] ?? null, cat3: cats[2] ?? null, cat4: cats[3] ?? null,
       sellable: Boolean(r.sellable), is_new: Boolean(r.is_new), updated: String(r.updated),
+      maker: infoNoticeValue(r.info_notice, MAKER_LABELS),
+      origin: infoNoticeValue(r.info_notice, ORIGIN_LABELS),
     };
   });
 }
@@ -135,6 +147,8 @@ async function cells(row: EpRow, c: EpContext): Promise<Record<string, string | 
     point: c.previewEarn ? Math.max(0, Math.floor(await c.previewEarn(row.price))) : "",
     review_count: row.review_count,
     shipping: epShipping(row.price, row.free_shipping, c.settings),
+    maker: row.maker,
+    origin: row.origin,
   };
 }
 
@@ -182,7 +196,7 @@ export async function naverSummaryEp(c: EpContext, since: Date): Promise<string>
       id: String(r.id), title: String(r.name), price_pc: Number(r.price),
       link: toAbsoluteUrl(`/shop/${encodeURIComponent(String(r.slug))}`, c.siteUrl),
       image_link: "", category_name1: "", category_name2: "", category_name3: "", category_name4: "",
-      point: "", shipping: "", class: "D", update_time: String(r.updated),
+      point: "", shipping: "", maker: "", origin: "", class: "D", update_time: String(r.updated),
     });
   }
   return tsv(EP_SUMMARY_COLUMNS, lines);
