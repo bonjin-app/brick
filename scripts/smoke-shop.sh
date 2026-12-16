@@ -838,6 +838,83 @@ contains "사진 후기만 문구" "$DETAIL_HTML" '사진 후기만'
 DASH2="$(curl -s -b "$CK" "$API/api/admin/dashboard")"
 contains "답변 안 한 후기가 할 일에 잡힌다" "$DASH2" "답변 "
 
+echo "── 후기 · 문의 모아보기 (영카트 itemuselist · itemqalist)"
+# 상품 상세 안에서만 보이던 후기 · 문의를 한 화면에. 손님 화면은 캐시되므로 DB 를 고친 뒤에는 nonce 를 붙인다
+page_html() { # 경로 [쿠키]
+  if [[ -n "${2:-}" ]]; then curl -s -b "$2" "$API/api/render/page?path=$1&_=$RANDOM$RANDOM"
+  else curl -s "$API/api/render/page?path=$1&_=$RANDOM$RANDOM"; fi \
+    | python3 -c "import sys,json;print(json.load(sys.stdin).get('html',''))"
+}
+first_of() { # html 낱말A 낱말B → 먼저 나오는 쪽
+  python3 -c "
+import sys
+h=sys.stdin.read(); a=h.find(sys.argv[1]); b=h.find(sys.argv[2])
+print('none' if a<0 or b<0 else ('A' if a<b else 'B'))" "$1" "$2"
+}
+RB="$(page_html 'shop/reviews')"
+contains "후기 모아보기가 열린다" "$RB" 'id="brick-review-board"'
+contains "여러 후기가 한 화면에" "$RB" '실물 사진 올립니다'
+contains "후기마다 상품으로 가는 링크" "$RB" 'href="/shop/opt-item"'
+contains "구매 확인 배지" "$RB" 'class="brick-verified"'
+contains "후기 사진" "$RB" '/uploads/a.jpg'
+absent "후기 본문은 이스케이프된다 (저장형 XSS)" "$RB" '<script>alert(1)</script>'
+contains "  이스케이프된 채로 보인다" "$RB" '&lt;script&gt;alert(1)'
+check "기본은 최신순" "$(echo "$RB" | first_of '같은 별점 최신' '실물 사진 올립니다')" "A"
+check "별점 낮은순" "$(page_html 'shop/reviews&sort=low' | first_of '기대와 달랐습니다' '실물 사진 올립니다')" "A"
+check "별점 높은순" "$(page_html 'shop/reviews&sort=high' | first_of '기대와 달랐습니다' '실물 사진 올립니다')" "B"
+RBP="$(page_html 'shop/reviews&photo=1')"
+contains "사진 후기만" "$RBP" '실물 사진 올립니다'
+absent "  사진 없는 후기는 빠진다" "$RBP" '기대와 달랐습니다'
+contains "  사진 후기 수를 알려 준다" "$RB" '사진 후기 2'
+RBQ="$(page_html 'shop/reviews&q=%EA%B8%B0%EB%8C%80')"
+contains "후기 내용으로 찾는다" "$RBQ" '기대와 달랐습니다'
+absent "  찾지 않은 후기는 빠진다" "$RBQ" '실물 사진 올립니다'
+contains "  검색어가 칸에 남는다" "$RBQ" 'value="기대"'
+psql_q "UPDATE shop_reviews SET is_visible = false WHERE author_name = '불만고객'" >/dev/null
+absent "숨긴 후기는 모아보기에도 없다" "$(page_html 'shop/reviews')" '기대와 달랐습니다'
+psql_q "UPDATE shop_reviews SET is_visible = true WHERE author_name = '불만고객'" >/dev/null
+# 목록에 없는 상품(판매 중지)과 성인 상품의 후기는 모아보기로 드러나지 않는다
+printf '{"slug":"rb-stopped","name":"판매중지 상품","price":1000,"status":"draft"}' > "$TMP/rb1.json"
+RBS="$(curl -s -b "$CK" -X POST "$SHOP/admin/products" -H 'content-type: application/json' --data-binary "@$TMP/rb1.json" | jq_get "['id']")"
+printf '{"slug":"rb-adult","name":"성인 모아보기 상품","price":1000,"status":"selling","adult_only":true}' > "$TMP/rb2.json"
+RBA="$(curl -s -b "$CK" -X POST "$SHOP/admin/products" -H 'content-type: application/json' --data-binary "@$TMP/rb2.json" | jq_get "['id']")"
+psql_q "INSERT INTO shop_reviews (id, product_id, author_name, rating, content)
+        VALUES (gen_random_uuid(), '$RBS', '가', 4, '판매중지상품후기'), (gen_random_uuid(), '$RBA', '나', 4, '성인상품후기')" >/dev/null
+psql_q "INSERT INTO shop_inquiries (id, product_id, author_name, title, content)
+        VALUES (gen_random_uuid(), '$RBS', '가', '판매중지상품문의', '내용'), (gen_random_uuid(), '$RBA', '나', '성인상품문의', '내용')" >/dev/null
+RB2="$(page_html 'shop/reviews')"
+absent "판매하지 않는 상품의 후기는 없다" "$RB2" '판매중지상품후기'
+absent "성인 상품의 후기는 없다" "$RB2" '성인상품후기'
+
+QB="$(page_html 'shop/qna')"
+contains "문의 모아보기가 열린다" "$QB" 'id="brick-qna-board"'
+contains "공개 문의의 제목" "$QB" '배송 기간 문의'
+contains "  답변이 함께 있다" "$QB" '2~3일'
+contains "  답변 상태 표시" "$QB" 'brick-rb-status is-done'
+contains "비밀 문의는 자리만 보인다" "$QB" '비밀 문의입니다.'
+absent "  비밀 문의의 내용은 싣지 않는다 (개인정보)" "$QB" '010-9999-8888'
+absent "  비밀 문의의 제목도 싣지 않는다" "$QB" '주소 변경'
+absent "판매하지 않는 상품의 문의는 없다" "$QB" '판매중지상품문의'
+absent "성인 상품의 문의는 없다" "$QB" '성인상품문의'
+# 제목을 가려도 그 낱말로 찾아 한 줄이 나오면 "누군가 그 말을 썼다" 가 샌다
+QBQ="$(page_html 'shop/qna&q=010-9999')"
+absent "비밀 문의의 내용으로는 찾아지지 않는다" "$QBQ" '비밀 문의입니다.'
+contains "  빈 결과 안내" "$QBQ" '조건에 맞는 글이 없습니다'
+QBB="$(page_html 'shop/qna' "$BCK")"
+contains "작성자는 자기 비밀 문의를 본다" "$QBB" '010-9999-8888'
+contains "  제목도" "$QBB" '주소 변경'
+contains "작성자는 자기 비밀 문의를 찾는다" "$(page_html 'shop/qna&q=010-9999' "$BCK")" '주소 변경'
+absent "다른 회원은 남의 비밀 문의를 못 본다" "$(page_html 'shop/qna' "$CCK")" '010-9999-8888'
+contains "관리자는 비밀 문의를 본다" "$(page_html 'shop/qna' "$CK")" '010-9999-8888'
+QBA="$(page_html 'shop/qna&status=answered')"
+contains "답변완료만" "$QBA" '배송 기간 문의'
+absent "  답을 기다리는 문의는 빠진다" "$QBA" '비밀 문의입니다.'
+absent "답변대기만 — 답한 문의는 빠진다" "$(page_html 'shop/qna&status=open')" '배송 기간 문의'
+contains "로그인하면 '내 문의' 가 있다" "$QBB" 'mine=1'
+absent "  손님에게는 없다" "$QB" 'mine=1'
+absent "내 문의 — 남의 문의는 빠진다" "$(page_html 'shop/qna&mine=1' "$CCK")" '배송 기간 문의'
+contains "내 문의 — 내 것은 있다" "$(page_html 'shop/qna&mine=1' "$BCK")" '배송 기간 문의'
+
 echo "── 모바일 하단 구매 바 (내려 읽는 동안 살 수 있어야 한다)"
 contains "하단 바가 있다" "$DETAIL_HTML" 'class="brick-buybar"'
 contains "하단 바에 가격이 있다" "$DETAIL_HTML" 'class="brick-buybar-info"'

@@ -1,4 +1,5 @@
 import { registerCouponZone } from "./coupon-zone.js";
+import { registerReviewBoard } from "./review-board.js";
 import { definePlugin, isUniqueViolation, isValidBusinessNo, maskEmail, rawResponse, searchExcerpt, siteToday, isCalendarDate, siteDayStart, siteDayEnd } from "@brick/plugin-sdk";
 import { sql } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
@@ -3263,7 +3264,8 @@ export default definePlugin(async (ctx) => {
   });
 
   const { zoneBlock } = registerCouponZone(ctx, db, pointsPort);
-  registerStorefrontBlocks(ctx, db, settings, { zoneBlock });
+  const { reviewsBlock, qnaBlock } = registerReviewBoard(ctx, db);
+  registerStorefrontBlocks(ctx, db, settings, { zoneBlock, reviewsBlock, qnaBlock });
 
   /**
    * 헤더에 장바구니. 담기는 상품 상세에서 되지만 **담은 다음에 갈 곳이

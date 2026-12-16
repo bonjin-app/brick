@@ -31,7 +31,11 @@ export function registerStorefrontBlocks(
   ctx: PluginContext,
   db: Db,
   settings: () => Promise<ShopSettings>,
-  extra: { zoneBlock?: Parameters<PluginContext["registerBlock"]>[0] } = {},
+  extra: {
+    zoneBlock?: Parameters<PluginContext["registerBlock"]>[0];
+    reviewsBlock?: Parameters<PluginContext["registerBlock"]>[0];
+    qnaBlock?: Parameters<PluginContext["registerBlock"]>[0];
+  } = {},
 ): void {
   bindI18n(ctx);
 
@@ -698,6 +702,9 @@ ${buyScript(`${shopBase}/cart`)}${DETAIL_EXTRAS_SCRIPT()}${GALLERY_SCRIPT}${rest
       if (seg[0] === "coupon-zone" && extra.zoneBlock) {
         return extra.zoneBlock.render({}, blockCtx);
       }
+      // 후기 · 문의 모아보기 — 같은 사정(스타터의 shop 페이지가 상품 slug 로 읽는다)
+      if (seg[0] === "reviews" && extra.reviewsBlock) return extra.reviewsBlock.render({}, blockCtx);
+      if (seg[0] === "qna" && extra.qnaBlock) return extra.qnaBlock.render({}, blockCtx);
       if (seg[0] === "coupons") {
         blockCtx.setSeo?.({ title: t("coupons.title") });
         return couponsBlock.render({}, blockCtx);
@@ -1415,7 +1422,7 @@ function bandLabel(b: PriceBand): string {
  * 코드를 공유하지 않는 이유: 플러그인끼리 의존하면 하나를 끄면 다른 하나가 깨진다.
  * 클래스 계약만 공유하고(테마가 모양을 갖는다) 구현은 각자 둔다.
  */
-function renderPager(current: number, totalPages: number, link: (n: number) => string): string {
+export function renderPager(current: number, totalPages: number, link: (n: number) => string): string {
   const window = 5;
   const start = Math.max(1, current - Math.floor(window / 2));
   const end = Math.min(totalPages, start + window - 1);

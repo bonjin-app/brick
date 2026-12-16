@@ -1225,5 +1225,22 @@
   "0 이면 무료로 받습니다. 정하면 그만큼 포인트를 내고 받습니다.": "0 means free. Otherwise members spend this many points to get it.",
   "쿠폰존 수량": "Coupon zone quantity",
   "이만큼 나가면 더 받을 수 없습니다. 비우면 무제한. 발급 API 로 준 것도 함께 셉니다.": "No more can be collected once this many are out. Leave empty for unlimited. Coupons issued by an admin count too.",
-  "지급됨": "Issued"
+  "지급됨": "Issued",
+  "rb.reviewsTitle": "Reviews",
+  "rb.qnaTitle": "Product Q&A",
+  "rb.all": "All",
+  "rb.photoOnly": "With photos {n}",
+  "rb.searchReviews": "Product or review text",
+  "rb.searchQna": "Product, title or question",
+  "rb.search": "Search",
+  "rb.ratingAria": "{n} out of 5 stars",
+  "rb.sellerReply": "Seller reply",
+  "rb.emptyReviews": "No reviews yet.",
+  "rb.emptyQna": "No questions yet.",
+  "rb.emptyFiltered": "Nothing matches these filters.",
+  "rb.answered": "Answered",
+  "rb.waiting": "Waiting",
+  "rb.mine": "My questions",
+  "rb.secret": "This question is private.",
+  "rb.qnaLead": "Ask about a product from the Q&A tab on its page. Click a title to see the question and the answer."
 }

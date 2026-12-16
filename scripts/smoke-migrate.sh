@@ -580,7 +580,11 @@ contains "이어진 새 글 주소가 실제로 열린다" "$(legacy "board/free
 contains "이어진 새 게시판 주소도" "$(legacy 'board/free')" '"status":200'
 contains "이어진 새 상품 주소도" "$(legacy "shop/$ITEM_SLUG")" '"status":200'
 contains "영카트 쿠폰존 주소 → 새 쿠폰존" "$(legacy 'shop/couponzone.php')" '"location":"/shop/coupon-zone"'
+contains "영카트 사용후기 모아보기 → 새 후기 모아보기" "$(legacy 'shop/itemuselist.php')" '"location":"/shop/reviews"'
+contains "영카트 상품문의 모아보기 → 새 문의 모아보기" "$(legacy 'shop/itemqalist.php')" '"location":"/shop/qna"'
 contains "  이어진 쿠폰존이 실제로 열린다 (옮겨 만든 shop 페이지가 상품 slug 로 집지 않는다)" "$(legacy 'shop/coupon-zone')" 'id=\"brick-zone\"'
+contains "  이어진 후기 모아보기가 실제로 열린다 (shop 페이지가 상품 slug 로 집지 않는다)" "$(legacy 'shop/reviews')" 'id=\"brick-review-board\"'
+contains "  이어진 문의 모아보기가 실제로 열린다" "$(legacy 'shop/qna')" 'id=\"brick-qna-board\"'
 # 그누보드 5.4 의 "글 제목 주소"(cf_bbs_rewrite 2) — 주소에 글 번호가 없다 (wr_seo_title · co_seo_title)
 IMG_ID="$(psql_q "SELECT id FROM board_posts WHERE title = '이미지가 있는 글'")"
 contains "제목 주소 /free/비회원이-쓴-글 → 그 글" "$(legacy 'free/%EB%B9%84%ED%9A%8C%EC%9B%90%EC%9D%B4-%EC%93%B4-%EA%B8%80')" "\"location\":\"/board/free/$GUEST_ID\""

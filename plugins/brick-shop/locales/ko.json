@@ -585,5 +585,22 @@
   "zone.soldOut": "모두 나감",
   "zone.gradeLocked": "등급 전용",
   "zone.confirmPoint": "{point}P 를 내고 이 쿠폰을 받을까요? 받은 뒤에는 포인트를 돌려받을 수 없습니다.",
-  "zone.fail": "쿠폰을 받지 못했습니다. 다시 시도해 주세요."
+  "zone.fail": "쿠폰을 받지 못했습니다. 다시 시도해 주세요.",
+  "rb.reviewsTitle": "상품 후기",
+  "rb.qnaTitle": "상품 문의",
+  "rb.all": "전체",
+  "rb.photoOnly": "사진 후기 {n}",
+  "rb.searchReviews": "상품명 · 후기 내용",
+  "rb.searchQna": "상품명 · 문의 제목 · 내용",
+  "rb.search": "검색",
+  "rb.ratingAria": "별점 {n}점",
+  "rb.sellerReply": "판매자 답변",
+  "rb.emptyReviews": "아직 등록된 후기가 없습니다.",
+  "rb.emptyQna": "아직 등록된 문의가 없습니다.",
+  "rb.emptyFiltered": "조건에 맞는 글이 없습니다.",
+  "rb.answered": "답변완료",
+  "rb.waiting": "답변대기",
+  "rb.mine": "내 문의",
+  "rb.secret": "비밀 문의입니다.",
+  "rb.qnaLead": "상품에 대한 문의는 각 상품 화면의 '상품 문의' 에서 남길 수 있습니다. 제목을 누르면 내용과 답변이 펼쳐집니다."
 }

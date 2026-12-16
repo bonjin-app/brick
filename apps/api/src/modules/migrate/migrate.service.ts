@@ -2130,6 +2130,9 @@ export class MigrateService {
       await this.saveLegacyUrls([
         [legacyKey.path("shop/index.php"), "/shop", null],
         [legacyKey.path("shop/couponzone.php"), "/shop/coupon-zone", null],
+        // 영카트 머리 메뉴의 "사용후기" · "상품문의" 모아보기
+        [legacyKey.path("shop/itemuselist.php"), "/shop/reviews", null],
+        [legacyKey.path("shop/itemqalist.php"), "/shop/qna", null],
       ], result);
     }
 
