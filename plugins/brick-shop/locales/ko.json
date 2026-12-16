@@ -607,5 +607,9 @@
   "coupons.forProduct": "{name} 상품에만",
   "coupons.forCategory": "{name} 분류에만",
   "err.couponProductOnly": "{name} 상품에만 쓸 수 있는 쿠폰입니다.",
-  "err.couponCategoryOnly": "{name} 분류 상품에만 쓸 수 있는 쿠폰입니다."
+  "err.couponCategoryOnly": "{name} 분류 상품에만 쓸 수 있는 쿠폰입니다.",
+  "detail.perQty": " ({n}개마다)",
+  "guide.ownFee": "이 상품은 배송비 {fee}를 따로 받습니다.",
+  "guide.ownPerQty": "{n}개마다 한 번씩 받습니다.",
+  "guide.ownFreeOver": "이 상품을 {over} 이상 구매하시면 배송비가 없습니다."
 }

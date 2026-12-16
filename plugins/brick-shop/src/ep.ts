@@ -23,6 +23,7 @@
  * 하지 않는 것: 브랜드(고시에 그 항목이 없다 — 권장 칸이라 비워도 수집된다),
  * 모바일 가격·쿠폰·카드 할인(가격은 상품의 판매가 하나다), 네이버 분류 번호 매칭.
  */
+import { productShipping, singleItemShipping, type ProductShipping } from "./shipping.js";
 import { sql } from "drizzle-orm";
 import { toAbsoluteUrl } from "@brick/plugin-sdk";
 import type { Db, ShopSettings } from "./types.js";
@@ -48,12 +49,6 @@ export function epCell(v: unknown): string {
   return String(v ?? "").replace(/[\t\r\n]+/g, " ").replace(/\s{2,}/g, " ").trim();
 }
 
-/** 상품 하나의 배송비 — 무료배송 상품이거나 판매가가 무료배송 기준 이상이면 0 (주문서의 계산과 같은 규칙, 수량 1개) */
-export function epShipping(price: number, freeShipping: boolean, s: Pick<ShopSettings, "shippingFee" | "freeShippingOver">): number {
-  if (freeShipping) return 0;
-  if (s.freeShippingOver > 0 && price >= s.freeShippingOver) return 0;
-  return Math.max(0, Math.floor(s.shippingFee));
-}
 
 interface EpRow {
   id: string;
@@ -61,7 +56,7 @@ interface EpRow {
   name: string;
   price: number;
   image_url: string | null;
-  free_shipping: boolean;
+  shipping: ProductShipping;
   review_count: number;
   cat1: string | null;
   cat2: string | null;
@@ -101,7 +96,7 @@ const CATEGORY_PATH = sql`
 async function loadRows(db: Db, where: ReturnType<typeof sql>, since: Date | null): Promise<EpRow[]> {
   const { rows } = await db.execute(sql`
     SELECT p.id::text AS id, p.slug, p.name, p.price, coalesce(nullif(p.image_url, ''), p.thumb_url) AS image_url,
-           p.free_shipping, p.review_count, p.info_notice,
+           p.free_shipping, p.shipping_fee, p.shipping_free_over, p.shipping_per_qty, p.review_count, p.info_notice,
            (${CATEGORY_PATH}) AS cats,
            ${SELLABLE} AS sellable,
            ${since ? sql`p.created_at >= ${since}` : sql`false`} AS is_new,
@@ -115,7 +110,7 @@ async function loadRows(db: Db, where: ReturnType<typeof sql>, since: Date | nul
     return {
       id: String(r.id), slug: String(r.slug), name: String(r.name), price: Number(r.price),
       image_url: r.image_url ? String(r.image_url) : null,
-      free_shipping: Boolean(r.free_shipping), review_count: Number(r.review_count ?? 0),
+      shipping: productShipping(r), review_count: Number(r.review_count ?? 0),
       cat1: cats[0] ?? null, cat2: cats[1] ?? null, cat3: cats[2] ?? null, cat4: cats[3] ?? null,
       sellable: Boolean(r.sellable), is_new: Boolean(r.is_new), updated: String(r.updated),
       maker: infoNoticeValue(r.info_notice, MAKER_LABELS),
@@ -146,7 +141,8 @@ async function cells(row: EpRow, c: EpContext): Promise<Record<string, string | 
     category_name4: row.cat4 ?? "",
     point: c.previewEarn ? Math.max(0, Math.floor(await c.previewEarn(row.price))) : "",
     review_count: row.review_count,
-    shipping: epShipping(row.price, row.free_shipping, c.settings),
+    // 상품 하나를 하나 살 때 — 주문서와 같은 계산(shipping.ts)
+    shipping: singleItemShipping(row.shipping, row.price, c.settings),
     maker: row.maker,
     origin: row.origin,
   };

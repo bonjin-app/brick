@@ -855,6 +855,7 @@ export default definePlugin(async (ctx) => {
     const { rows } = await db.execute(sql`
       SELECT p.id, p.slug, p.name, p.price, p.list_price, p.stock, p.status, p.image_url,
              p.summary, p.description, p.free_shipping, p.sort_order, p.sold_count,
+             p.shipping_fee, p.shipping_free_over, p.shipping_per_qty,
              p.category_id, p.tax_free, p.adult_only, p.sub_interval, p.images, p.review_count, p.rating_sum,
              p.info_notice,
              coalesce(
@@ -919,12 +920,14 @@ export default definePlugin(async (ctx) => {
       await db.execute(sql`
         INSERT INTO shop_products
           (id, slug, name, price, list_price, stock, status, image_url, thumb_url, summary, description,
-           free_shipping, sort_order, images, category_id, tax_free, adult_only, sub_interval, info_notice)
+           free_shipping, sort_order, images, category_id, tax_free, adult_only, sub_interval, info_notice,
+           shipping_fee, shipping_free_over, shipping_per_qty)
         VALUES
           (${id}, ${p.slug}, ${p.name}, ${p.price}, ${p.listPrice}, ${p.stock}, ${p.status},
            ${mainImage}, ${await thumbFor(mainImage)}, ${p.summary}, ${p.description},
            ${p.freeShipping}, ${p.sortOrder}, ${JSON.stringify(images)}::jsonb,
-           ${p.categoryId}::uuid, ${p.taxFree}, ${p.adultOnly}, ${p.subInterval}, ${JSON.stringify(notice)}::jsonb)
+           ${p.categoryId}::uuid, ${p.taxFree}, ${p.adultOnly}, ${p.subInterval}, ${JSON.stringify(notice)}::jsonb,
+           ${p.shippingFee}, ${p.shippingFreeOver}, ${p.shippingPerQty})
       `);
     } catch (err) {
       throw slugConflict(err, "상품");
@@ -953,7 +956,9 @@ export default definePlugin(async (ctx) => {
           description = ${p.description}, free_shipping = ${p.freeShipping}, sort_order = ${p.sortOrder},
           images = ${JSON.stringify(images)}::jsonb, category_id = ${p.categoryId}::uuid,
           tax_free = ${p.taxFree}, adult_only = ${p.adultOnly}, sub_interval = ${p.subInterval},
-          info_notice = ${JSON.stringify(notice)}::jsonb, updated_at = now()
+          info_notice = ${JSON.stringify(notice)}::jsonb,
+          shipping_fee = ${p.shippingFee}, shipping_free_over = ${p.shippingFreeOver}, shipping_per_qty = ${p.shippingPerQty},
+          updated_at = now()
         WHERE id = ${req.params.id}::uuid RETURNING id
       `);
       if (!rows.length) throw new ShopError(404, "상품을 찾을 수 없습니다.");
@@ -3511,6 +3516,20 @@ function validateProduct(b: Record<string, unknown>) {
     summary: String(b.summary ?? "").trim() || null,
     description: String(b.description ?? ""),
     freeShipping: b.free_shipping === true,
+    // 상품별 배송비 — 비우면 쇼핑몰 기본(null). 계산은 shipping.ts
+    ...((): { shippingFee: number | null; shippingFreeOver: number; shippingPerQty: number } => {
+      const amount = (v: unknown, empty: number | null) => {
+        if (v === null || v === undefined || String(v).trim() === "") return empty;
+        const n = Number(v);
+        if (!Number.isInteger(n) || n < 0 || n > 10_000_000) throw new ShopError(400, "상품별 배송비가 올바르지 않습니다.");
+        return n;
+      };
+      return {
+        shippingFee: amount(b.shipping_fee, null),
+        shippingFreeOver: amount(b.shipping_free_over, 0) ?? 0,
+        shippingPerQty: amount(b.shipping_per_qty, 0) ?? 0,
+      };
+    })(),
     sortOrder: Math.floor(Number(b.sort_order ?? 0)) || 0,
     // 정기배송 주기. 빈 값이면 일반 상품
     subInterval: ((): string | null => {

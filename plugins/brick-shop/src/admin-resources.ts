@@ -70,6 +70,13 @@ export const PRODUCT_RESOURCE: AdminResource = {
     { name: "info_text", label: "상품정보 제공고시", type: "textarea",
       help: "한 줄에 하나: 항목: 내용 (예: 제품소재: 면 100%). 상품 상세 설명 아래에 표로 보여집니다." },
     { name: "free_shipping", label: "무료배송", type: "boolean" },
+    // 상품별 배송비 — 계산은 shipping.ts 한 곳 (주문서 · 상품 화면 · EP 가 같은 규칙)
+    { name: "shipping_fee", label: "상품별 배송비", type: "money",
+      help: "비우면 쇼핑몰 기본 배송비를 씁니다. 적으면 이 상품은 이 배송비를 따로 받고, 쇼핑몰의 무료배송 기준 금액에 넣지 않습니다 (예: 3000). 무료배송을 켜면 받지 않습니다." },
+    { name: "shipping_free_over", label: "이 금액 이상이면 무료", type: "money",
+      help: "상품별 배송비를 쓸 때, 이 상품을 이 금액 이상 사면 배송비를 받지 않습니다 (조건부 무료배송). 0 이면 늘 받습니다." },
+    { name: "shipping_per_qty", label: "몇 개마다 배송비", type: "number",
+      help: "상품별 배송비를 쓸 때, 이 개수마다 배송비를 한 번씩 받습니다 (2 로 적으면 1·2개는 한 번, 3·4개는 두 번). 0 이면 수량과 관계없이 한 번입니다." },
     // 도서·농수산물 등. 서점이 부가세를 붙여 증빙을 발급하면 잘못된 증빙이다
     { name: "tax_free", label: "면세 상품", type: "boolean",
       help: "도서·농수산물 등 부가세가 없는 상품. 현금영수증·세금계산서 금액 계산에 반영됩니다." },

@@ -97,7 +97,7 @@ export function registerHomeBlocks(ctx: PluginContext, db: Db, settings: () => P
   ctx.registerBlock({
     name: "purchase-guide",
     displayName: "구매 안내 (배송·교환·반품)",
-    render: async () => `${purchaseGuideHtml(await settings(), false)}${DETAIL_EXTRAS_CSS}`,
+    render: async () => `${purchaseGuideHtml(await settings(), null)}${DETAIL_EXTRAS_CSS}`,
   });
 }
 

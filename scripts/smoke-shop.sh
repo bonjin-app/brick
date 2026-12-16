@@ -1478,6 +1478,12 @@ mkprod ep-hidden '숨긴 상품' 8000 '' >/dev/null
 printf '{"slug":"ep-noimg","name":"사진 없음","price":8000,"status":"selling"}' > "$TMP/ep-noimg.json"
 curl -s -b "$CK" -X POST "$SHOP/admin/products" -H 'content-type: application/json' --data-binary "@$TMP/ep-noimg.json" -o /dev/null
 psql_q "UPDATE shop_products SET status = 'hidden' WHERE slug = 'ep-hidden'" >/dev/null
+# 상품별 배송비 (영카트 it_sc_type 3 유료 · 4 수량별 · 2 조건부 무료) — 아래 "상품별 배송비" 에서 주문서 · 화면을 본다
+SHA="$(mkprod ship-sofa '소파' 30000 ',"shipping_fee":20000')"
+SHB="$(mkprod ship-water '생수' 5000 ',"shipping_fee":3000,"shipping_per_qty":2,"options_text":"500ml|0|\n2L|0|"')"
+SHC="$(mkprod ship-rice '쌀' 30000 ',"shipping_fee":4000,"shipping_free_over":60000')"
+SHD="$(mkprod ship-towel '수건' 5000 '')"
+SHF="$(mkprod ship-spoon '젓가락' 9000 ',"free_shipping":true,"shipping_fee":7000')"
 EPF="$(curl -s "$SHOP/ep/naver")"
 check "탭으로 나눈 글 (text/plain)" "$(curl -s -o /dev/null -w '%{content_type}' "$SHOP/ep/naver")" "text/plain; charset=utf-8"
 check "첫 줄은 칸 이름 (필수 칸이 영카트와 같은 이름)" "$(head -1 <<< "$EPF" | tr '\t' ',')" "id,title,price_pc,link,image_link,category_name1,category_name2,category_name3,category_name4,point,review_count,shipping,maker,origin"
@@ -1501,6 +1507,7 @@ check "제조사 · 원산지는 고시의 제조자 · 제조국에서" "$(ep_r
 check "  '상품 상세설명 참조' 는 값이 아니라 비운다 (품목만 고르고 적지 않은 상품)" "$(ep_row "$EPF" "$EPN" "r['maker']+'|'+r['origin']+'|'")" "||"
 check "무료배송 상품은 0" "$(ep_row "$EPF" "$EPB" "r['shipping']")" "0"
 check "기본 배송비" "$(ep_row "$EPF" "$EPN" "r['shipping']")" "3000"
+check "상품별 배송비 상품은 그 배송비 (소파 20,000 · 생수 3,000 · 조건부 무료 기준 미만인 쌀 4,000)" "$(ep_row "$EPF" "$SHA" "r['shipping']")|$(ep_row "$EPF" "$SHB" "r['shipping']")|$(ep_row "$EPF" "$SHC" "r['shipping']")" "20000|3000|4000"
 CNT_IDS="$(/usr/bin/python3 -c "
 import sys;print(sorted(l.split('\t')[1] for l in sys.argv[1].rstrip('\n').split('\n')[1:] if l.split('\t')[1] in sys.argv[2].split(',')))" "$EPF" "성인 상품,재고 없음,옵션 다 품절,숨긴 상품,사진 없음,스텐 냄비,행주")"
 check "팔 수 없는 상품은 싣지 않는다 (성인·재고 0·옵션 전부 품절·숨김·사진 없음)" "$CNT_IDS" "['스텐 냄비', '행주']"
@@ -1530,6 +1537,45 @@ SET_NOW="$(curl -s -b "$CK" "$SHOP/admin/settings")"
 /usr/bin/python3 -c "import json,sys;d=json.loads(sys.argv[1]);d['naverEp']=False;print(json.dumps(d))" "$SET_NOW" > "$TMP/ep-off.json"
 curl -s -b "$CK" -X PUT "$SHOP/admin/settings" -H 'content-type: application/json' --data-binary "@$TMP/ep-off.json" -o /dev/null
 check "끄면 요약 EP 도 없다" "$(code "$SHOP/ep/naver/summary")" "404"
+
+echo "── 상품별 배송비 (영카트 조건부 무료 · 유료 · 수량별)"
+# 쇼핑몰: 기본 3,000 · 50,000 이상 무료. 소파 20,000(따로) · 생수 2개마다 3,000 · 쌀 4,000(60,000 이상 무료) · 수건은 기본 · 젓가락은 무료배송
+shipq() { # 상품ID:수량[:옵션ID] ... → 견적의 배송비|무료배송까지
+  /usr/bin/python3 -c "
+import json,sys
+items=[]
+for a in sys.argv[1:]:
+  p=a.split(':'); it={'productId':p[0],'quantity':int(p[1])}
+  if len(p)>2: it['optionId']=p[2]
+  items.append(it)
+print(json.dumps({'items':items}))" "$@" > "$TMP/shipq.json"
+  curl -s -X POST "$SHOP/quote" -H 'content-type: application/json' --data-binary "@$TMP/shipq.json" \
+    | python3 -c "import sys,json;d=json.load(sys.stdin);print(str(d['shippingFee'])+'|'+str(d['freeShippingRemaining']))"
+}
+check "유료: 상품별 배송비를 따로 받는다 (기본 배송비는 받지 않는다)" "$(shipq "$SHA:1")" "20000|0"
+check "수량별: 2개마다 3,000 — 2개는 한 번, 3개는 두 번" "$(shipq "$SHB:2")/$(shipq "$SHB:3")" "3000|0/6000|0"
+WOPTS="$(curl -s "$SHOP/products/ship-water" | python3 -c "import sys,json;d=json.load(sys.stdin);print(' '.join(o['id'] for o in d['options']))")"
+read -r WO1 WO2 <<< "$WOPTS"
+check "  옵션이 달라도 한 상품으로 센다 (500ml 1 + 2L 1 = 2개 → 한 번)" "$(shipq "$SHB:1:$WO1" "$SHB:1:$WO2")" "3000|0"
+check "조건부 무료: 그 상품을 60,000 이상 사면 받지 않는다 (1개 4,000 · 2개 0)" "$(shipq "$SHC:1")/$(shipq "$SHC:2")" "4000|0/0|0"
+check "기본 배송비 상품과 섞이면 더한다 (소파 20,000 + 수건 기본 3,000)" "$(shipq "$SHA:1" "$SHD:1")" "23000|45000"
+# 영카트처럼 상품별 배송비 상품은 무료배송 기준 금액에 넣지 않는다 — 넣으면 소파 둘(60,000)로 행주 배송비까지 사라진다
+check "  상품별 배송비 상품은 쇼핑몰 무료배송 기준 금액에 넣지 않는다 (소파 2 + 수건 1 → 기본 3,000 도 받는다)" "$(shipq "$SHA:2" "$SHD:1")" "23000|45000"
+check "  무료배송 상품과 섞이면 상품별 배송비만 (무료배송을 켠 상품은 적어 둔 배송비가 있어도 받지 않는다)" "$(shipq "$SHA:1" "$SHF:1")" "20000|0"
+check "기존처럼 기본 배송비 상품만이면 변함없다 (수건 1 → 3,000 · 무료배송까지 45,000)" "$(shipq "$SHD:1")" "3000|45000"
+# 주문도 같은 계산으로 저장된다
+printf '{"items":[{"productId":"%s","quantity":3}],"orderer":{"ordererName":"구매자","ordererPhone":"010-2222-3333","postcode":"06236","address1":"서울"}}' "$SHB" > "$TMP/shiporder.json"
+SHIP_NO="$(curl -s -b "$BCK" -X POST "$SHOP/orders" -H 'content-type: application/json' --data-binary "@$TMP/shiporder.json" | jq_get "['orderNo']")"
+check "주문에 상품별 배송비가 남는다 (생수 3개 → 6,000)" "$(psql_q "SELECT shipping_fee || '|' || total AS x FROM shop_orders WHERE order_no = '$SHIP_NO'")" "6000|21000"
+# 상품 화면 · 구매 안내 — 주문서가 받는 그대로 적는다
+WPAGE="$(page_html shop/ship-water)"
+contains "상품 화면에 상품별 배송비 · 몇 개마다" "$WPAGE" "3,000원 (2개마다)"
+contains "  구매 안내도 같은 말을 한다" "$WPAGE" "2개마다 한 번씩 받습니다"
+RPAGE="$(page_html shop/ship-rice)"
+contains "조건부 무료는 그 상품의 기준을 적는다 (쇼핑몰 기준 50,000 이 아니다)" "$RPAGE" "4,000원 (60,000원 이상 무료)"
+contains "  구매 안내" "$RPAGE" "이 상품을 60,000원 이상 구매하시면 배송비가 없습니다"
+check "잘못된 값은 막는다 (음수)" "$(code -b "$CK" -X POST "$SHOP/admin/products" -H 'content-type: application/json' -d '{"slug":"ship-bad","name":"x","price":100,"status":"selling","shipping_fee":-1}')" "400"
+check "관리 화면에서 다시 읽는다" "$(curl -s -b "$CK" "$SHOP/admin/products/$SHB" | python3 -c "import sys,json;d=json.load(sys.stdin);print(d['shipping_fee'],d['shipping_free_over'],d['shipping_per_qty'])")" "3000 0 2"
 
 echo "결과: ${PASS}개 통과, ${FAIL}개 실패"
 # 실측을 남긴다(설정됐을 때만) — README 의 표가 실제와 같은지 CI 가 대조한다.

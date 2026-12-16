@@ -1303,5 +1303,16 @@
   "대상 상품": "Target product",
   "대상 분류": "Target category",
   "할인 대상이 '특정 상품' 일 때 고릅니다.": "Pick this when the coupon applies to a product.",
-  "할인 대상이 '특정 분류' 일 때 고릅니다.": "Pick this when the coupon applies to a category."
+  "할인 대상이 '특정 분류' 일 때 고릅니다.": "Pick this when the coupon applies to a category.",
+  "detail.perQty": " (per {n} items)",
+  "guide.ownFee": "This item has its own shipping fee of {fee}.",
+  "guide.ownPerQty": "Charged once for every {n} items.",
+  "guide.ownFreeOver": "Ships free when you buy {over} or more of this item.",
+  "상품별 배송비가 올바르지 않습니다.": "The item shipping fee is invalid.",
+  "상품별 배송비": "Item shipping fee",
+  "이 금액 이상이면 무료": "Free over this amount",
+  "몇 개마다 배송비": "Shipping per N items",
+  "비우면 쇼핑몰 기본 배송비를 씁니다. 적으면 이 상품은 이 배송비를 따로 받고, 쇼핑몰의 무료배송 기준 금액에 넣지 않습니다 (예: 3000). 무료배송을 켜면 받지 않습니다.": "Leave empty to use the store's default shipping fee. If set, this item charges this fee on its own and does not count toward the store's free-shipping threshold (e.g. 3000). Not charged when free shipping is on.",
+  "상품별 배송비를 쓸 때, 이 상품을 이 금액 이상 사면 배송비를 받지 않습니다 (조건부 무료배송). 0 이면 늘 받습니다.": "When the item has its own shipping fee, no fee is charged if this item is bought for this amount or more (conditional free shipping). 0 means always charged.",
+  "상품별 배송비를 쓸 때, 이 개수마다 배송비를 한 번씩 받습니다 (2 로 적으면 1·2개는 한 번, 3·4개는 두 번). 0 이면 수량과 관계없이 한 번입니다.": "When the item has its own shipping fee, charge it once per this many items (2 means once for 1 or 2 items, twice for 3 or 4). 0 means once regardless of quantity."
 }

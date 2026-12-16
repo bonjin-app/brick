@@ -1,4 +1,5 @@
 import { sql } from "drizzle-orm";
+import { orderShipping, productShipping } from "./shipping.js";
 import type { Db, ShopSettings } from "./types.js";
 import { ShopError } from "./types.js";
 import { findZoneFee } from "./wishlist.js";
@@ -18,6 +19,10 @@ export interface PricedLine {
   quantity: number;
   lineTotal: number;
   freeShipping: boolean;
+  /** 상품별 배송비 (null 이면 쇼핑몰 기본) · 조건부 무료 기준 · 수량별 — shipping.ts */
+  shippingFee: number | null;
+  shippingFreeOver: number;
+  shippingPerQty: number;
   /**
    * 면세 상품인가 (도서·농수산물 등).
    *
@@ -167,7 +172,8 @@ export async function quote(
     }
 
     const { rows } = await db.execute(sql`
-      SELECT p.id, p.slug, p.name, p.price, p.stock, p.status, p.free_shipping, p.tax_free, p.adult_only, coalesce(p.thumb_url, p.image_url) AS image_url,
+      SELECT p.id, p.slug, p.name, p.price, p.stock, p.status, p.free_shipping, p.tax_free,
+             p.shipping_fee, p.shipping_free_over, p.shipping_per_qty, p.adult_only, coalesce(p.thumb_url, p.image_url) AS image_url,
              o.id AS option_id, o.name AS option_name, o.extra_price, o.stock AS option_stock, o.is_active
       FROM shop_products p
       LEFT JOIN shop_product_options o
@@ -227,7 +233,7 @@ export async function quote(
       unitPrice,
       quantity: qty,
       lineTotal: unitPrice * qty,
-      freeShipping: Boolean(row.free_shipping),
+      ...productShipping(row),
       taxFree: Boolean(row.tax_free),
       adultOnly,
       stock,
@@ -268,14 +274,15 @@ export async function quote(
   );
   const discount = couponDiscount + gradeDiscount;
 
-  const shippingFee = payable.length ? calcShipping(payable, subtotal - discount, settings) : 0;
+  const shipping = orderShipping(payable, subtotal, discount, settings);
+  const shippingFee = shipping.fee;
   /*
    * 무료배송까지 남은 금액 — 장바구니가 "12,000원 더 담으면 무료배송" 을 말한다.
    * 배송비를 정하는 규칙(할인 뒤 금액 ≥ 기준) 바로 옆에서 센다. 화면이 따로 빼면 쿠폰을 쓴 손님에게
    * "무료배송" 이라 하고 배송비를 받는다.
    */
-  const freeShippingRemaining = shippingFee > 0 && settings.freeShippingOver > 0
-    ? Math.max(0, settings.freeShippingOver - (subtotal - discount))
+  const freeShippingRemaining = shipping.baseFee > 0 && settings.freeShippingOver > 0
+    ? Math.max(0, settings.freeShippingOver - shipping.baseAmount)
     : 0;
 
   // 지역별 추가 배송비 (제주·도서산간).
@@ -319,13 +326,6 @@ export async function quote(
     ...(couponError ? { couponError } : {}),
     hasUnavailable: lines.some((l) => !l.available),
   };
-}
-
-/** 배송비: 모든 상품이 무료배송이거나 기준 금액 이상이면 0 */
-function calcShipping(lines: PricedLine[], amountAfterDiscount: number, settings: ShopSettings): number {
-  if (lines.every((l) => l.freeShipping)) return 0;
-  if (settings.freeShippingOver > 0 && amountAfterDiscount >= settings.freeShippingOver) return 0;
-  return Math.max(0, Math.floor(settings.shippingFee));
 }
 
 /**

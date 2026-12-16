@@ -1,4 +1,5 @@
 import { infoNoticeHtml } from "./info-notice.js";
+import { hasOwnShipping, productShipping, type ProductShipping } from "./shipping.js";
 import { sql } from "drizzle-orm";
 import { CAPTCHA_WIDGET_CSS, CAPTCHA_WIDGET_JS, STACK_TABLE_CSS, captchaFieldHtml,
          type BlockRenderContext, type PluginContext, publicUrl } from "@brick/plugin-sdk";
@@ -359,8 +360,8 @@ export function registerStorefrontBlocks(
 
       const { rows } = await db.execute(sql`
         SELECT id, slug, name, summary, description, image_url, images, price, list_price,
-               stock, status, free_shipping, sub_interval, review_count, rating_sum, inquiry_count, adult_only, category_id,
-               info_notice
+               stock, status, free_shipping, shipping_fee, shipping_free_over, shipping_per_qty,
+               sub_interval, review_count, rating_sum, inquiry_count, adult_only, category_id, info_notice
         FROM shop_products WHERE slug = ${slug} AND status IN ('selling', 'soldout') LIMIT 1
       `);
       const p = rows[0];
@@ -493,7 +494,7 @@ ${breadcrumbHtml(shopBase, trail, String(p.name ?? ""))}
     </div>
     <dl class="brick-detail-meta">
       <dt>${escapeHtml(t("detail.shipping"))}</dt>
-      <dd>${p.free_shipping ? escapeHtml(t("detail.freeShipping")) : `${won(s.shippingFee)}${s.freeShippingOver > 0 ? escapeHtml(t("detail.freeOver", { amount: won(s.freeShippingOver) })) : ""}`}</dd>
+      <dd>${shippingDetailHtml(productShipping(p), s)}</dd>
       <dt>${escapeHtml(t("detail.stock"))}</dt>
       <dd>${p.stock === null ? escapeHtml(t("detail.canBuy")) : soldout ? escapeHtml(t("common.soldout")) : escapeHtml(t("detail.stockLeft", { n: Number(p.stock) }))}</dd>
       ${earn > 0 ? `<dt>${escapeHtml(t("detail.earn"))}</dt>
@@ -572,7 +573,7 @@ ${breadcrumbHtml(shopBase, trail, String(p.name ?? ""))}
 ${sectionNavHtml(reviewCount, Number(p.inquiry_count ?? 0))}
 <div id="brick-pd-desc" class="brick-detail-description">${String(p.description ?? "")}</div>
 ${infoNoticeHtml(p.info_notice, t("detail.infoNotice"))}
-${purchaseGuideHtml(s, Boolean(p.free_shipping))}
+${purchaseGuideHtml(s, productShipping(p))}
 ${
   // 상품은 팔지만 일부 옵션이 품절인 경우 — 가장 흔한 상황이다
   !soldout && soldoutOptions.length
@@ -1794,3 +1795,16 @@ const cartScript = (shopBase: string) => `
   load();
 })();
 </script>`;
+
+/**
+ * 상품 화면의 배송비 한 줄 — 무료배송 · 상품별 배송비(수량별 · 조건부 무료) · 쇼핑몰 기본.
+ * 주문서와 같은 규칙(shipping.ts)을 글로 옮긴다.
+ */
+function shippingDetailHtml(p: ProductShipping, s: ShopSettings): string {
+  if (p.freeShipping) return escapeHtml(t("detail.freeShipping"));
+  if (hasOwnShipping(p)) {
+    return `${won(p.shippingFee ?? 0)}${p.shippingPerQty > 0 ? escapeHtml(t("detail.perQty", { n: p.shippingPerQty })) : ""}${
+      p.shippingFreeOver > 0 ? escapeHtml(t("detail.freeOver", { amount: won(p.shippingFreeOver) })) : ""}`;
+  }
+  return `${won(s.shippingFee)}${s.freeShippingOver > 0 ? escapeHtml(t("detail.freeOver", { amount: won(s.freeShippingOver) })) : ""}`;
+}

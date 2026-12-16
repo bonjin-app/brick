@@ -18,7 +18,7 @@ import {
 } from "./gnuboard-map.js";
 import {
   YC_TABLES, address, categoryParentId, categorySlug, hasYoungcart, itemImages,
-  itemSlug, itemStatus, orderStatus, parseItemOption, parsePhpStringMap, paymentMethod, postcode, shippingType, YC_LIST_TYPES,
+  itemSlug, itemStatus, orderStatus, parseItemOption, parsePhpStringMap, paymentMethod, postcode, shippingType, itemShipping, YC_LIST_TYPES,
 } from "./youngcart-map.js";
 
 /**
@@ -2072,10 +2072,12 @@ export class MigrateService {
     // ── 2. 상품 ──
     // 상품정보 제공고시(it_info_gubun · it_info_value) — 낡은 쇼핑몰 플러그인에는 칸이 없다
     const hasInfoNotice = await this.columnsExist("shop_products", ["info_notice"]);
+    const hasItemShipping = await this.columnsExist("shop_products", ["shipping_fee", "shipping_free_over", "shipping_per_qty"]);
     let infoNotices = 0;
     let infoUnreadable = 0;
-    /** 상품별 배송비(조건부 무료 · 유료 · 수량별)를 쓰던 상품 — Brick 에 같은 것이 없어 기본 배송비로 옮긴다 */
+    /** 상품별 배송비(조건부 무료 · 유료 · 수량별)를 쓰던 상품 · 그중 착불이던 상품 */
     let perItemShipping = 0;
+    let codShipping = 0;
     for (const row of readRows(dump, `${prefix}${YC_TABLES.item}`, tables)) {
       const itId = String(row.it_id ?? "").trim();
       if (!itId) continue;
@@ -2132,7 +2134,22 @@ export class MigrateService {
            ${String(row.it_notax ?? "0") === "1"})
       `);
       itemMap.set(itId, id);
-      if (shippingType(row.it_sc_type) === "per-item") perItemShipping += 1;
+      /*
+       * 상품별 배송비 — 조건부 무료(2) · 유료(3) · 수량별(4). 옮기지 않으면 가구 · 생수처럼 배송비가 큰 상품이
+       * 이전한 날부터 쇼핑몰 기본 배송비(또는 무료)로 팔린다. 착불(it_sc_method 1)은 Brick 에 없어 주문할 때 받는다.
+       */
+      const own = itemShipping(row as Record<string, unknown>);
+      if (own) {
+        perItemShipping += 1;
+        if (String(row.it_sc_method ?? "") === "1") codShipping += 1;
+        if (hasItemShipping) {
+          await this.db.execute(sql`
+            UPDATE shop_products SET shipping_fee = ${own.fee}, shipping_free_over = ${own.freeOver},
+                   shipping_per_qty = ${own.perQty}
+            WHERE id = ${id}::uuid
+          `);
+        }
+      }
       shopUrls.push([legacyKey.item(itId), `/shop/${encodeURIComponent(slug)}`, id]);
       result.shop.products += 1;
 
@@ -2158,7 +2175,14 @@ export class MigrateService {
     if (infoNotices) warnings.push(`상품 ${infoNotices}개의 상품정보 제공고시를 옮겼습니다.`);
     if (perItemShipping) {
       warnings.push(
-        `상품별 배송비(조건부 무료 · 유료 · 수량별)를 쓰던 상품 ${perItemShipping}개는 쇼핑몰 기본 배송비로 옮겼습니다 — Brick 에는 상품별 배송비가 없습니다. 배송비를 확인해 주세요.`,
+        hasItemShipping
+          ? `상품 ${perItemShipping}개의 상품별 배송비(조건부 무료 · 유료 · 수량별)를 옮겼습니다.`
+          : `상품별 배송비를 쓰던 상품 ${perItemShipping}개는 쇼핑몰 기본 배송비로 옮겼습니다 — 쇼핑몰 플러그인을 업데이트한 뒤 다시 옮기면 상품별 배송비도 옮겨집니다.`,
+      );
+    }
+    if (codShipping && hasItemShipping) {
+      warnings.push(
+        `착불로 받던 상품 ${codShipping}개의 배송비는 주문할 때 받습니다 — Brick 에는 착불이 없습니다. 착불로 받으려면 관리자 → 상품에서 상품별 배송비를 비우고 상품 설명에 적어 주세요.`,
       );
     }
     if (infoUnreadable) {

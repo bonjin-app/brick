@@ -300,3 +300,23 @@ export function shippingType(v: unknown): "default" | "free" | "per-item" {
   if (n >= 2 && n <= 4) return "per-item";
   return "default";
 }
+
+/**
+ * 영카트 상품별 배송비 → Brick (shop_products.shipping_fee · shipping_free_over · shipping_per_qty).
+ * 쇼핑몰 기본(0) · 무료배송(1)이면 null.
+ *   2 조건부 무료: it_sc_price, 상품 금액이 it_sc_minimum 이상이면 무료 — 기준이 0 이면 영카트는 늘 무료다
+ *   3 유료: it_sc_price
+ *   4 수량별: it_sc_qty 개마다 it_sc_price (영카트는 0 을 1 로 본다)
+ */
+export function itemShipping(row: Record<string, unknown>): { fee: number; freeOver: number; perQty: number } | null {
+  if (shippingType(row.it_sc_type) !== "per-item") return null;
+  const n = (v: unknown) => Math.max(0, Math.floor(Number(v ?? 0)) || 0);
+  const type = n(row.it_sc_type);
+  const fee = n(row.it_sc_price);
+  if (type === 2) {
+    const freeOver = n(row.it_sc_minimum);
+    return freeOver > 0 ? { fee, freeOver, perQty: 0 } : { fee: 0, freeOver: 0, perQty: 0 };
+  }
+  if (type === 4) return { fee, freeOver: 0, perQty: Math.max(1, n(row.it_sc_qty)) };
+  return { fee, freeOver: 0, perQty: 0 };
+}
