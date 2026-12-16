@@ -27,6 +27,10 @@ export const legacyKey = {
   contentSeo: (title: string) => clip(`contentseo:${seo(title)}`),
   item: (itId: string) => `item:${itId.trim().toLowerCase()}`,
   shopCategory: (caId: string) => `shopcat:${caId.trim().toLowerCase()}`,
+  /** 영카트 기획전 `shop/event.php?ev_id=3` */
+  shopEvent: (evId: string | number) => `shopevent:${String(evId).trim()}`,
+  /** 영카트 유형별 진열 `shop/listtype.php?type=1` (히트 · 추천 · 최신 · 인기 · 할인) */
+  shopType: (type: string | number) => `shoptype:${String(type).trim()}`,
   /** 고정 화면 — `index.php` · `bbs/login.php` 처럼 인자가 없는 주소 */
   path: (path: string) => `path:${path.replace(/^\/+|\/+$/g, "").toLowerCase()}`,
 };
@@ -73,6 +77,9 @@ export function legacyUrlKeys(path: string, query: Record<string, unknown>): str
   if (p === "bbs/content.php") return q("co_id") ? [legacyKey.content(q("co_id"))] : [];
   if (p === "shop/item.php") return q("it_id") ? [legacyKey.item(q("it_id"))] : [];
   if (p === "shop/list.php") return q("ca_id") ? [legacyKey.shopCategory(q("ca_id"))] : [];
+  // 번호가 없거나 이상하면 고정 화면 키로 — 기획전 목록(`shop/event.php`)으로 이어진다
+  if (p === "shop/event.php" && DIGITS.test(q("ev_id"))) return [legacyKey.shopEvent(q("ev_id"))];
+  if (p === "shop/listtype.php") return /^[1-5]$/.test(q("type")) ? [legacyKey.shopType(q("type"))] : [];
   if (p.endsWith(".php")) return [legacyKey.path(p)];
 
   const seg = raw.split("/").map(decode);

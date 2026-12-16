@@ -172,6 +172,8 @@ DATABASE_URL=postgresql://... node scripts/migrate-gnuboard.mjs --dump gnuboard.
 | `/bbs/content.php?co_id=company` · `/content/company` · 제목 주소 `/content/회사-소개` | `/company` |
 | `/shop/item.php?it_id=…` · `/shop/list.php?ca_id=…` | `/shop/<상품>` · `/shop?category=<분류>` |
 | `/index.php` · `/bbs/login.php` · `/bbs/register.php` · `/bbs/search.php` · `/shop/index.php` | `/` · `/login` · `/register` · `/search` · `/shop` |
+| `/shop/event.php?ev_id=…` · `/shop/event.php` (영카트 기획전) | `/shop/event/event-<번호>` · `/shop/event` |
+| `/shop/listtype.php?type=1`~`5` (히트 · 추천 · 최신 · 인기 · 할인) | `/shop/event/hit` · `recommend` · `new` · `popular` · `sale` — 그 유형에 상품이 있었을 때만 |
 | `/shop/couponzone.php` (영카트 쿠폰존) | `/shop/coupon-zone` — 쿠폰 자체는 옮기지 않는다(아래) |
 | `/shop/itemuselist.php` · `/shop/itemqalist.php` (영카트 사용후기 · 상품문의 모아보기) | `/shop/reviews` · `/shop/qna` — 후기 · 문의도 함께 옮긴다(아래) |
 
@@ -207,6 +209,8 @@ DATABASE_URL=postgresql://... node scripts/migrate-gnuboard.mjs --dump gnuboard.
 | `g5_shop_item_option` | 상품 옵션 | 조합형을 한 줄로 펼침 |
 | `g5_shop_order` | 주문 | 상태 매핑, **영카트 주문번호 그대로** |
 | `g5_shop_cart` | 주문 항목 | 주문된 것만 (장바구니는 제외) |
+| `g5_shop_event` · `g5_shop_event_item` | 기획전 | 이름 · 상품 · 쓰는지(`ev_use` 0 이면 숨긴 채로) · 소개는 글자만(`ev_head_html` 의 사진 · 아래 HTML `ev_tail_html` 은 옮기지 않고 알린다) · 주소는 `event-<번호>` · 같은 주소의 기획전이 이미 있으면 건드리지 않는다 |
+| `g5_shop_item.it_type1~5` | 기획전 | 영카트 첫 화면의 히트 · 추천 · 최신 · 인기 · 할인 진열을 유형마다 기획전 하나로(`hit` · `recommend` · `new` · `popular` · `sale`), 영카트 진열 순서(`it_order`)대로 · 상품이 없는 유형은 만들지 않는다 |
 | `g5_shop_item_use` | 상품 후기 | 별점·작성일·판매자 답변 그대로 · 제목은 본문 첫 줄로, HTML 본문은 평문으로, 본문 속 사진은 후기 사진(5장까지, 옛 `/data/` 주소는 새 주소로) · **구매 인증** — 쓴 회원의 옮긴 주문에 그 상품이 결제된 채 있으면 그 주문번호를 근거로 남깁니다(없으면 인증 표시 없이) · 운영자 승인(`is_confirm`) 전 후기는 숨긴 채로 · 별점이 1~5 가 아니면 지어내지 않고 빼고 알립니다 · 상품당 1인 1회라 같은 회원의 두 번째 후기는 뺍니다 · 탈퇴한 회원의 후기는 "탈퇴한 회원" 으로 |
 | `g5_shop_item_qa` | 상품 문의 | 비밀 문의는 비밀인 채로 · 답이 있으면 답변 완료 · 제목이 없으면 본문으로 · **문의자 이메일·휴대폰·비밀번호는 옮기지 않습니다** · 탈퇴한 회원의 비밀 문의는 옮기지 않고(Brick 은 탈퇴하면 지웁니다) 공개 문의는 "탈퇴한 회원" 으로 · 상품의 후기 수·별점·문의 수는 옮긴 것으로 다시 셉니다 |
 
@@ -224,7 +228,6 @@ DATABASE_URL=postgresql://... node scripts/migrate-gnuboard.mjs --dump gnuboard.
 | 관리 권한 (`g5_auth`) | 그누보드는 메뉴마다 권한을 주지만 Brick 은 역할(관리자·운영자)로 정합니다 |
 | 그룹 접근 회원 | 그누보드는 회원을 하나씩 지정하지만 Brick 의 그룹 권한은 등급으로 정합니다 |
 | 쿠폰 (`g5_shop_coupon`) | 발급 조건(대상 회원·상품·기간)의 구조가 다릅니다 |
-| 기획전 (`g5_shop_event`) | 진열 구성이 달라 관리자에서 새로 만드는 편이 빠릅니다 |
 | 주문되지 않은 장바구니 | 옮길 의미가 없습니다 |
 
 ---

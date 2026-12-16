@@ -276,3 +276,15 @@ function readPhpMap(text: string): Array<[string, string]> | null {
   }
   return expect("}") ? out : null;
 }
+
+/**
+ * 영카트의 유형별 진열(`it_type1~5`) → Brick 기획전 주소 · 이름.
+ * 영카트 기본 설정의 이름 그대로 (`shop/listtype.php?type=1` 이 "히트상품").
+ */
+export const YC_LIST_TYPES: ReadonlyArray<readonly [number, string, string]> = [
+  [1, "hit", "히트상품"],
+  [2, "recommend", "추천상품"],
+  [3, "new", "최신상품"],
+  [4, "popular", "인기상품"],
+  [5, "sale", "할인상품"],
+];

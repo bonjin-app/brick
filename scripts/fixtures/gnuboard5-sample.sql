@@ -453,14 +453,19 @@ CREATE TABLE `g5_shop_item` (
   `it_time` datetime NOT NULL DEFAULT '0000-00-00 00:00:00',
   `it_info_gubun` varchar(50) NOT NULL DEFAULT '',
   `it_info_value` text NOT NULL,
+  `it_type1` tinyint(4) NOT NULL DEFAULT '0',
+  `it_type2` tinyint(4) NOT NULL DEFAULT '0',
+  `it_type3` tinyint(4) NOT NULL DEFAULT '0',
+  `it_type4` tinyint(4) NOT NULL DEFAULT '0',
+  `it_type5` tinyint(4) NOT NULL DEFAULT '0',
   PRIMARY KEY (`it_id`)
 ) ENGINE=MyISAM DEFAULT CHARSET=utf8;
 
 INSERT INTO `g5_shop_item` VALUES
-('20200101120000','1010','기본 티셔츠','편안한 면 티셔츠','<p>100% 면입니다.</p>',19000,25000,50,1,0,0,1,342,'tshirt1.jpg','tshirt2.jpg','2020-01-01 12:00:00','wear','a:4:{s:8:\"material\";s:8:\"면 100%\";s:5:\"color\";s:14:\"흰색, 검정\";s:7:\"caution\";s:25:\"찬물 손세탁 <주의>\";s:2:\"as\";s:25:\"달빛상회 02-1234-5678\";}'),
-('20200202130000','1020','청바지','',  '',39000,0,0,1,1,0,2,120,'jeans.jpg','','2020-02-02 13:00:00','',''),
-('20200303140000','20','운동화','가벼운 러닝화','설명',89000,99000,10,1,0,2,3,88,'','','2020-03-03 14:00:00','shoes','a:2:{s:8:\"material\";broken'),
-('20200404150000','10','단종된 상품','','',10000,0,0,0,0,0,4,5,'','','2020-04-04 15:00:00','','');
+('20200101120000','1010','기본 티셔츠','편안한 면 티셔츠','<p>100% 면입니다.</p>',19000,25000,50,1,0,0,1,342,'tshirt1.jpg','tshirt2.jpg','2020-01-01 12:00:00','wear','a:4:{s:8:\"material\";s:8:\"면 100%\";s:5:\"color\";s:14:\"흰색, 검정\";s:7:\"caution\";s:25:\"찬물 손세탁 <주의>\";s:2:\"as\";s:25:\"달빛상회 02-1234-5678\";}',1,0,0,0,1),
+('20200202130000','1020','청바지','',  '',39000,0,0,1,1,0,9,120,'jeans.jpg','','2020-02-02 13:00:00','','',1,0,0,0,0),
+('20200303140000','20','운동화','가벼운 러닝화','설명',89000,99000,10,1,0,2,3,88,'','','2020-03-03 14:00:00','shoes','a:2:{s:8:\"material\";broken',0,1,0,0,0),
+('20200404150000','10','단종된 상품','','',10000,0,0,0,0,0,4,5,'','','2020-04-04 15:00:00','','',1,0,0,0,0);
 
 CREATE TABLE `g5_shop_item_option` (
   `io_no` int(11) NOT NULL AUTO_INCREMENT,
@@ -530,6 +535,31 @@ INSERT INTO `g5_shop_cart` VALUES
 (4,'20210604-0000004','hong','20200101120000','기본 티셔츠',19000,1,'검정,L',1000,'취소'),
 (5,'20210605-0000005','hong','20200101120000','기본 티셔츠',19000,1,'',0,'이상한상태'),
 (6,'','hong','20200101120000','기본 티셔츠',19000,2,'',0,'쇼핑');
+
+-- 기획전 (예전에는 "관리자에서 새로 만드는 편이 빠르다" 며 버렸다)
+CREATE TABLE `g5_shop_event` (
+  `ev_id` int(11) NOT NULL AUTO_INCREMENT,
+  `ev_skin` varchar(255) NOT NULL DEFAULT '',
+  `ev_subject` varchar(255) NOT NULL DEFAULT '',
+  `ev_subject_strong` tinyint(4) NOT NULL DEFAULT '0',
+  `ev_head_html` text NOT NULL,
+  `ev_tail_html` text NOT NULL,
+  `ev_use` tinyint(4) NOT NULL DEFAULT '0',
+  PRIMARY KEY (`ev_id`)
+) ENGINE=MyISAM DEFAULT CHARSET=utf8;
+
+INSERT INTO `g5_shop_event` VALUES
+(1,'','여름 세일',1,'<p>여름 한정 <b>할인</b> &amp; 무료배송</p><p><img src=\"/data/event/1_h\"></p>','<p>기간 한정</p>',1),
+(2,'','숨긴 기획전',0,'','',0);
+
+CREATE TABLE `g5_shop_event_item` (
+  `ev_id` int(11) NOT NULL DEFAULT '0',
+  `it_id` varchar(20) NOT NULL DEFAULT '',
+  PRIMARY KEY (`ev_id`,`it_id`)
+) ENGINE=MyISAM DEFAULT CHARSET=utf8;
+
+INSERT INTO `g5_shop_event_item` VALUES
+(1,'20200303140000'),(1,'20200101120000'),(1,'19990101000000'),(2,'20200202130000');
 
 -- 상품 후기 · 상품 문의 (예전에는 옮기지 않아 이전한 날 후기가 0건이 됐다)
 CREATE TABLE `g5_shop_item_use` (

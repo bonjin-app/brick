@@ -18,7 +18,7 @@ import {
 } from "./gnuboard-map.js";
 import {
   YC_TABLES, address, categoryParentId, categorySlug, hasYoungcart, itemImages,
-  itemSlug, itemStatus, orderStatus, parseItemOption, parsePhpStringMap, paymentMethod, postcode,
+  itemSlug, itemStatus, orderStatus, parseItemOption, parsePhpStringMap, paymentMethod, postcode, YC_LIST_TYPES,
 } from "./youngcart-map.js";
 
 /**
@@ -70,6 +70,8 @@ export interface AnalyzeResult {
     /** 상품 후기 · 상품 문의 (영카트 g5_shop_item_use · g5_shop_item_qa) */
     reviews: number;
     inquiries: number;
+    /** 기획전 (영카트 g5_shop_event) */
+    events: number;
     /** 주문 상태 분포 → Brick 상태로 어떻게 접히는지 */
     orderStatus: Array<{ from: string; to: string; count: number }>;
     revenue: number;
@@ -124,6 +126,8 @@ export interface RunResult {
   /** 영카트 상품 후기 · 상품 문의 — verified 는 옮긴 주문으로 구매가 확인된 후기 */
   itemReviews: { created: number; verified: number };
   itemInquiries: { created: number };
+  /** 영카트 기획전 · 유형별 진열(히트 · 추천 …) → Brick 기획전 */
+  collections: { created: number; items: number };
   points: { granted: number; total: number };
   shop: {
     categories: number;
@@ -375,14 +379,7 @@ export class MigrateService {
       }
 
       let orderItems = 0;
-      if (tables.has(`${prefix}shop_coupon`)) {
-        skipped.push(
-          `${prefix}shop_coupon — 쿠폰 · 발급 조건(대상 회원·상품·기간)의 구조가 달라 수동 이전을 권합니다`,
-        );
-      }
-      if (tables.has(`${prefix}shop_event`)) {
-        skipped.push(`${prefix}shop_event — 기획전 · 진열 구성이 달라 관리자에서 새로 만드는 편이 빠릅니다`);
-      }
+      // 옮기지 않는 영카트 표(쿠폰 · 장바구니)는 아래 "옮기지 않는 것" 한 곳에서 알린다 — 예전에는 여기서도 알려 두 번 나왔다
       if (tables.has(`${prefix}${YC_TABLES.cart}`)) {
         for (const row of readRows(dump, `${prefix}${YC_TABLES.cart}`, tables)) {
           // 영카트는 장바구니와 주문 항목을 같은 테이블에 둔다.
@@ -406,6 +403,7 @@ export class MigrateService {
         orderItems,
         reviews: countRows(YC_TABLES.itemUse),
         inquiries: countRows(YC_TABLES.itemQa),
+        events: countRows("shop_event"),
         orderStatus: [...statusCounts.entries()]
           .map(([from, v]) => ({ from, to: v.to, count: v.count }))
           .sort((a, b) => b.count - a.count),
@@ -471,9 +469,7 @@ export class MigrateService {
           `${prefix}shop_coupon — 쿠폰 · 발급 조건(대상 회원·상품·기간)의 구조가 달라 수동 이전을 권합니다`,
         );
       }
-      if (tables.has(`${prefix}shop_event`)) {
-        skipped.push(`${prefix}shop_event — 기획전 · 진열 구성이 달라 관리자에서 새로 만드는 편이 빠릅니다`);
-      }
+      // 기획전(shop_event)과 유형별 진열(it_type1~5)은 Brick 기획전으로 옮긴다 (importShopEvents)
       if (tables.has(`${prefix}${YC_TABLES.cart}`)) {
         skipped.push(`${prefix}${YC_TABLES.cart} 중 주문되지 않은 장바구니 — 옮길 의미가 없습니다`);
       }
@@ -533,6 +529,7 @@ export class MigrateService {
       wishlist: { created: 0 },
       itemReviews: { created: 0, verified: 0 },
       itemInquiries: { created: 0 },
+      collections: { created: 0, items: 0 },
       points: { granted: 0, total: 0 },
       shop: { categories: 0, products: 0, options: 0, orders: 0, orderItems: 0, skipped: 0 },
       warnings,
@@ -2316,6 +2313,7 @@ export class MigrateService {
 
     await this.importWishlist(dump, tables, prefix, memberMap, itemMap, result, warnings);
     await this.importItemReviews(dump, tables, prefix, memberMap, itemMap, fixMedia, result, warnings);
+    await this.importShopEvents(dump, tables, prefix, itemMap, result, warnings);
   }
 
   /**
@@ -2514,6 +2512,106 @@ export class MigrateService {
     if (noProduct) warnings.push(`상품 후기 · 문의 ${noProduct}건은 상품이 없어(옮기지 않은 상품) 옮기지 않았습니다.`);
     if (badScore) warnings.push(`상품 후기 ${badScore}건은 별점이 1~5 가 아니라 옮기지 않았습니다 — 별점을 지어내지 않습니다.`);
     if (secretLeft) warnings.push(`탈퇴한 회원의 비밀 상품 문의 ${secretLeft}건은 옮기지 않았습니다(Brick 은 탈퇴하면 비밀 문의를 지웁니다).`);
+  }
+
+  /**
+   * 기획전(`g5_shop_event` · `g5_shop_event_item`)과 유형별 진열(`g5_shop_item.it_type1~5`).
+   *
+   * 예전에는 "진열 구성이 달라 관리자에서 새로 만드는 편이 빠르다" 며 버렸다. 그런데 Brick 에도 기획전
+   * (이름 · 소개 · 상품 순서 · 숨김)이 있고 영카트 기획전과 모양이 같다 — 상품이 수십 개인 기획전을
+   * 손으로 다시 고르는 것은 빠르지 않다. 영카트 첫 화면의 "히트 · 추천 · 최신 · 인기 · 할인" 진열도
+   * 상품마다 켠 표시(it_type1~5)라 옮기지 않으면 첫 화면 구성이 통째로 사라진다 — 유형마다 기획전 하나로 옮긴다.
+   *
+   * - 주소: 기획전은 `/shop/event/event-<ev_id>`, 유형은 `/shop/event/hit` 처럼. 옛 `shop/event.php?ev_id=` ·
+   *   `shop/listtype.php?type=` 은 그리로 잇는다.
+   * - 소개는 평문이다(`ev_head_html` 의 글자만) — Brick 기획전 소개는 HTML 을 받지 않는다. 꾸밈 · 사진 · 아래 HTML
+   *   (`ev_tail_html`)은 옮기지 않고 몇 개인지 알린다.
+   * - 같은 주소의 기획전이 이미 있으면 건드리지 않는다 — 운영자가 만든 것이거나 지난번에 옮긴 것이다(다시 실행).
+   */
+  private async importShopEvents(
+    dump: string,
+    tables: Map<string, DumpTable>,
+    prefix: string,
+    itemMap: Map<string, string>,
+    result: RunResult,
+    warnings: string[],
+  ): Promise<void> {
+    if (!(await this.tableExists("shop_collections")) || !itemMap.size) return;
+    const urls: Array<[string, string, string | null]> = [];
+    let existed = 0;
+    let decorated = 0;
+    /** 기획전 하나를 만든다 — 같은 주소가 있으면 null (건드리지 않는다) */
+    const create = async (
+      slug: string, title: string, description: string | null, visible: boolean, order: number, productIds: string[],
+    ): Promise<string | null> => {
+      const id = uuidv7();
+      const { rows } = await this.db.execute(sql`
+        INSERT INTO shop_collections (id, slug, title, description, is_visible, sort_order)
+        VALUES (${id}, ${slug}, ${title.slice(0, 200)}, ${description}, ${visible}, ${order})
+        ON CONFLICT (slug) DO NOTHING
+        RETURNING id
+      `);
+      if (!rows.length) { existed += 1; return null; }
+      const ids = [...new Set(productIds)];
+      for (let i = 0; i < ids.length; i += 500) {
+        const chunk = ids.slice(i, i + 500);
+        await this.db.execute(sql`
+          INSERT INTO shop_collection_items (collection_id, product_id, sort_order)
+          VALUES ${sql.join(chunk.map((pid, j) => sql`(${id}::uuid, ${pid}::uuid, ${i + j})`), sql`, `)}
+          ON CONFLICT DO NOTHING
+        `);
+      }
+      result.collections.created += 1;
+      result.collections.items += ids.length;
+      return id;
+    };
+
+    // ── 기획전 ──
+    const evTable = `${prefix}shop_event`;
+    if (tables.has(evTable)) {
+      const itemsOf = new Map<string, string[]>();
+      for (const row of tables.has(`${prefix}shop_event_item`) ? readRows(dump, `${prefix}shop_event_item`, tables) : []) {
+        const productId = itemMap.get(String(row.it_id ?? "").trim());
+        const evId = String(row.ev_id ?? "").trim();
+        if (productId && evId) itemsOf.set(evId, [...(itemsOf.get(evId) ?? []), productId]);
+      }
+      for (const row of readRows(dump, evTable, tables)) {
+        const evId = String(row.ev_id ?? "").trim();
+        if (!/^\d{1,10}$/.test(evId)) continue;
+        const head = String(row.ev_head_html ?? "");
+        const tail = String(row.ev_tail_html ?? "");
+        if (/<img\b/i.test(head) || tail.trim()) decorated += 1;
+        const title = htmlToPlain(row.ev_subject, true).replace(/\s+/g, " ") || `기획전 ${evId}`;
+        const description = htmlToPlain(head, looksLikeHtml(head)).slice(0, 2000) || null;
+        const slug = `event-${evId}`;
+        await create(slug, title, description, Number(row.ev_use ?? 0) === 1, Number(evId), itemsOf.get(evId) ?? []);
+        urls.push([legacyKey.shopEvent(evId), `/shop/event/${slug}`, null]);
+      }
+    }
+
+    // ── 유형별 진열 (히트 · 추천 · 최신 · 인기 · 할인) ──
+    const itemRows = [...readRows(dump, `${prefix}${YC_TABLES.item}`, tables)]
+      .sort((a, b) => (Number(a.it_order ?? 0) || 0) - (Number(b.it_order ?? 0) || 0));
+    for (const [n, slug, title] of YC_LIST_TYPES) {
+      const ids = itemRows
+        .filter((r) => Number(r[`it_type${n}`] ?? 0) === 1)
+        .map((r) => itemMap.get(String(r.it_id ?? "").trim()))
+        .filter((v): v is string => Boolean(v));
+      if (!ids.length) continue;
+      await create(slug, title, null, true, 1000 + n, ids);
+      urls.push([legacyKey.shopType(n), `/shop/event/${slug}`, null]);
+    }
+
+    if (urls.length) {
+      await this.saveLegacyUrls([...urls, [legacyKey.path("shop/event.php"), "/shop/event", null]], result);
+    }
+    if (result.collections.created) {
+      warnings.push(`기획전 ${result.collections.created}개(상품 ${result.collections.items}개)를 옮겼습니다 — 영카트의 히트 · 추천 · 최신 · 인기 · 할인 진열도 기획전으로.`);
+    }
+    if (existed) warnings.push(`기획전 ${existed}개는 같은 주소의 기획전이 이미 있어 건드리지 않았습니다(다시 실행했다면 지난번에 옮긴 것입니다).`);
+    if (decorated) {
+      warnings.push(`기획전 ${decorated}개의 꾸밈(소개의 사진 · 아래 HTML)은 옮기지 않았습니다 — 소개는 글자만 옮깁니다. 관리자 → 기획전에서 다듬어 주세요.`);
+    }
   }
 
   /** 열이 모두 있는가 — 플러그인이 낡아 새 열이 없을 수 있다 (현재 스키마만 본다) */

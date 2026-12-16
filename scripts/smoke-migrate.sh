@@ -275,6 +275,13 @@ check "  비밀 문의는 비밀인 채로 · 답이 있으면 답변 완료" "$
 check "  제목 없는 문의는 본문으로 제목을 · 답이 없으면 접수 상태" "$(psql_q "SELECT title || '|' || status || '|' || (user_id IS NULL) AS x FROM shop_inquiries WHERE imported_key = 'yc:qa:2'")" "세탁 방법이 궁금해요|open|true"
 check "  탈퇴한 회원의 비밀 문의는 되살리지 않는다 (탈퇴하면 지운다)" "$(psql_q "SELECT count(*) AS n FROM shop_inquiries WHERE imported_key = 'yc:qa:3'")" "0"
 contains "  그 사실을 알린다" "$RUN" "탈퇴한 회원의 비밀 상품 문의 1건"
+# 기획전 · 유형별 진열 — 예전에는 "관리자에서 새로 만드는 편이 빠르다" 며 버려 첫 화면 구성이 통째로 사라졌다
+contains "기획전과 히트 · 추천 · 할인 진열을 기획전으로 옮긴다 (없는 상품은 빠진다)" "$RUN" '"collections":{"created":5,"items":8}'
+check "  기획전 이름 · 소개는 평문으로 · 쓰는 기획전은 보인다 · 상품 순서 그대로" "$(psql_q "SELECT c.title || '|' || c.description || '|' || c.is_visible || '|' || string_agg(p.name, ',' ORDER BY i.sort_order) AS x FROM shop_collections c JOIN shop_collection_items i ON i.collection_id = c.id JOIN shop_products p ON p.id = i.product_id WHERE c.slug = 'event-1' GROUP BY c.id")" "여름 세일|여름 한정 할인 & 무료배송|true|운동화,기본 티셔츠"
+check "  쓰지 않던 기획전은 숨긴 채로" "$(psql_q "SELECT is_visible AS x FROM shop_collections WHERE slug = 'event-2'")" "false"
+check "  히트상품 — 덤프 순서가 아니라 영카트 진열 순서(it_order)대로" "$(psql_q "SELECT c.title || '|' || string_agg(p.name, ',' ORDER BY i.sort_order) AS x FROM shop_collections c JOIN shop_collection_items i ON i.collection_id = c.id JOIN shop_products p ON p.id = i.product_id WHERE c.slug = 'hit' GROUP BY c.id")" "히트상품|기본 티셔츠,단종된 상품,청바지"
+check "  추천 · 할인도, 상품이 없는 유형(최신 · 인기)은 만들지 않는다" "$(psql_q "SELECT string_agg(slug, ',' ORDER BY slug) AS x FROM shop_collections WHERE slug IN ('recommend', 'sale', 'new', 'popular')")" "recommend,sale"
+contains "  옮기지 않은 꾸밈(사진 · 아래 HTML)을 알린다" "$RUN" "기획전 1개의 꾸밈"
 # 상품정보 제공고시 — 법이 요구하는 표가 이전한 날 모든 상품에서 사라졌다
 contains "상품정보 제공고시를 옮긴다" "$RUN" "상품 1개의 상품정보 제공고시를 옮겼습니다"
 check "  영카트의 품목 · 항목 키 · 값 그대로 (PHP serialize, 한글은 바이트 길이)" "$(psql_q "SELECT info_notice->>'type' || '|' || jsonb_array_length(info_notice->'items') || '|' || (info_notice->'items'->1->>'key') || '=' || (info_notice->'items'->1->>'value') AS x FROM shop_products WHERE name = '기본 티셔츠'")" "wear|4|color=흰색, 검정"
@@ -469,6 +476,8 @@ contains "이미지 파일 안내" "$AN" "data/item/"
 # 상품 후기 · 문의 — 예전에는 "구매 검증을 다시 할 수 없다" 며 버려서 이전한 날 후기가 0건이 됐다
 contains "상품 후기 7건을 센다" "$AN" '"reviews":7'
 contains "상품 문의 5건을 센다" "$AN" '"inquiries":5'
+contains "기획전 2개를 센다" "$AN" '"events":2'
+absent "  '옮기지 않는 것' 에 기획전이 없다" "$AN" "진열 구성이 달라"
 absent "  '옮기지 않는 것' 에 상품 후기 · 문의가 없다" "$AN" "구매 검증을 다시 할 수 없어"
 contains "장바구니는 옮기지 않음" "$AN" "주문되지 않은 장바구니"
 absent "지원하지 않는다는 옛 안내는 사라짐" "$AN" "아직 지원하지 않습니다"
@@ -606,6 +615,14 @@ contains "상품을 그릴 /shop 페이지도" "$RUN" "/shop 페이지가 없어
 contains "이어진 새 글 주소가 실제로 열린다" "$(legacy "board/free/$GUEST_ID")" '"status":200'
 contains "이어진 새 게시판 주소도" "$(legacy 'board/free')" '"status":200'
 contains "이어진 새 상품 주소도" "$(legacy "shop/$ITEM_SLUG")" '"status":200'
+contains "영카트 기획전 주소 → 옮긴 기획전" "$(legacy 'shop/event.php&ev_id=1')" '"location":"/shop/event/event-1"'
+contains "영카트 히트상품 주소 → 히트상품 기획전" "$(legacy 'shop/listtype.php&type=1')" '"location":"/shop/event/hit"'
+absent "  상품이 없던 유형의 주소는 어디로도 잇지 않는다 (없는 기획전으로 보내지 않는다)" "$(legacy 'shop/listtype.php&type=3')" '"location"'
+contains "  번호 없는 기획전 주소 → 기획전 목록" "$(legacy 'shop/event.php')" '"location":"/shop/event"'
+HIT_PAGE="$(legacy 'shop/event/hit')"
+contains "  이어진 히트상품이 실제로 열린다" "$HIT_PAGE" "히트상품"
+contains "  상품이 보인다" "$HIT_PAGE" "청바지"
+absent "  팔지 않는 상품은 보이지 않는다" "$HIT_PAGE" "단종된 상품"
 ITEM_PAGE="$(legacy "shop/$ITEM_SLUG")"
 contains "  옮긴 고시가 상품 화면에 — 영카트 키에 법정 항목 이름을 붙여" "$ITEM_PAGE" '<th scope=\"row\">제품소재</th><td>면 100%</td>'
 contains "  A/S 항목도" "$ITEM_PAGE" 'A/S 책임자와 전화번호</th><td>달빛상회 02-1234-5678'
@@ -674,6 +691,8 @@ check "주문 항목 중복 없음" "$DUP_ITEMS" "5"
 contains "FAQ 도 건너뜀 (이미 옮긴 분류의 질문은 다시 넣지 않는다)" "$RUN2" '"faqs":{"categories":0,"created":0}'
 contains "1:1 문의도 건너뜀" "$RUN2" '"tickets":{"created":0,"replies":0}'
 contains "상품 후기 · 문의도 건너뜀 (비회원 글도 원래 번호로 알아본다)" "$RUN2" '"itemReviews":{"created":0,"verified":0},"itemInquiries":{"created":0}'
+contains "기획전도 건너뛰고 (같은 주소가 있으면 건드리지 않는다)" "$RUN2" '"collections":{"created":0,"items":0}'
+check "기획전 상품 중복 없음" "$(psql_q "SELECT count(*) AS n FROM shop_collection_items")" "8"
 check "상품 후기 · 문의 중복 없음" "$(psql_q "SELECT (SELECT count(*) FROM shop_reviews) || '|' || (SELECT count(*) FROM shop_inquiries) AS x")" "4|4"
 check "후기 수도 그대로" "$(psql_q "SELECT review_count || '/' || rating_sum AS x FROM shop_products WHERE name = '기본 티셔츠'")" "2/7"
 check "1:1 문의·답변 중복 없음" "$(psql_q "SELECT count(*) AS n FROM help_replies r JOIN help_tickets t ON t.id = r.ticket_id WHERE t.ticket_no='G000001'")" "1"
