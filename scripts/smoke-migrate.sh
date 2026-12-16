@@ -282,6 +282,19 @@ check "  쓰지 않던 기획전은 숨긴 채로" "$(psql_q "SELECT is_visible 
 check "  히트상품 — 덤프 순서가 아니라 영카트 진열 순서(it_order)대로" "$(psql_q "SELECT c.title || '|' || string_agg(p.name, ',' ORDER BY i.sort_order) AS x FROM shop_collections c JOIN shop_collection_items i ON i.collection_id = c.id JOIN shop_products p ON p.id = i.product_id WHERE c.slug = 'hit' GROUP BY c.id")" "히트상품|기본 티셔츠,단종된 상품,청바지"
 check "  추천 · 할인도, 상품이 없는 유형(최신 · 인기)은 만들지 않는다" "$(psql_q "SELECT string_agg(slug, ',' ORDER BY slug) AS x FROM shop_collections WHERE slug IN ('recommend', 'sale', 'new', 'popular')")" "recommend,sale"
 contains "  옮기지 않은 꾸밈(사진 · 아래 HTML)을 알린다" "$RUN" "기획전 1개의 꾸밈"
+# 쿠폰 — 예전에는 "수동 이전을 권한다" 며 버려 회원이 받아 둔 쿠폰이 옮긴 날 사라졌다
+holder_q() { echo "SELECT coalesce(string_agg(split_part(u.email, '@', 1), ',' ORDER BY u.email), '') AS x FROM shop_user_coupons w JOIN shop_coupons c ON c.id = w.coupon_id JOIN users u ON u.id = w.user_id WHERE c.code = '$1' AND w.used_at IS NULL"; }
+contains "아직 쓰지 않은 주문 금액 쿠폰을 쿠폰함으로 옮긴다" "$RUN" '"coupons":{"created":2,"issued":5}'
+check "  회원 쿠폰은 그 회원의 쿠폰함에" "$(psql_q "$(holder_q HONG3000OFF)")" "hong"
+check "  할인 · 최소 주문 · 기간(한국 시각 그날 끝까지) · 발급형 1인 1회" "$(psql_q "SELECT discount_type || '|' || discount_value || '|' || min_amount || '|' || coalesce(max_discount::text, '-') || '|' || to_char(starts_at AT TIME ZONE 'Asia/Seoul', 'YYYY-MM-DD HH24:MI') || '|' || to_char(ends_at AT TIME ZONE 'Asia/Seoul', 'YYYY-MM-DD HH24:MI:SS') || '|' || requires_issue || '|' || per_user_limit AS x FROM shop_coupons WHERE code = 'HONG3000OFF'")" "fixed|3000|20000|-|2020-01-01 00:00|2099-12-31 23:59:59|true|1"
+check "  '전체회원' 쿠폰 — 정률 · 최대 할인" "$(psql_q "SELECT discount_type || '|' || discount_value || '|' || max_discount AS x FROM shop_coupons WHERE code = 'ALLMEMBER10'")" "percent|10|5000"
+ALLH="$(psql_q "$(holder_q ALLMEMBER10)")"
+check "  '전체회원' 쿠폰은 옮긴 회원 모두의 쿠폰함에" "$ALLH" "admin,noemail,staff,weird"
+absent "  이미 쓴 회원(hong)은 다시 받지 않는다" ",$ALLH," ",hong,"
+absent "  탈퇴한 회원은 받지 않는다" ",$ALLH," ",left,"
+check "옮기지 않는 쿠폰 — 이미 쓴 것 · 기간 지난 것 · 상품/배송비 · 탈퇴자 · 150%" "$(psql_q "SELECT count(*) AS n FROM shop_coupons WHERE code IN ('USEDCOUPON', 'OLDCOUPON', 'ITEMCOUPON', 'SHIPCOUPON', 'LEFTCOUPON', 'BROKEN150')")" "0"
+contains "  왜 빠졌는지 알린다 (기간 · 이미 씀)" "$RUN" "기간이 지난 쿠폰 1개 · 이미 쓴 쿠폰 1개"
+contains "  할인이 이상한 쿠폰도 알린다" "$RUN" "100%를 넘는 쿠폰 1개"
 # 상품정보 제공고시 — 법이 요구하는 표가 이전한 날 모든 상품에서 사라졌다
 contains "상품정보 제공고시를 옮긴다" "$RUN" "상품 1개의 상품정보 제공고시를 옮겼습니다"
 check "  영카트의 품목 · 항목 키 · 값 그대로 (PHP serialize, 한글은 바이트 길이)" "$(psql_q "SELECT info_notice->>'type' || '|' || jsonb_array_length(info_notice->'items') || '|' || (info_notice->'items'->1->>'key') || '=' || (info_notice->'items'->1->>'value') AS x FROM shop_products WHERE name = '기본 티셔츠'")" "wear|4|color=흰색, 검정"
@@ -477,6 +490,8 @@ contains "이미지 파일 안내" "$AN" "data/item/"
 contains "상품 후기 7건을 센다" "$AN" '"reviews":7'
 contains "상품 문의 5건을 센다" "$AN" '"inquiries":5'
 contains "기획전 2개를 센다" "$AN" '"events":2'
+contains "쿠폰 8개를 센다" "$AN" '"coupons":8'
+contains "  '옮기지 않는 것' 에는 상품 · 분류 · 배송비 쿠폰만" "$AN" "상품 · 분류 · 배송비 쿠폰 2개"
 absent "  '옮기지 않는 것' 에 기획전이 없다" "$AN" "진열 구성이 달라"
 absent "  '옮기지 않는 것' 에 상품 후기 · 문의가 없다" "$AN" "구매 검증을 다시 할 수 없어"
 contains "장바구니는 옮기지 않음" "$AN" "주문되지 않은 장바구니"
@@ -664,6 +679,7 @@ psql_q "DELETE FROM pages WHERE slug = 'free'" >/dev/null
 echo "── 멱등성 (다시 실행해도 중복이 없다)"
 # 대응표가 생기기 전에 옮긴 사이트를 흉내 낸다 — 글 하나의 대응을 지우고 다시 실행해도 그 글이 두 벌이 되지 않아야 한다
 psql_q "DELETE FROM legacy_urls WHERE source = 'board:free:2'" >/dev/null
+WALLET1="$(psql_q "SELECT count(*) AS n FROM shop_user_coupons")"
 RUN2="$(curl -s -b "$CK" -X POST "$MG/run" -H 'content-type: application/json' --data-binary "@$TMP/body.json")"
 contains "두 번째 실행은 회원을 건너뜀" "$RUN2" '"created":0'
 contains "게시판도 건너뜀" "$RUN2" '"boards":{"created":0'
@@ -691,6 +707,8 @@ check "주문 항목 중복 없음" "$DUP_ITEMS" "5"
 contains "FAQ 도 건너뜀 (이미 옮긴 분류의 질문은 다시 넣지 않는다)" "$RUN2" '"faqs":{"categories":0,"created":0}'
 contains "1:1 문의도 건너뜀" "$RUN2" '"tickets":{"created":0,"replies":0}'
 contains "상품 후기 · 문의도 건너뜀 (비회원 글도 원래 번호로 알아본다)" "$RUN2" '"itemReviews":{"created":0,"verified":0},"itemInquiries":{"created":0}'
+contains "쿠폰도 건너뛴다 (같은 번호가 있으면 건드리지 않는다)" "$RUN2" '"coupons":{"created":0,"issued":0}'
+check "쿠폰함 중복 없음" "$(psql_q "SELECT count(*) AS n FROM shop_user_coupons")" "$WALLET1"
 contains "기획전도 건너뛰고 (같은 주소가 있으면 건드리지 않는다)" "$RUN2" '"collections":{"created":0,"items":0}'
 check "기획전 상품 중복 없음" "$(psql_q "SELECT count(*) AS n FROM shop_collection_items")" "8"
 check "상품 후기 · 문의 중복 없음" "$(psql_q "SELECT (SELECT count(*) FROM shop_reviews) || '|' || (SELECT count(*) FROM shop_inquiries) AS x")" "4|4"

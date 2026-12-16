@@ -536,6 +536,53 @@ INSERT INTO `g5_shop_cart` VALUES
 (5,'20210605-0000005','hong','20200101120000','기본 티셔츠',19000,1,'',0,'이상한상태'),
 (6,'','hong','20200101120000','기본 티셔츠',19000,2,'',0,'쇼핑');
 
+-- 쿠폰 (예전에는 "구조가 달라 수동 이전을 권한다" 며 버려 회원이 받아 둔 쿠폰이 사라졌다)
+CREATE TABLE `g5_shop_coupon` (
+  `cp_no` INT(11) NOT NULL AUTO_INCREMENT,
+  `cp_id` VARCHAR(100) NOT NULL DEFAULT '',
+  `cp_subject` VARCHAR(255) NOT NULL DEFAULT '',
+  `cp_method` TINYINT(4) NOT NULL DEFAULT '0',
+  `cp_target` VARCHAR(255) NOT NULL DEFAULT '',
+  `mb_id` VARCHAR(255) NOT NULL DEFAULT '',
+  `cz_id` int(11) NOT NULL DEFAULT '0',
+  `cp_start` DATE NOT NULL DEFAULT '0000-00-00',
+  `cp_end` DATE NOT NULL DEFAULT '0000-00-00',
+  `cp_price` INT(11) NOT NULL DEFAULT '0',
+  `cp_type` TINYINT(4) NOT NULL DEFAULT '0',
+  `cp_trunc` INT(11) NOT NULL DEFAULT '0',
+  `cp_minimum` INT(11) NOT NULL DEFAULT '0',
+  `cp_maximum` INT(11) NOT NULL DEFAULT '0',
+  `od_id` bigint(20) unsigned NOT NULL,
+  `cp_datetime` DATETIME NOT NULL DEFAULT '0000-00-00 00:00:00',
+  PRIMARY KEY (`cp_no`),
+  UNIQUE KEY `cp_id` (`cp_id`)
+) ENGINE=MyISAM DEFAULT CHARSET=utf8;
+
+INSERT INTO `g5_shop_coupon` VALUES
+(1,'HONG3000OFF','홍길동님 감사 쿠폰',2,'','hong',0,'2020-01-01','2099-12-31',3000,0,1,20000,0,0,'2021-05-05 10:00:00'),
+(2,'ALLMEMBER10','전 회원 10% 할인',2,'','전체회원',0,'2020-01-01','2099-12-31',10,1,100,30000,5000,0,'2021-06-06 10:00:00'),
+(3,'USEDCOUPON','이미 쓴 쿠폰',2,'','hong',0,'2020-01-01','2099-12-31',1000,0,1,0,0,0,'2021-07-07 10:00:00'),
+(4,'OLDCOUPON','지난 쿠폰',2,'','hong',0,'2020-01-01','2020-06-30',1000,0,1,0,0,0,'2020-01-01 10:00:00'),
+(5,'ITEMCOUPON','티셔츠 쿠폰',0,'20200101120000','hong',0,'2020-01-01','2099-12-31',1000,0,1,0,0,0,'2021-08-08 10:00:00'),
+(6,'SHIPCOUPON','배송비 쿠폰',3,'','hong',0,'2020-01-01','2099-12-31',3000,0,1,0,0,0,'2021-08-08 10:00:00'),
+(7,'LEFTCOUPON','탈퇴자 쿠폰',2,'','left',0,'2020-01-01','2099-12-31',1000,0,1,0,0,0,'2021-08-08 10:00:00'),
+(8,'BROKEN150','150% 쿠폰',2,'','weird',0,'2020-01-01','2099-12-31',150,1,1,0,0,0,'2021-08-08 10:00:00');
+
+CREATE TABLE `g5_shop_coupon_log` (
+  `cl_id` int(11) NOT NULL AUTO_INCREMENT,
+  `cp_id` varchar(100) NOT NULL DEFAULT '',
+  `mb_id` varchar(100) NOT NULL DEFAULT '',
+  `od_id` bigint(20) NOT NULL,
+  `cp_price` int(11) NOT NULL DEFAULT '0',
+  `cl_datetime` datetime NOT NULL DEFAULT '0000-00-00 00:00:00',
+  PRIMARY KEY (`cl_id`),
+  UNIQUE KEY `idx_coupon_use` (`cp_id`, `mb_id`)
+) ENGINE=MyISAM DEFAULT CHARSET=utf8;
+
+INSERT INTO `g5_shop_coupon_log` VALUES
+(1,'ALLMEMBER10','hong',2021010112000001,3000,'2021-01-01 12:00:00'),
+(2,'USEDCOUPON','hong',2021010112000001,1000,'2021-01-01 12:00:00');
+
 -- 기획전 (예전에는 "관리자에서 새로 만드는 편이 빠르다" 며 버렸다)
 CREATE TABLE `g5_shop_event` (
   `ev_id` int(11) NOT NULL AUTO_INCREMENT,

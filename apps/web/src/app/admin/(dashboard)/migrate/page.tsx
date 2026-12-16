@@ -25,7 +25,7 @@ interface Analyze {
   levels: Array<{ level: number; count: number; role: string }>;
   boards: Array<{ table: string; slug: string; title: string; posts: number; comments: number; hasData: boolean }>;
   points: { members: number; total: number };
-  shop: { categories: number; products: number; orders: number; reviews?: number; inquiries?: number; revenue: number } | null;
+  shop: { categories: number; products: number; orders: number; reviews?: number; inquiries?: number; events?: number; coupons?: number; revenue: number } | null;
   skipped: string[];
   warnings: string[];
 }
@@ -176,6 +176,8 @@ export default function MigratePage() {
                   orders: String(analyze.shop.orders),
                   reviews: String(analyze.shop.reviews ?? 0),
                   inquiries: String(analyze.shop.inquiries ?? 0),
+                  events: String(analyze.shop.events ?? 0),
+                  coupons: String(analyze.shop.coupons ?? 0),
                 })}
               </p>
             </>

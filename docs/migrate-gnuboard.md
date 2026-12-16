@@ -174,7 +174,7 @@ DATABASE_URL=postgresql://... node scripts/migrate-gnuboard.mjs --dump gnuboard.
 | `/index.php` · `/bbs/login.php` · `/bbs/register.php` · `/bbs/search.php` · `/shop/index.php` | `/` · `/login` · `/register` · `/search` · `/shop` |
 | `/shop/event.php?ev_id=…` · `/shop/event.php` (영카트 기획전) | `/shop/event/event-<번호>` · `/shop/event` |
 | `/shop/listtype.php?type=1`~`5` (히트 · 추천 · 최신 · 인기 · 할인) | `/shop/event/hit` · `recommend` · `new` · `popular` · `sale` — 그 유형에 상품이 있었을 때만 |
-| `/shop/couponzone.php` (영카트 쿠폰존) | `/shop/coupon-zone` — 쿠폰 자체는 옮기지 않는다(아래) |
+| `/shop/couponzone.php` (영카트 쿠폰존) | `/shop/coupon-zone` — 쿠폰존에 건 쿠폰은 옮기지 않고, 회원이 이미 받은 쿠폰은 쿠폰함으로 옮긴다(아래) |
 | `/shop/itemuselist.php` · `/shop/itemqalist.php` (영카트 사용후기 · 상품문의 모아보기) | `/shop/reviews` · `/shop/qna` — 후기 · 문의도 함께 옮긴다(아래) |
 
 - **옛 도메인을 이 사이트로 연결해야 동작합니다.** DNS 를 새 서버로 돌리거나, 옛 서버에서 모든 요청을 새 도메인의 같은 경로로 보내세요.
@@ -209,6 +209,7 @@ DATABASE_URL=postgresql://... node scripts/migrate-gnuboard.mjs --dump gnuboard.
 | `g5_shop_item_option` | 상품 옵션 | 조합형을 한 줄로 펼침 |
 | `g5_shop_order` | 주문 | 상태 매핑, **영카트 주문번호 그대로** |
 | `g5_shop_cart` | 주문 항목 | 주문된 것만 (장바구니는 제외) |
+| `g5_shop_coupon` · `g5_shop_coupon_log` | 쿠폰 · 회원 쿠폰함 | 영카트 주문서가 고르게 해 주는 쿠폰만 — 주문 금액 쿠폰(`cp_method` 2) · 기간이 남았고 · 그 회원이 아직 쓰지 않은 것. 쿠폰 번호를 코드로, 발급형 · 1인 1회 · 할인(정액/정률 · 최대 할인 · 최소 주문) · 기간(한국 시각 그날 끝까지) 그대로. `'전체회원'` 쿠폰은 옮긴 회원 모두(이미 쓴 회원 · 탈퇴한 회원 빼고)의 쿠폰함에. 같은 번호의 쿠폰이 이미 있으면 건드리지 않는다 |
 | `g5_shop_event` · `g5_shop_event_item` | 기획전 | 이름 · 상품 · 쓰는지(`ev_use` 0 이면 숨긴 채로) · 소개는 글자만(`ev_head_html` 의 사진 · 아래 HTML `ev_tail_html` 은 옮기지 않고 알린다) · 주소는 `event-<번호>` · 같은 주소의 기획전이 이미 있으면 건드리지 않는다 |
 | `g5_shop_item.it_type1~5` | 기획전 | 영카트 첫 화면의 히트 · 추천 · 최신 · 인기 · 할인 진열을 유형마다 기획전 하나로(`hit` · `recommend` · `new` · `popular` · `sale`), 영카트 진열 순서(`it_order`)대로 · 상품이 없는 유형은 만들지 않는다 |
 | `g5_shop_item_use` | 상품 후기 | 별점·작성일·판매자 답변 그대로 · 제목은 본문 첫 줄로, HTML 본문은 평문으로, 본문 속 사진은 후기 사진(5장까지, 옛 `/data/` 주소는 새 주소로) · **구매 인증** — 쓴 회원의 옮긴 주문에 그 상품이 결제된 채 있으면 그 주문번호를 근거로 남깁니다(없으면 인증 표시 없이) · 운영자 승인(`is_confirm`) 전 후기는 숨긴 채로 · 별점이 1~5 가 아니면 지어내지 않고 빼고 알립니다 · 상품당 1인 1회라 같은 회원의 두 번째 후기는 뺍니다 · 탈퇴한 회원의 후기는 "탈퇴한 회원" 으로 |
@@ -227,7 +228,8 @@ DATABASE_URL=postgresql://... node scripts/migrate-gnuboard.mjs --dump gnuboard.
 | 기본 설정 (사업자정보·가입 레벨·추천인 외) | 값의 뜻이 서로 달라 옮기면 틀린 설정이 됩니다 |
 | 관리 권한 (`g5_auth`) | 그누보드는 메뉴마다 권한을 주지만 Brick 은 역할(관리자·운영자)로 정합니다 |
 | 그룹 접근 회원 | 그누보드는 회원을 하나씩 지정하지만 Brick 의 그룹 권한은 등급으로 정합니다 |
-| 쿠폰 (`g5_shop_coupon`) | 발급 조건(대상 회원·상품·기간)의 구조가 다릅니다 |
+| 상품 · 분류 · 배송비 쿠폰 (`g5_shop_coupon` 의 `cp_method` 0 · 1 · 3) | Brick 쿠폰은 주문 금액에서 깎는 것만 있습니다 — 주문 금액 쿠폰으로 바꾸면 정하지 않은 상품에도 할인이 붙습니다. 몇 개인지 리허설에서 알립니다 |
+| 기간이 지났거나 이미 쓴 쿠폰 | 쓸 수 없는 쿠폰입니다 |
 | 주문되지 않은 장바구니 | 옮길 의미가 없습니다 |
 
 ---

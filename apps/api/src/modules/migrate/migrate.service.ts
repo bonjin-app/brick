@@ -72,6 +72,8 @@ export interface AnalyzeResult {
     inquiries: number;
     /** 기획전 (영카트 g5_shop_event) */
     events: number;
+    /** 쿠폰 (영카트 g5_shop_coupon — 발급 한 건이 한 줄) */
+    coupons: number;
     /** 주문 상태 분포 → Brick 상태로 어떻게 접히는지 */
     orderStatus: Array<{ from: string; to: string; count: number }>;
     revenue: number;
@@ -128,6 +130,8 @@ export interface RunResult {
   itemInquiries: { created: number };
   /** 영카트 기획전 · 유형별 진열(히트 · 추천 …) → Brick 기획전 */
   collections: { created: number; items: number };
+  /** 영카트 쿠폰 — 아직 쓰지 않았고 기간이 남은 주문 금액 쿠폰만, 회원 쿠폰함으로 */
+  coupons: { created: number; issued: number };
   points: { granted: number; total: number };
   shop: {
     categories: number;
@@ -404,6 +408,7 @@ export class MigrateService {
         reviews: countRows(YC_TABLES.itemUse),
         inquiries: countRows(YC_TABLES.itemQa),
         events: countRows("shop_event"),
+        coupons: countRows("shop_coupon"),
         orderStatus: [...statusCounts.entries()]
           .map(([from, v]) => ({ from, to: v.to, count: v.count }))
           .sort((a, b) => b.count - a.count),
@@ -464,10 +469,15 @@ export class MigrateService {
     // 영카트가 있어도 옮기지 않는 것들
     if (shop) {
       // 상품 후기 · 상품 문의는 옮긴다 (importItemReviews) — 예전에는 여기서 "옮기지 않는다" 고 알렸다
+      // 주문 금액 쿠폰은 옮긴다 (importCoupons) — 상품 · 분류 · 배송비 쿠폰만 Brick 에 같은 것이 없다
       if (tables.has(`${prefix}shop_coupon`)) {
-        skipped.push(
-          `${prefix}shop_coupon — 쿠폰 · 발급 조건(대상 회원·상품·기간)의 구조가 달라 수동 이전을 권합니다`,
-        );
+        let other = 0;
+        for (const row of readRows(dump, `${prefix}shop_coupon`, tables)) if (Number(row.cp_method) !== 2) other += 1;
+        if (other) {
+          skipped.push(
+            `${prefix}shop_coupon 중 상품 · 분류 · 배송비 쿠폰 ${other}개 — Brick 쿠폰은 주문 금액에서 깎는 것만 있습니다(주문 금액 쿠폰은 옮깁니다)`,
+          );
+        }
       }
       // 기획전(shop_event)과 유형별 진열(it_type1~5)은 Brick 기획전으로 옮긴다 (importShopEvents)
       if (tables.has(`${prefix}${YC_TABLES.cart}`)) {
@@ -530,6 +540,7 @@ export class MigrateService {
       itemReviews: { created: 0, verified: 0 },
       itemInquiries: { created: 0 },
       collections: { created: 0, items: 0 },
+      coupons: { created: 0, issued: 0 },
       points: { granted: 0, total: 0 },
       shop: { categories: 0, products: 0, options: 0, orders: 0, orderItems: 0, skipped: 0 },
       warnings,
@@ -2314,6 +2325,7 @@ export class MigrateService {
     await this.importWishlist(dump, tables, prefix, memberMap, itemMap, result, warnings);
     await this.importItemReviews(dump, tables, prefix, memberMap, itemMap, fixMedia, result, warnings);
     await this.importShopEvents(dump, tables, prefix, itemMap, result, warnings);
+    await this.importCoupons(dump, tables, prefix, memberMap, result, warnings);
   }
 
   /**
@@ -2612,6 +2624,109 @@ export class MigrateService {
     if (decorated) {
       warnings.push(`기획전 ${decorated}개의 꾸밈(소개의 사진 · 아래 HTML)은 옮기지 않았습니다 — 소개는 글자만 옮깁니다. 관리자 → 기획전에서 다듬어 주세요.`);
     }
+  }
+
+  /**
+   * 영카트 쿠폰(`g5_shop_coupon` · 쓴 기록 `g5_shop_coupon_log`) → 회원 쿠폰함.
+   *
+   * 예전에는 "구조가 달라 수동 이전을 권한다" 며 버렸다. 그러면 회원이 받아 둔 쿠폰이 옮긴 날 사라진다 —
+   * 운영자는 누가 무엇을 받았는지 다시 찾아 손으로 줄 수 없다. 영카트 쿠폰 한 줄은 "한 회원에게 준 쿠폰
+   * 하나"(`mb_id`, 또는 모든 회원이 한 번씩 쓰는 `'전체회원'`)이고, Brick 의 발급형 쿠폰(쿠폰함)과 뜻이 같다.
+   *
+   * 옮기는 것은 **지금 쓸 수 있는 것**만이다 — 영카트가 주문서에서 고르게 해 주는 조건 그대로:
+   *   주문 금액 쿠폰(`cp_method` 2) · 기간이 남았다(`cp_end` ≥ 오늘) · 그 회원이 아직 쓰지 않았다(쓴 기록이 없다).
+   * 상품 · 분류 · 배송비 쿠폰은 Brick 에 같은 것이 없어 옮기지 않고 몇 개인지 알린다 — 주문 금액에서 깎는
+   * 쿠폰으로 바꾸면 운영자가 정하지 않은 상품에도 할인이 붙는다.
+   *
+   * 쿠폰 번호(`cp_id`)를 그대로 코드로 쓰고 발급형 · 1인 1회로 만든다 — 번호가 새어 나가도 쿠폰함에 받은
+   * 회원만 쓴다. 같은 코드의 쿠폰이 이미 있으면 건드리지 않는다(다시 실행했거나 운영자가 만든 것).
+   */
+  private async importCoupons(
+    dump: string,
+    tables: Map<string, DumpTable>,
+    prefix: string,
+    memberMap: Map<string, string>,
+    result: RunResult,
+    warnings: string[],
+  ): Promise<void> {
+    const cpTable = `${prefix}shop_coupon`;
+    if (!tables.has(cpTable) || !(await this.tableExists("shop_user_coupons"))) return;
+    const left = new Set<string>();
+    for (const row of readRows(dump, `${prefix}member`, tables)) {
+      if (String(row.mb_leave_date ?? "").trim()) left.add(String(row.mb_id ?? "").trim());
+    }
+    /** 쓴 기록 — 쿠폰 번호마다 쓴 회원 */
+    const usedBy = new Map<string, Set<string>>();
+    for (const row of tables.has(`${prefix}shop_coupon_log`) ? readRows(dump, `${prefix}shop_coupon_log`, tables) : []) {
+      const cpId = String(row.cp_id ?? "").trim();
+      const set = usedBy.get(cpId) ?? new Set<string>();
+      set.add(String(row.mb_id ?? "").trim());
+      usedBy.set(cpId, set);
+    }
+    // 영카트는 날짜를 한국 시각의 날로 비교한다 (G5_TIME_YMD)
+    const today = new Date(Date.now() + 9 * 3600_000).toISOString().slice(0, 10);
+    const day = (v: unknown) => {
+      const d = String(v ?? "").trim();
+      return /^\d{4}-\d\d-\d\d$/.test(d) && !d.startsWith("0000") ? d : null;
+    };
+    let expired = 0;
+    let used = 0;
+    let bad = 0;
+    let existed = 0;
+    for (const row of readRows(dump, cpTable, tables)) {
+      if (Number(row.cp_method) !== 2) continue; // 알림은 분석 단계의 "옮기지 않는 것" 에
+      const code = String(row.cp_id ?? "").trim();
+      const end = day(row.cp_end);
+      if (!code) continue;
+      if (!end || end < today) { expired += 1; continue; }
+      const percent = Number(row.cp_type) === 1;
+      const value = Math.floor(Number(row.cp_price) || 0);
+      // 0원 · 100% 넘는 쿠폰은 지어내지 않는다
+      if (value <= 0 || (percent && value > 100) || code.length > 50) { bad += 1; continue; }
+      const owner = String(row.mb_id ?? "").trim();
+      const usedSet = usedBy.get(code) ?? new Set<string>();
+      const holders = owner === "전체회원"
+        ? [...memberMap.entries()].filter(([gnu]) => !left.has(gnu) && !usedSet.has(gnu)).map(([, id]) => id)
+        : !left.has(owner) && !usedSet.has(owner) && memberMap.has(owner) ? [memberMap.get(owner)!] : [];
+      if (!holders.length) {
+        if (usedSet.size) used += 1;
+        continue;
+      }
+      const id = uuidv7();
+      const start = day(row.cp_start);
+      const max = Math.floor(Number(row.cp_maximum) || 0);
+      const { rows: made } = await this.db.execute(sql`
+        INSERT INTO shop_coupons
+          (id, code, name, discount_type, discount_value, min_amount, max_discount,
+           starts_at, ends_at, is_active, per_user_limit, requires_issue)
+        VALUES
+          (${id}, ${code}, ${(htmlToPlain(row.cp_subject, true).replace(/\s+/g, " ") || code).slice(0, 200)},
+           ${percent ? "percent" : "fixed"}, ${value}, ${Math.max(0, Math.floor(Number(row.cp_minimum) || 0))},
+           ${max > 0 ? max : null},
+           ${start ? sql`${`${start}T00:00:00+09:00`}::timestamptz` : sql`NULL`},
+           ${`${end}T23:59:59.999+09:00`}::timestamptz, true, 1, true)
+        ON CONFLICT (code) DO NOTHING
+        RETURNING id
+      `);
+      if (!made.length) { existed += 1; continue; }
+      for (let i = 0; i < holders.length; i += 500) {
+        const chunk = holders.slice(i, i + 500);
+        const { rows: given } = await this.db.execute(sql`
+          INSERT INTO shop_user_coupons (id, coupon_id, user_id, issued_at)
+          VALUES ${sql.join(chunk.map((uid) => sql`(${uuidv7()}, ${id}::uuid, ${uid}::uuid, ${parseGnuDate(String(row.cp_datetime ?? "")) ?? new Date()})`), sql`, `)}
+          ON CONFLICT DO NOTHING
+          RETURNING id
+        `);
+        result.coupons.issued += given.length;
+      }
+      result.coupons.created += 1;
+    }
+    if (result.coupons.created) {
+      warnings.push(`아직 쓰지 않은 쿠폰 ${result.coupons.created}개를 회원 ${result.coupons.issued}명의 쿠폰함으로 옮겼습니다(주문 금액 쿠폰, 기간 그대로 · 1인 1회).`);
+    }
+    if (expired || used) warnings.push(`기간이 지난 쿠폰 ${expired}개 · 이미 쓴 쿠폰 ${used}개는 옮기지 않았습니다.`);
+    if (bad) warnings.push(`할인액이 0원이거나 100%를 넘는 쿠폰 ${bad}개는 옮기지 않았습니다.`);
+    if (existed) warnings.push(`쿠폰 ${existed}개는 같은 번호의 쿠폰이 이미 있어 건드리지 않았습니다(다시 실행했다면 지난번에 옮긴 것입니다).`);
   }
 
   /** 열이 모두 있는가 — 플러그인이 낡아 새 열이 없을 수 있다 (현재 스키마만 본다) */
