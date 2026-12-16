@@ -516,7 +516,7 @@ tcoupon() { # tcoupon <코드> <추가 JSON 조각> → HTTP 코드
 }
 check "상품 쿠폰 저장" "$(tcoupon ITEM3000 ",\"target_type\":\"product\",\"target_product_id\":\"$PA\"")" "200"
 check "  대상 상품을 고르지 않으면 400" "$(tcoupon ITEMNONE ',"target_type":"product"')" "400"
-check "  다른 칸에 남은 값은 버린다 (주문 전체 쿠폰에 상품을 적어도 대상 없음)" "$(tcoupon ORDERX ",\"target_type\":\"order\",\"target_product_id\":\"$PA\"" >/dev/null; psql_q "SELECT target_type || '|' || coalesce(target_id::text, '-') AS x FROM shop_coupons WHERE code = 'ORDERX'")" "order|-"
+check "  고른 상품은 할인 대상을 바꿔도 남는다 (운영자가 고른 값을 버리지 않는다)" "$(tcoupon ORDERX ",\"target_type\":\"order\",\"target_product_id\":\"$PA\"" >/dev/null; psql_q "SELECT target_type || '|' || (target_product_id::text = '$PA') AS x FROM shop_coupons WHERE code = 'ORDERX'")" "order|true"
 contains "  관리 화면에 대상 상품이 다시 보인다" "$(curl -s -b "$CK" "$SHOP/admin/coupons?q=ITEM3000")" "\"target_product_id\":\"$PA\""
 tquote() { # tquote <냄비 수> <컵 수> <쿠폰>
   printf '{"items":[{"productId":"%s","quantity":%s},{"productId":"%s","quantity":%s}],"couponCode":"%s","postcode":"06236"}' "$PA" "$1" "$PB" "$2" "$3" > "$TMP/tq.json"
@@ -536,6 +536,8 @@ GONE="$(curl -s -b "$CK" -X POST "$SHOP/admin/products" -H 'content-type: applic
 tcoupon ITEMGONE ",\"target_type\":\"product\",\"target_product_id\":\"$GONE\"" >/dev/null
 curl -s -b "$CK" -X DELETE "$SHOP/admin/products/$GONE" -o /dev/null
 contains "대상 상품이 지워지면 쓸 수 없다 (주문 전체로 넓어지지 않는다)" "$(tquote 1 1 ITEMGONE)" "대상 상품이나 분류가 없어져"
+printf '{"items":[{"productId":"%s","quantity":1}],"couponCode":"ORDERX"}' "$PB" > "$TMP/tqx.json"
+check "  할인 대상이 주문 전체면 남은 상품 칸은 보지 않는다 (냄비 없이 컵만 사도 3,000)" "$(curl -s -X POST "$SHOP/quote" -H 'content-type: application/json' --data-binary "@$TMP/tqx.json" | jq_get "['couponDiscount']")" "3000"
 check "주문 전체 쿠폰은 예전처럼 (상품 합계에서, 항목에 적지 않는다)" "$(curl -s -b "$CK" -X POST "$SHOP/admin/coupons" -H 'content-type: application/json' -d '{"code":"ALL3000","name":"전체","discount_type":"fixed","discount_value":3000}' >/dev/null; python3 -c "import sys,json;d=json.load(sys.stdin);print([d['couponDiscount'], d['itemCouponDiscount']])" <<< "$(tquote 1 1 ALL3000)")" "[3000, 0]"
 
 echo "── 부분 취소 · 매출: 상품 쿠폰 할인은 그 상품이 진다"

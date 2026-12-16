@@ -369,8 +369,8 @@ export async function assertCouponMemberUse(
 
 /** 쿠폰의 할인 대상 이름 — 쿠폰함 · 쿠폰존이 "○○ 상품에만" 을 보인다. 쿠폰 별칭은 `c` */
 export const couponTargetNameSql = sql`CASE c.target_type
-  WHEN 'product' THEN (SELECT name FROM shop_products WHERE id = c.target_id)
-  WHEN 'category' THEN (SELECT name FROM shop_categories WHERE id = c.target_id) END`;
+  WHEN 'product' THEN (SELECT name FROM shop_products WHERE id = c.target_product_id)
+  WHEN 'category' THEN (SELECT name FROM shop_categories WHERE id = c.target_category_id) END`;
 
 /** 쿠폰함 · 쿠폰존의 "○○ 상품에만" 한 줄 — 주문 전체 쿠폰이면 null */
 export function couponTargetNote(type: unknown, name: unknown): string | null {
@@ -387,7 +387,9 @@ async function couponTargetLines(
   lines: PricedLine[],
   c: Record<string, unknown>,
 ): Promise<{ lines: PricedLine[]; name: string } | null> {
-  const targetId = String(c.target_id ?? "");
+  // 어느 칸을 쓰는지는 할인 대상이 정한다 — 다른 칸에 남은 값은 보지 않는다
+  const targetId = String((c.target_type === "product" ? c.target_product_id : c.target_category_id) ?? "");
+  if (!targetId) return null;
   if (c.target_type === "product") {
     const { rows } = await db.execute(sql`SELECT name FROM shop_products WHERE id = ${targetId}::uuid LIMIT 1`);
     if (!rows[0]) return null;
@@ -434,7 +436,8 @@ async function applyCoupon(
   const { rows } = await db.execute(sql`
     SELECT id, code, discount_type, discount_value, min_amount, max_discount, usage_limit, used_count,
            starts_at, ends_at, is_active,
-           per_user_limit, first_purchase_only, grade_id, requires_issue, target_type, target_id
+           per_user_limit, first_purchase_only, grade_id, requires_issue,
+           target_type, target_product_id, target_category_id
     FROM shop_coupons WHERE upper(code) = ${trimmed} LIMIT 1
   `);
   const c = rows[0];

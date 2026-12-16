@@ -1401,8 +1401,7 @@ export default definePlugin(async (ctx) => {
              usage_limit, used_count, is_active,
              per_user_limit, first_purchase_only, grade_id, requires_issue, birthday_auto,
              zone_listed, zone_point, zone_limit, target_type,
-             CASE WHEN target_type = 'product' THEN target_id::text END AS target_product_id,
-             CASE WHEN target_type = 'category' THEN target_id::text END AS target_category_id,
+             target_product_id, target_category_id,
              (SELECT count(*) FROM shop_user_coupons uc WHERE uc.coupon_id = shop_coupons.id) AS issued_count,
              -- 폼의 날짜 칸은 사이트 시간대의 날짜를 받는다(UTC 로 자르면 한국 시간 오전 9시 전에 하루가 어긋난다)
              to_char(starts_at AT TIME ZONE ${SITE_TZ}, 'YYYY-MM-DD') AS starts_at,
@@ -1422,12 +1421,14 @@ export default definePlugin(async (ctx) => {
         INSERT INTO shop_coupons
           (id, code, name, discount_type, discount_value, min_amount, max_discount, usage_limit,
            is_active, per_user_limit, first_purchase_only, grade_id, requires_issue, birthday_auto,
-           starts_at, ends_at, zone_listed, zone_point, zone_limit, target_type, target_id)
+           starts_at, ends_at, zone_listed, zone_point, zone_limit,
+           target_type, target_product_id, target_category_id)
         VALUES (${id}, ${c.code}, ${c.name}, ${c.type}, ${c.value}, ${c.minAmount}, ${c.maxDiscount},
                 ${c.usageLimit}, ${c.isActive},
                 ${c.perUserLimit}, ${c.firstPurchaseOnly}, ${c.gradeId}::uuid, ${c.requiresIssue},
                 ${c.birthdayAuto}, ${dayStart(c.startsOn)}, ${dayEnd(c.endsOn)},
-                ${c.zoneListed}, ${c.zonePoint}, ${c.zoneLimit}, ${c.targetType}, ${c.targetId}::uuid)
+                ${c.zoneListed}, ${c.zonePoint}, ${c.zoneLimit},
+                ${c.targetType}, ${c.targetProductId}::uuid, ${c.targetCategoryId}::uuid)
       `);
     } catch (err) {
       if (isUniqueViolation(err, "shop_coupons_code")) {
@@ -1450,7 +1451,8 @@ export default definePlugin(async (ctx) => {
         birthday_auto = ${c.birthdayAuto},
         starts_at = ${dayStart(c.startsOn)}, ends_at = ${dayEnd(c.endsOn)},
         zone_listed = ${c.zoneListed}, zone_point = ${c.zonePoint}, zone_limit = ${c.zoneLimit},
-        target_type = ${c.targetType}, target_id = ${c.targetId}::uuid
+        target_type = ${c.targetType},
+        target_product_id = ${c.targetProductId}::uuid, target_category_id = ${c.targetCategoryId}::uuid
       WHERE id = ${req.params.id}::uuid
     `);
     return { ok: true };
@@ -3552,14 +3554,20 @@ function validateCoupon(b: Record<string, unknown>) {
   if (!Number.isFinite(zonePoint) || zonePoint < 0) throw new ShopError(400, "쿠폰존 교환 포인트는 0 이상이어야 합니다.");
   const zoneLimit = num(b.zone_limit);
   if (zoneLimit !== null && !(zoneLimit >= 1)) throw new ShopError(400, "쿠폰존 수량은 1 이상이어야 합니다.");
-  // 할인 대상 — 고른 대상의 칸만 읽는다(다른 칸에 남은 값은 버린다)
+  // 할인 대상 — 고른 상품 · 분류는 그대로 저장하고(할인 대상을 잠깐 바꿨다 되돌려도 남는다),
+  // 어느 칸을 쓰는지는 할인 대상이 정한다(pricing.ts couponTargetLines)
   const targetType = String(b.target_type ?? "").trim() || "order";
   if (!["order", "product", "category"].includes(targetType)) throw new ShopError(400, "할인 대상이 올바르지 않습니다.");
-  const targetId = targetType === "order" ? null
-    : String((targetType === "product" ? b.target_product_id : b.target_category_id) ?? "").trim() || null;
-  if (targetType !== "order" && !(targetId && UUID_RE.test(targetId))) {
-    throw new ShopError(400, targetType === "product" ? "할인 대상 상품을 골라주세요." : "할인 대상 분류를 골라주세요.");
-  }
+  const uuidOrNull = (v: unknown) => {
+    const s = String(v ?? "").trim();
+    if (!s) return null;
+    if (!UUID_RE.test(s)) throw new ShopError(400, "할인 대상이 올바르지 않습니다.");
+    return s;
+  };
+  const targetProductId = uuidOrNull(b.target_product_id);
+  const targetCategoryId = uuidOrNull(b.target_category_id);
+  if (targetType === "product" && !targetProductId) throw new ShopError(400, "할인 대상 상품을 골라주세요.");
+  if (targetType === "category" && !targetCategoryId) throw new ShopError(400, "할인 대상 분류를 골라주세요.");
   return {
     code,
     name: String(b.name ?? "").trim() || code,
@@ -3578,7 +3586,7 @@ function validateCoupon(b: Record<string, unknown>) {
     requiresIssue:
       b.requires_issue === true || b.requires_issue === "true" ||
       b.birthday_auto === true || b.birthday_auto === "true" || zoneListed,
-    startsOn, endsOn, zoneListed, zonePoint, zoneLimit, targetType, targetId,
+    startsOn, endsOn, zoneListed, zonePoint, zoneLimit, targetType, targetProductId, targetCategoryId,
     birthdayAuto: b.birthday_auto === true || b.birthday_auto === "true",
   };
 }

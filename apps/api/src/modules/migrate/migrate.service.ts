@@ -2659,7 +2659,7 @@ export class MigrateService {
     const cpTable = `${prefix}shop_coupon`;
     if (!tables.has(cpTable) || !(await this.tableExists("shop_user_coupons"))) return;
     // 쇼핑몰 플러그인이 낡아 대상 칸이 없으면 주문 금액 쿠폰만 옮긴다
-    const canTarget = await this.columnsExist("shop_coupons", ["target_type", "target_id"]);
+    const canTarget = await this.columnsExist("shop_coupons", ["target_type", "target_product_id", "target_category_id"]);
     /** 아래 분류가 있는 영카트 분류 — 영카트 분류 번호는 부모 번호로 시작한다(10 → 1010) */
     const caIds = [...catMap.keys()];
     const hasChild = (caId: string) => caIds.some((c) => c.length > caId.length && c.startsWith(caId));
@@ -2725,14 +2725,14 @@ export class MigrateService {
         INSERT INTO shop_coupons
           (id, code, name, discount_type, discount_value, min_amount, max_discount,
            starts_at, ends_at, is_active, per_user_limit, requires_issue
-           ${canTarget ? sql`, target_type, target_id` : sql``})
+           ${canTarget ? sql`, target_type, target_product_id, target_category_id` : sql``})
         VALUES
           (${id}, ${code}, ${(htmlToPlain(row.cp_subject, true).replace(/\s+/g, " ") || code).slice(0, 200)},
            ${percent ? "percent" : "fixed"}, ${value}, ${Math.max(0, Math.floor(Number(row.cp_minimum) || 0))},
            ${max > 0 ? max : null},
            ${start ? sql`${`${start}T00:00:00+09:00`}::timestamptz` : sql`NULL`},
            ${`${end}T23:59:59.999+09:00`}::timestamptz, true, 1, true
-           ${canTarget ? sql`, ${targetType}, ${targetId}::uuid` : sql``})
+           ${canTarget ? sql`, ${targetType}, ${targetType === "product" ? targetId : null}::uuid, ${targetType === "category" ? targetId : null}::uuid` : sql``})
         ON CONFLICT (code) DO NOTHING
         RETURNING id
       `);
