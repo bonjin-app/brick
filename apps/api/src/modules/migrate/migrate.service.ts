@@ -18,7 +18,7 @@ import {
 } from "./gnuboard-map.js";
 import {
   YC_TABLES, address, categoryParentId, categorySlug, hasYoungcart, itemImages,
-  itemSlug, itemStatus, orderStatus, parseItemOption, parsePhpStringMap, paymentMethod, postcode, YC_LIST_TYPES,
+  itemSlug, itemStatus, orderStatus, parseItemOption, parsePhpStringMap, paymentMethod, postcode, shippingType, YC_LIST_TYPES,
 } from "./youngcart-map.js";
 
 /**
@@ -2074,6 +2074,8 @@ export class MigrateService {
     const hasInfoNotice = await this.columnsExist("shop_products", ["info_notice"]);
     let infoNotices = 0;
     let infoUnreadable = 0;
+    /** 상품별 배송비(조건부 무료 · 유료 · 수량별)를 쓰던 상품 — Brick 에 같은 것이 없어 기본 배송비로 옮긴다 */
+    let perItemShipping = 0;
     for (const row of readRows(dump, `${prefix}${YC_TABLES.item}`, tables)) {
       const itId = String(row.it_id ?? "").trim();
       if (!itId) continue;
@@ -2117,7 +2119,10 @@ export class MigrateService {
            ${price}, ${listPrice},
            ${Math.max(0, Math.floor(Number(row.it_stock_qty ?? 0)) || 0)},
            ${itemStatus(row as never)},
-           ${String(row.it_sc_type ?? "") === "2"},
+           -- 영카트 배송비 유형(it_sc_type): 0 쇼핑몰 기본 · 1 무료배송 · 2 조건부 무료 · 3 유료 · 4 수량별.
+           -- 예전에는 2 를 무료배송으로 옮겼다 — 조건부 무료(기준 금액 미만이면 받는다) 상품이 늘 무료가 되고
+           -- 정작 무료배송(1) 상품은 배송비를 받았다 (shop.lib.php get_item_sendcost)
+           ${shippingType(row.it_sc_type) === "free"},
            ${Math.floor(Number(row.it_order ?? 0)) || 0},
            0,
            ${Math.max(0, Math.floor(Number(row.it_hit ?? 0)) || 0)},
@@ -2127,6 +2132,7 @@ export class MigrateService {
            ${String(row.it_notax ?? "0") === "1"})
       `);
       itemMap.set(itId, id);
+      if (shippingType(row.it_sc_type) === "per-item") perItemShipping += 1;
       shopUrls.push([legacyKey.item(itId), `/shop/${encodeURIComponent(slug)}`, id]);
       result.shop.products += 1;
 
@@ -2150,6 +2156,11 @@ export class MigrateService {
     }
 
     if (infoNotices) warnings.push(`상품 ${infoNotices}개의 상품정보 제공고시를 옮겼습니다.`);
+    if (perItemShipping) {
+      warnings.push(
+        `상품별 배송비(조건부 무료 · 유료 · 수량별)를 쓰던 상품 ${perItemShipping}개는 쇼핑몰 기본 배송비로 옮겼습니다 — Brick 에는 상품별 배송비가 없습니다. 배송비를 확인해 주세요.`,
+      );
+    }
     if (infoUnreadable) {
       warnings.push(
         `상품 ${infoUnreadable}개의 상품정보 제공고시(it_info_value)를 읽지 못해 비워 두었습니다 — 관리자 → 상품에서 다시 적어주세요.`,

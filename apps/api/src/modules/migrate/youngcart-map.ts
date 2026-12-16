@@ -288,3 +288,15 @@ export const YC_LIST_TYPES: ReadonlyArray<readonly [number, string, string]> = [
   [4, "popular", "인기상품"],
   [5, "sale", "할인상품"],
 ];
+
+/**
+ * 영카트 상품의 배송비 유형(`it_sc_type`, shop.lib.php `get_item_sendcost`).
+ *   0 쇼핑몰 기본 설정 · 1 무료배송 · 2 조건부 무료(상품 금액이 it_sc_minimum 미만이면 it_sc_price) ·
+ *   3 유료(it_sc_price) · 4 수량별 부과(it_sc_qty 개마다 it_sc_price)
+ */
+export function shippingType(v: unknown): "default" | "free" | "per-item" {
+  const n = Math.floor(Number(v ?? 0)) || 0;
+  if (n === 1) return "free";
+  if (n >= 2 && n <= 4) return "per-item";
+  return "default";
+}

@@ -517,8 +517,9 @@ PRODUCTS="$(psql_q "SELECT name, price, list_price, stock, status FROM shop_prod
 contains "판매중 상품 (정가 25000 > 판매가 19000 이므로 유지)" "$PRODUCTS" "기본 티셔츠|19000|25000|50|selling"
 contains "it_soldout=1 → soldout" "$PRODUCTS" "청바지|39000||0|soldout"
 contains "it_use=0 → hidden (draft 가 아니다)" "$PRODUCTS" "단종된 상품|10000||0|hidden"
-FREE="$(psql_q "SELECT free_shipping FROM shop_products WHERE name = '운동화'")"
-check "it_sc_type=2 → 무료배송" "$FREE" "true"
+# 영카트 배송비 유형: 1 무료배송 · 2 조건부 무료(기준 미만이면 받는다). 예전에는 2 를 무료로, 1 을 유료로 옮겼다
+check "it_sc_type=1 → 무료배송 · 2(조건부 무료) → 무료가 아니다" "$(psql_q "SELECT string_agg(name || '=' || free_shipping, ',' ORDER BY name) AS x FROM shop_products WHERE name IN ('운동화', '청바지')")" "운동화=false,청바지=true"
+contains "  상품별 배송비를 쓰던 상품은 기본 배송비로 옮겼다고 알린다" "$RUN" "상품별 배송비(조건부 무료 · 유료 · 수량별)를 쓰던 상품 1개"
 LIST_PRICE="$(psql_q "SELECT list_price FROM shop_products WHERE name = '청바지'")"
 check "정가가 판매가보다 낮으면 버림 (할인 표시가 거꾸로 된다)" "$LIST_PRICE" ""
 SLUG="$(psql_q "SELECT slug FROM shop_products WHERE name = '기본 티셔츠'")"
