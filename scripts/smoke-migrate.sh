@@ -284,7 +284,7 @@ check "  추천 · 할인도, 상품이 없는 유형(최신 · 인기)은 만�
 contains "  옮기지 않은 꾸밈(사진 · 아래 HTML)을 알린다" "$RUN" "기획전 1개의 꾸밈"
 # 쿠폰 — 예전에는 "수동 이전을 권한다" 며 버려 회원이 받아 둔 쿠폰이 옮긴 날 사라졌다
 holder_q() { echo "SELECT coalesce(string_agg(split_part(u.email, '@', 1), ',' ORDER BY u.email), '') AS x FROM shop_user_coupons w JOIN shop_coupons c ON c.id = w.coupon_id JOIN users u ON u.id = w.user_id WHERE c.code = '$1' AND w.used_at IS NULL"; }
-contains "아직 쓰지 않은 주문 금액 쿠폰을 쿠폰함으로 옮긴다" "$RUN" '"coupons":{"created":2,"issued":5}'
+contains "아직 쓰지 않은 주문 금액 · 상품 · 분류 쿠폰을 쿠폰함으로 옮긴다" "$RUN" '"coupons":{"created":4,"issued":7}'
 check "  회원 쿠폰은 그 회원의 쿠폰함에" "$(psql_q "$(holder_q HONG3000OFF)")" "hong"
 check "  할인 · 최소 주문 · 기간(한국 시각 그날 끝까지) · 발급형 1인 1회" "$(psql_q "SELECT discount_type || '|' || discount_value || '|' || min_amount || '|' || coalesce(max_discount::text, '-') || '|' || to_char(starts_at AT TIME ZONE 'Asia/Seoul', 'YYYY-MM-DD HH24:MI') || '|' || to_char(ends_at AT TIME ZONE 'Asia/Seoul', 'YYYY-MM-DD HH24:MI:SS') || '|' || requires_issue || '|' || per_user_limit AS x FROM shop_coupons WHERE code = 'HONG3000OFF'")" "fixed|3000|20000|-|2020-01-01 00:00|2099-12-31 23:59:59|true|1"
 check "  '전체회원' 쿠폰 — 정률 · 최대 할인" "$(psql_q "SELECT discount_type || '|' || discount_value || '|' || max_discount AS x FROM shop_coupons WHERE code = 'ALLMEMBER10'")" "percent|10|5000"
@@ -292,7 +292,11 @@ ALLH="$(psql_q "$(holder_q ALLMEMBER10)")"
 check "  '전체회원' 쿠폰은 옮긴 회원 모두의 쿠폰함에" "$ALLH" "admin,noemail,staff,weird"
 absent "  이미 쓴 회원(hong)은 다시 받지 않는다" ",$ALLH," ",hong,"
 absent "  탈퇴한 회원은 받지 않는다" ",$ALLH," ",left,"
-check "옮기지 않는 쿠폰 — 이미 쓴 것 · 기간 지난 것 · 상품/배송비 · 탈퇴자 · 150%" "$(psql_q "SELECT count(*) AS n FROM shop_coupons WHERE code IN ('USEDCOUPON', 'OLDCOUPON', 'ITEMCOUPON', 'SHIPCOUPON', 'LEFTCOUPON', 'BROKEN150')")" "0"
+check "  상품 쿠폰은 옮긴 상품으로 (영카트 cp_target 의 상품)" "$(psql_q "SELECT c.target_type || '|' || p.name || '|' || string_agg(split_part(u.email, '@', 1), ',') AS x FROM shop_coupons c JOIN shop_products p ON p.id = c.target_id JOIN shop_user_coupons w ON w.coupon_id = c.id JOIN users u ON u.id = w.user_id WHERE c.code = 'ITEMCOUPON' GROUP BY c.target_type, p.name")" "product|기본 티셔츠|hong"
+check "  아래 분류가 없는 분류 쿠폰은 그 분류로 — 정률 · 최대 할인 그대로" "$(psql_q "SELECT c.target_type || '|' || k.name || '|' || c.discount_type || '|' || c.discount_value || '|' || c.max_discount AS x FROM shop_coupons c JOIN shop_categories k ON k.id = c.target_id WHERE c.code = 'SHOESCAT'")" "category|신발|percent|10|2000"
+check "옮기지 않는 쿠폰 — 이미 쓴 것 · 기간 지난 것 · 배송비 · 탈퇴자 · 150% · 아래 분류가 있는 분류 · 없는 상품" "$(psql_q "SELECT count(*) AS n FROM shop_coupons WHERE code IN ('USEDCOUPON', 'OLDCOUPON', 'SHIPCOUPON', 'LEFTCOUPON', 'BROKEN150', 'CLOTHESCAT', 'NOITEM')")" "0"
+contains "  아래 분류가 있는 분류의 쿠폰은 왜 안 옮겼는지 알린다 (Brick 은 아래 분류까지 깎는다)" "$RUN" "아래 분류가 있는 분류의 쿠폰 1개"
+contains "  대상 상품을 못 찾은 쿠폰은 넓혀 옮기지 않고 알린다" "$RUN" "할인 대상 상품 · 분류를 옮기지 못한 쿠폰 1개"
 contains "  왜 빠졌는지 알린다 (기간 · 이미 씀)" "$RUN" "기간이 지난 쿠폰 1개 · 이미 쓴 쿠폰 1개"
 contains "  할인이 이상한 쿠폰도 알린다" "$RUN" "100%를 넘는 쿠폰 1개"
 # 상품정보 제공고시 — 법이 요구하는 표가 이전한 날 모든 상품에서 사라졌다
@@ -490,8 +494,8 @@ contains "이미지 파일 안내" "$AN" "data/item/"
 contains "상품 후기 7건을 센다" "$AN" '"reviews":7'
 contains "상품 문의 5건을 센다" "$AN" '"inquiries":5'
 contains "기획전 2개를 센다" "$AN" '"events":2'
-contains "쿠폰 8개를 센다" "$AN" '"coupons":8'
-contains "  '옮기지 않는 것' 에는 상품 · 분류 · 배송비 쿠폰만" "$AN" "상품 · 분류 · 배송비 쿠폰 2개"
+contains "쿠폰 11개를 센다" "$AN" '"coupons":11'
+contains "  '옮기지 않는 것' 에는 배송비 쿠폰만" "$AN" "배송비 쿠폰 1개"
 absent "  '옮기지 않는 것' 에 기획전이 없다" "$AN" "진열 구성이 달라"
 absent "  '옮기지 않는 것' 에 상품 후기 · 문의가 없다" "$AN" "구매 검증을 다시 할 수 없어"
 contains "장바구니는 옮기지 않음" "$AN" "주문되지 않은 장바구니"

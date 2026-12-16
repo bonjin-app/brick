@@ -41,3 +41,33 @@ export const orderRefundsJoin = sql`
     ) x
   ) r ON true
 `;
+
+/**
+ * 주문 항목 하나가 진 할인 — 부분 반품의 환불액과 상품 · 분류별 매출이 **이 정의 하나**를 쓴다.
+ *
+ *   항목에 적힌 상품 · 분류 쿠폰 할인(coupon_discount)
+ *   + 나머지 할인(주문 쿠폰 · 등급 할인 · 포인트 = discount + point_used − item_coupon_discount) × 항목 금액 ÷ 상품 합계
+ *
+ * 예전에는 모든 할인을 상품 금액 비율로 나눴다. 상품 쿠폰이 생기면 그것이 틀린다 — 쿠폰 대상이 아닌 상품을 반품한
+ * 손님이 남의 할인만큼 덜 돌려받는다. 상품 · 분류 쿠폰이 없는 주문(항목 몫이 0)은 예전과 같은 값이다.
+ * 바깥 쿼리의 주문 별칭은 `o`, 항목 별칭은 `oi`.
+ */
+export const itemDiscountShareSql = sql`(oi.coupon_discount + CASE WHEN o.subtotal > 0
+  THEN floor(((o.discount + coalesce(o.point_used, 0) - o.item_coupon_discount)::numeric * oi.line_total) / o.subtotal)
+  ELSE 0 END)`;
+
+/**
+ * 같은 정의를 반품 계산에서 — 항목의 일부 수량만 돌려줄 때는 그 수량만큼. 두 몫을 각각 내림한다
+ * (부분 반품은 여러 번 나뉘므로 매번 내림해 사업자가 손해 보지 않게 한다 — 오차는 몫마다 최대 1원).
+ */
+export function itemDiscountShare(
+  order: { subtotal: number; discount: number; pointUsed: number; itemCouponDiscount: number },
+  item: { unitPrice: number; quantity: number; couponDiscount: number },
+  qty: number,
+): number {
+  const gross = item.unitPrice * qty;
+  const own = item.quantity > 0 ? Math.floor((item.couponDiscount * qty) / item.quantity) : 0;
+  const rest = Math.max(0, order.discount + order.pointUsed - order.itemCouponDiscount);
+  const spread = order.subtotal > 0 ? Math.floor((rest * gross) / order.subtotal) : 0;
+  return own + spread;
+}

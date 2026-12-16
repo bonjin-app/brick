@@ -469,13 +469,13 @@ export class MigrateService {
     // 영카트가 있어도 옮기지 않는 것들
     if (shop) {
       // 상품 후기 · 상품 문의는 옮긴다 (importItemReviews) — 예전에는 여기서 "옮기지 않는다" 고 알렸다
-      // 주문 금액 쿠폰은 옮긴다 (importCoupons) — 상품 · 분류 · 배송비 쿠폰만 Brick 에 같은 것이 없다
+      // 주문 금액 · 상품 · 분류 쿠폰은 옮긴다 (importCoupons) — 배송비 쿠폰만 Brick 에 같은 것이 없다
       if (tables.has(`${prefix}shop_coupon`)) {
-        let other = 0;
-        for (const row of readRows(dump, `${prefix}shop_coupon`, tables)) if (Number(row.cp_method) !== 2) other += 1;
-        if (other) {
+        let ship = 0;
+        for (const row of readRows(dump, `${prefix}shop_coupon`, tables)) if (Number(row.cp_method) === 3) ship += 1;
+        if (ship) {
           skipped.push(
-            `${prefix}shop_coupon 중 상품 · 분류 · 배송비 쿠폰 ${other}개 — Brick 쿠폰은 주문 금액에서 깎는 것만 있습니다(주문 금액 쿠폰은 옮깁니다)`,
+            `${prefix}shop_coupon 중 배송비 쿠폰 ${ship}개 — Brick 쿠폰은 상품 금액에서 깎습니다(주문 금액 · 상품 · 분류 쿠폰은 옮깁니다)`,
           );
         }
       }
@@ -2325,7 +2325,7 @@ export class MigrateService {
     await this.importWishlist(dump, tables, prefix, memberMap, itemMap, result, warnings);
     await this.importItemReviews(dump, tables, prefix, memberMap, itemMap, fixMedia, result, warnings);
     await this.importShopEvents(dump, tables, prefix, itemMap, result, warnings);
-    await this.importCoupons(dump, tables, prefix, memberMap, result, warnings);
+    await this.importCoupons(dump, tables, prefix, memberMap, itemMap, catMap, result, warnings);
   }
 
   /**
@@ -2634,9 +2634,14 @@ export class MigrateService {
    * 하나"(`mb_id`, 또는 모든 회원이 한 번씩 쓰는 `'전체회원'`)이고, Brick 의 발급형 쿠폰(쿠폰함)과 뜻이 같다.
    *
    * 옮기는 것은 **지금 쓸 수 있는 것**만이다 — 영카트가 주문서에서 고르게 해 주는 조건 그대로:
-   *   주문 금액 쿠폰(`cp_method` 2) · 기간이 남았다(`cp_end` ≥ 오늘) · 그 회원이 아직 쓰지 않았다(쓴 기록이 없다).
-   * 상품 · 분류 · 배송비 쿠폰은 Brick 에 같은 것이 없어 옮기지 않고 몇 개인지 알린다 — 주문 금액에서 깎는
-   * 쿠폰으로 바꾸면 운영자가 정하지 않은 상품에도 할인이 붙는다.
+   *   주문 금액 · 상품 · 분류 쿠폰(`cp_method` 2 · 0 · 1) · 기간이 남았다(`cp_end` ≥ 오늘) · 그 회원이 아직 쓰지
+   *   않았다(쓴 기록이 없다). 상품 · 분류 쿠폰은 대상(`cp_target`)을 옮긴 상품 · 분류로 잇는다.
+   * 배송비 쿠폰은 Brick 에 같은 것이 없어 옮기지 않고 몇 개인지 알린다 — 상품 금액에서 깎는 쿠폰으로 바꾸면
+   * 운영자가 정하지 않은 할인이 된다.
+   *
+   * 분류 쿠폰은 **아래 분류가 없는 분류**의 것만 옮긴다 — 영카트는 상품의 분류가 대상과 같을 때만 깎고(`ca_id` ·
+   * `ca_id2` · `ca_id3`) 아래 분류의 상품은 깎지 않는데, Brick 분류 쿠폰은 아래 분류까지 깎는다. 아래 분류가 있는
+   * 분류의 쿠폰을 그대로 옮기면 영카트에서 깎이지 않던 상품까지 깎인다.
    *
    * 쿠폰 번호(`cp_id`)를 그대로 코드로 쓰고 발급형 · 1인 1회로 만든다 — 번호가 새어 나가도 쿠폰함에 받은
    * 회원만 쓴다. 같은 코드의 쿠폰이 이미 있으면 건드리지 않는다(다시 실행했거나 운영자가 만든 것).
@@ -2646,11 +2651,18 @@ export class MigrateService {
     tables: Map<string, DumpTable>,
     prefix: string,
     memberMap: Map<string, string>,
+    itemMap: Map<string, string>,
+    catMap: Map<string, string>,
     result: RunResult,
     warnings: string[],
   ): Promise<void> {
     const cpTable = `${prefix}shop_coupon`;
     if (!tables.has(cpTable) || !(await this.tableExists("shop_user_coupons"))) return;
+    // 쇼핑몰 플러그인이 낡아 대상 칸이 없으면 주문 금액 쿠폰만 옮긴다
+    const canTarget = await this.columnsExist("shop_coupons", ["target_type", "target_id"]);
+    /** 아래 분류가 있는 영카트 분류 — 영카트 분류 번호는 부모 번호로 시작한다(10 → 1010) */
+    const caIds = [...catMap.keys()];
+    const hasChild = (caId: string) => caIds.some((c) => c.length > caId.length && c.startsWith(caId));
     const left = new Set<string>();
     for (const row of readRows(dump, `${prefix}member`, tables)) {
       if (String(row.mb_leave_date ?? "").trim()) left.add(String(row.mb_id ?? "").trim());
@@ -2673,8 +2685,12 @@ export class MigrateService {
     let used = 0;
     let bad = 0;
     let existed = 0;
+    let noTarget = 0;
+    let parentCat = 0;
     for (const row of readRows(dump, cpTable, tables)) {
-      if (Number(row.cp_method) !== 2) continue; // 알림은 분석 단계의 "옮기지 않는 것" 에
+      const method = Number(row.cp_method);
+      if (method === 3) continue; // 배송비 쿠폰 — 알림은 분석 단계의 "옮기지 않는 것" 에
+      if (method !== 2 && method !== 0 && method !== 1) continue;
       const code = String(row.cp_id ?? "").trim();
       const end = day(row.cp_end);
       if (!code) continue;
@@ -2683,6 +2699,16 @@ export class MigrateService {
       const value = Math.floor(Number(row.cp_price) || 0);
       // 0원 · 100% 넘는 쿠폰은 지어내지 않는다
       if (value <= 0 || (percent && value > 100) || code.length > 50) { bad += 1; continue; }
+      // 대상 — 상품 · 분류 쿠폰은 옮긴 상품 · 분류로 잇는다. 대상을 못 찾으면 넓혀 옮기지 않는다
+      let targetType = "order";
+      let targetId: string | null = null;
+      if (method === 0 || method === 1) {
+        const target = String(row.cp_target ?? "").trim();
+        if (method === 1 && catMap.has(target) && hasChild(target)) { parentCat += 1; continue; }
+        targetId = (method === 0 ? itemMap.get(target) : catMap.get(target)) ?? null;
+        if (!targetId || !canTarget) { noTarget += 1; continue; }
+        targetType = method === 0 ? "product" : "category";
+      }
       const owner = String(row.mb_id ?? "").trim();
       const usedSet = usedBy.get(code) ?? new Set<string>();
       const holders = owner === "전체회원"
@@ -2698,13 +2724,15 @@ export class MigrateService {
       const { rows: made } = await this.db.execute(sql`
         INSERT INTO shop_coupons
           (id, code, name, discount_type, discount_value, min_amount, max_discount,
-           starts_at, ends_at, is_active, per_user_limit, requires_issue)
+           starts_at, ends_at, is_active, per_user_limit, requires_issue
+           ${canTarget ? sql`, target_type, target_id` : sql``})
         VALUES
           (${id}, ${code}, ${(htmlToPlain(row.cp_subject, true).replace(/\s+/g, " ") || code).slice(0, 200)},
            ${percent ? "percent" : "fixed"}, ${value}, ${Math.max(0, Math.floor(Number(row.cp_minimum) || 0))},
            ${max > 0 ? max : null},
            ${start ? sql`${`${start}T00:00:00+09:00`}::timestamptz` : sql`NULL`},
-           ${`${end}T23:59:59.999+09:00`}::timestamptz, true, 1, true)
+           ${`${end}T23:59:59.999+09:00`}::timestamptz, true, 1, true
+           ${canTarget ? sql`, ${targetType}, ${targetId}::uuid` : sql``})
         ON CONFLICT (code) DO NOTHING
         RETURNING id
       `);
@@ -2722,10 +2750,14 @@ export class MigrateService {
       result.coupons.created += 1;
     }
     if (result.coupons.created) {
-      warnings.push(`아직 쓰지 않은 쿠폰 ${result.coupons.created}개를 회원 ${result.coupons.issued}명의 쿠폰함으로 옮겼습니다(주문 금액 쿠폰, 기간 그대로 · 1인 1회).`);
+      warnings.push(`아직 쓰지 않은 쿠폰 ${result.coupons.created}개를 회원 쿠폰함으로 ${result.coupons.issued}장 옮겼습니다(기간 · 할인 대상 그대로 · 1인 1회).`);
     }
     if (expired || used) warnings.push(`기간이 지난 쿠폰 ${expired}개 · 이미 쓴 쿠폰 ${used}개는 옮기지 않았습니다.`);
     if (bad) warnings.push(`할인액이 0원이거나 100%를 넘는 쿠폰 ${bad}개는 옮기지 않았습니다.`);
+    if (noTarget) warnings.push(`할인 대상 상품 · 분류를 옮기지 못한 쿠폰 ${noTarget}개는 옮기지 않았습니다 — 주문 전체 쿠폰으로 넓히지 않습니다.`);
+    if (parentCat) {
+      warnings.push(`아래 분류가 있는 분류의 쿠폰 ${parentCat}개는 옮기지 않았습니다 — 영카트는 그 분류의 상품만 깎지만 Brick 분류 쿠폰은 아래 분류까지 깎습니다. 관리자 → 쿠폰에서 대상을 골라 다시 만들어 주세요.`);
+    }
     if (existed) warnings.push(`쿠폰 ${existed}개는 같은 번호의 쿠폰이 이미 있어 건드리지 않았습니다(다시 실행했다면 지난번에 옮긴 것입니다).`);
   }
 

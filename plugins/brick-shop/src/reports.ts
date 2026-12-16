@@ -43,7 +43,7 @@ import { SITE_TZ, siteToday } from "@brick/plugin-sdk";
 import type { PluginDb } from "@brick/plugin-sdk";
 import { ShopError } from "./types.js";
 import { t } from "./i18n.js";
-import { fullyReversedSql, orderRefundsJoin } from "./refunds.js";
+import { fullyReversedSql, itemDiscountShareSql, orderRefundsJoin } from "./refunds.js";
 
 /** 사이트 시간대 — 정의는 @brick/core 하나다 (복사본 다섯이 우연히 같길 비는 대신) */
 export { SITE_TZ };
@@ -232,13 +232,9 @@ export async function salesByProduct(
       -- 통째로 취소·환불된 주문: 수량은 상태 전이가 cancelled_qty 로 이미 뺐지만 항목 환불액은 채우지 않는다 — 금액은 여기서 뺀다
       sum(CASE WHEN ${fullyReversedSql} THEN oi.line_total ELSE oi.refunded_amount END) AS refunded,
       -- 할인 안분: 주문 할인 × (항목 정가 / 주문 상품합계). subtotal 0 방어.
-      sum(CASE WHEN o.subtotal > 0
-               THEN floor(((o.discount + coalesce(o.point_used, 0))::numeric * oi.line_total) / o.subtotal)
-               ELSE 0 END)                                   AS discount_share,
+      sum(${itemDiscountShareSql})                              AS discount_share,
       sum(CASE WHEN ${fullyReversedSql} THEN 0 ELSE oi.line_total - oi.refunded_amount
-          - CASE WHEN o.subtotal > 0
-                 THEN floor(((o.discount + coalesce(o.point_used, 0))::numeric * oi.line_total) / o.subtotal)
-                 ELSE 0 END END)                                 AS net
+          - ${itemDiscountShareSql} END)                                 AS net
     FROM shop_order_items oi
     JOIN shop_orders o ON o.id = oi.order_id
     LEFT JOIN shop_products p ON p.id = oi.product_id
@@ -307,9 +303,7 @@ export async function salesByCategory(
       sum(oi.line_total)                  AS gross,
       sum(CASE WHEN ${fullyReversedSql} THEN oi.line_total ELSE oi.refunded_amount END) AS refunded,
       sum(CASE WHEN ${fullyReversedSql} THEN 0 ELSE oi.line_total - oi.refunded_amount
-          - CASE WHEN o.subtotal > 0
-                 THEN floor(((o.discount + coalesce(o.point_used, 0))::numeric * oi.line_total) / o.subtotal)
-                 ELSE 0 END END)             AS net
+          - ${itemDiscountShareSql} END)             AS net
     FROM shop_order_items oi
     JOIN shop_orders o ON o.id = oi.order_id
     LEFT JOIN shop_products p ON p.id = oi.product_id

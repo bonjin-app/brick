@@ -501,6 +501,68 @@ printf '{"slug":"shop","title":"쇼핑몰","status":"published","blocks":[{"bloc
 curl -s -b "$CK" -X POST "$API/api/pages" -H 'content-type: application/json' --data-binary "@$TMP/shoppage.json" >/dev/null
 contains "shop 페이지가 있는 사이트에서도 /shop/coupon-zone 은 쿠폰존이다 (상품 slug 로 읽지 않는다)" "$(curl -s "$API/api/render/page?path=shop/coupon-zone&_=$RANDOM")" "ZONEFREE 쿠폰"
 
+echo "══ 상품 · 분류 쿠폰 (영카트 상품쿠폰 · 분류쿠폰) ══"
+# 주방 > 냄비 분류에 냄비(20,000), 분류 없는 컵(10,000)
+TCAT="$(curl -s -b "$CK" -X POST "$SHOP/admin/categories" -H 'content-type: application/json' -d '{"slug":"tg-kitchen","name":"주방"}' | jq_get "['id']")"
+printf '{"slug":"tg-pot-cat","name":"냄비류","parent_id":"%s"}' "$TCAT" > "$TMP/tgc2.json"
+TSUB="$(curl -s -b "$CK" -X POST "$SHOP/admin/categories" -H 'content-type: application/json' --data-binary "@$TMP/tgc2.json" | jq_get "['id']")"
+printf '{"slug":"tg-pot","name":"냄비","price":20000,"stock":99,"status":"selling","category_id":"%s"}' "$TSUB" > "$TMP/tgp.json"
+PA="$(curl -s -b "$CK" -X POST "$SHOP/admin/products" -H 'content-type: application/json' --data-binary "@$TMP/tgp.json" | jq_get "['id']")"
+PB="$(curl -s -b "$CK" -X POST "$SHOP/admin/products" -H 'content-type: application/json' -d '{"slug":"tg-cup","name":"컵","price":10000,"stock":99,"status":"selling"}' | jq_get "['id']")"
+[[ -n "$PA" && -n "$PB" ]] && ok "대상 상품 준비" || bad "대상 상품 준비"
+tcoupon() { # tcoupon <코드> <추가 JSON 조각> → HTTP 코드
+  printf '{"code":"%s","name":"%s","discount_type":"fixed","discount_value":3000%s}' "$1" "$1" "$2" > "$TMP/tc-$1.json"
+  code -b "$CK" -X POST "$SHOP/admin/coupons" -H 'content-type: application/json' --data-binary "@$TMP/tc-$1.json"
+}
+check "상품 쿠폰 저장" "$(tcoupon ITEM3000 ",\"target_type\":\"product\",\"target_product_id\":\"$PA\"")" "200"
+check "  대상 상품을 고르지 않으면 400" "$(tcoupon ITEMNONE ',"target_type":"product"')" "400"
+check "  다른 칸에 남은 값은 버린다 (주문 전체 쿠폰에 상품을 적어도 대상 없음)" "$(tcoupon ORDERX ",\"target_type\":\"order\",\"target_product_id\":\"$PA\"" >/dev/null; psql_q "SELECT target_type || '|' || coalesce(target_id::text, '-') AS x FROM shop_coupons WHERE code = 'ORDERX'")" "order|-"
+contains "  관리 화면에 대상 상품이 다시 보인다" "$(curl -s -b "$CK" "$SHOP/admin/coupons?q=ITEM3000")" "\"target_product_id\":\"$PA\""
+tquote() { # tquote <냄비 수> <컵 수> <쿠폰>
+  printf '{"items":[{"productId":"%s","quantity":%s},{"productId":"%s","quantity":%s}],"couponCode":"%s","postcode":"06236"}' "$PA" "$1" "$PB" "$2" "$3" > "$TMP/tq.json"
+  curl -s -X POST "$SHOP/quote" -H 'content-type: application/json' --data-binary "@$TMP/tq.json"
+}
+TQ="$(tquote 1 1 ITEM3000)"
+check "상품 쿠폰은 그 상품 금액에서 (3,000)" "$(echo "$TQ" | jq_get "['couponDiscount']")" "3000"
+check "  할인은 그 항목에 적힌다 (냄비 3000 · 컵 0)" "$(python3 -c "import sys,json;print([str(l.get('couponDiscount', 0)) for l in json.loads(sys.argv[1])['lines']])" "$TQ")" "['3000', '0']"
+printf '{"items":[{"productId":"%s","quantity":2}],"couponCode":"ITEM3000"}' "$PB" > "$TMP/tq0.json"
+contains "대상 상품이 장바구니에 없으면 쓸 수 없다" "$(curl -s -X POST "$SHOP/quote" -H 'content-type: application/json' --data-binary "@$TMP/tq0.json")" "냄비 상품에만 쓸 수 있는 쿠폰"
+check "정률 상품 쿠폰은 대상 금액의 %" "$(tcoupon ITEMPCT ",\"target_type\":\"product\",\"target_product_id\":\"$PA\"" >/dev/null; psql_q "UPDATE shop_coupons SET discount_type = 'percent', discount_value = 10 WHERE code = 'ITEMPCT'" >/dev/null; tquote 2 3 ITEMPCT | jq_get "['couponDiscount']")" "4000"
+check "최소 주문금액은 대상 금액으로 본다 (냄비 20,000 < 30,000 — 주문은 70,000 이어도)" "$(tcoupon ITEMMIN ",\"target_type\":\"product\",\"target_product_id\":\"$PA\",\"min_amount\":30000" >/dev/null; printf '{"items":[{"productId":"%s","quantity":1},{"productId":"%s","quantity":5}],"couponCode":"ITEMMIN"}' "$PA" "$PB" > "$TMP/tqm.json"; code -X POST "$SHOP/quote" -H 'content-type: application/json' --data-binary "@$TMP/tqm.json")" "400"
+check "분류 쿠폰은 아래 분류의 상품까지 (주방 > 냄비류 의 냄비)" "$(tcoupon CAT10 ",\"target_type\":\"category\",\"target_category_id\":\"$TCAT\"" >/dev/null; psql_q "UPDATE shop_coupons SET discount_type = 'percent', discount_value = 10 WHERE code = 'CAT10'" >/dev/null; tquote 1 1 CAT10 | jq_get "['couponDiscount']")" "2000"
+printf '{"items":[{"productId":"%s","quantity":1}],"couponCode":"CAT10"}' "$PB" > "$TMP/tqc.json"
+contains "  분류 밖 상품만 있으면 쓸 수 없다" "$(curl -s -X POST "$SHOP/quote" -H 'content-type: application/json' --data-binary "@$TMP/tqc.json")" "주방 분류 상품에만"
+GONE="$(curl -s -b "$CK" -X POST "$SHOP/admin/products" -H 'content-type: application/json' -d '{"slug":"tg-gone","name":"사라질 상품","price":5000,"status":"selling"}' | jq_get "['id']")"
+tcoupon ITEMGONE ",\"target_type\":\"product\",\"target_product_id\":\"$GONE\"" >/dev/null
+curl -s -b "$CK" -X DELETE "$SHOP/admin/products/$GONE" -o /dev/null
+contains "대상 상품이 지워지면 쓸 수 없다 (주문 전체로 넓어지지 않는다)" "$(tquote 1 1 ITEMGONE)" "대상 상품이나 분류가 없어져"
+check "주문 전체 쿠폰은 예전처럼 (상품 합계에서, 항목에 적지 않는다)" "$(curl -s -b "$CK" -X POST "$SHOP/admin/coupons" -H 'content-type: application/json' -d '{"code":"ALL3000","name":"전체","discount_type":"fixed","discount_value":3000}' >/dev/null; python3 -c "import sys,json;d=json.load(sys.stdin);print([d['couponDiscount'], d['itemCouponDiscount']])" <<< "$(tquote 1 1 ALL3000)")" "[3000, 0]"
+
+echo "── 부분 취소 · 매출: 상품 쿠폰 할인은 그 상품이 진다"
+printf '{"items":[{"productId":"%s","quantity":1},{"productId":"%s","quantity":1}],"couponCode":"ITEM3000","orderer":{"ordererName":"손님","ordererPhone":"010-1111-2222","postcode":"06236","address1":"서울"}}' "$PA" "$PB" > "$TMP/to.json"
+TNO="$(curl -s -b "$C1" -X POST "$SHOP/orders" -H 'content-type: application/json' --data-binary "@$TMP/to.json" | jq_get "['orderNo']")"
+check "주문에 적힌다 — 항목(냄비 3000 · 컵 0) · 주문(합 3000)" "$(psql_q "SELECT string_agg(i.product_name || '=' || i.coupon_discount, ',' ORDER BY i.product_name) || '|' || max(o.item_coupon_discount) || '|' || max(o.discount) AS x FROM shop_order_items i JOIN shop_orders o ON o.id = i.order_id WHERE o.order_no = '$TNO'")" "냄비=3000,컵=0|3000|3000"
+titem() { psql_q "SELECT i.id FROM shop_order_items i JOIN shop_orders o ON o.id = i.order_id WHERE o.order_no = '$TNO' AND i.product_name = '$1'"; }
+printf '{"kind":"cancel","reasonCode":"change_of_mind","items":[{"orderItemId":"%s","quantity":1}]}' "$(titem 컵)" > "$TMP/tr1.json"
+TR1="$(curl -s -b "$C1" -X POST "$SHOP/orders/$TNO/returns" -H 'content-type: application/json' --data-binary "@$TMP/tr1.json")"
+# 예전 계산(할인을 금액 비율로): 10000 − 3000×10000/30000 = 9,000 — 냄비 쿠폰의 할인을 컵 손님이 졌다
+contains "쿠폰과 상관없는 컵을 취소하면 10,000 전부 (9,000 이 아니다)" "$TR1" '"refundAmount":10000'
+curl -s -b "$C1" -X POST "$SHOP/returns/$(psql_q "SELECT r.id FROM shop_returns r JOIN shop_orders o ON o.id = r.order_id WHERE o.order_no = '$TNO'")/cancel" -o /dev/null
+printf '{"kind":"cancel","reasonCode":"change_of_mind","items":[{"orderItemId":"%s","quantity":1}]}' "$(titem 냄비)" > "$TMP/tr2.json"
+contains "냄비를 취소하면 20,000 − 3,000 = 17,000" "$(curl -s -b "$C1" -X POST "$SHOP/orders/$TNO/returns" -H 'content-type: application/json' --data-binary "@$TMP/tr2.json")" '"refundAmount":17000'
+psql_q "UPDATE shop_returns SET status = 'cancelled' WHERE order_id = (SELECT id FROM shop_orders WHERE order_no = '$TNO')" >/dev/null
+psql_q "UPDATE shop_orders SET status = 'paid', payment_status = 'paid', paid_at = now() WHERE order_no = '$TNO'" >/dev/null
+TTODAY="$(TZ=Asia/Seoul date +%F)"
+TPR="$(curl -s -b "$CK" "$SHOP/admin/reports/products?from=$TTODAY&to=$TTODAY&limit=100")"
+check "상품별 매출도 같은 정의 — 냄비 17,000 · 컵 10,000" "$(python3 -c "
+import sys,json
+p={x['productName']:x['net'] for x in json.loads(sys.argv[1])['products']}
+print(p.get('냄비'), p.get('컵'))" "$TPR")" "17000 10000"
+tcoupon ITEMISSUE ",\"target_type\":\"product\",\"target_product_id\":\"$PA\",\"requires_issue\":true,\"zone_listed\":true" >/dev/null
+curl -s -b "$CK" -X POST "$SHOP/admin/coupons/$(psql_q "SELECT id FROM shop_coupons WHERE code = 'ITEMISSUE'")/issue" -H 'content-type: application/json' -d '{"emails":["c2@cp.test"]}' >/dev/null
+contains "쿠폰함에 대상을 알린다" "$(curl -s -b "$C2" "$SHOP/me/coupons")" '"target":"냄비 상품에만"'
+contains "쿠폰존에도" "$(curl -s "$SHOP/coupon-zone")" '"target":"냄비 상품에만"'
+
 echo "결과: ${PASS}개 통과, ${FAIL}개 실패"
 # 실측을 남긴다(설정됐을 때만) — README 의 표가 실제와 같은지 CI 가 대조한다.
 # 표의 숫자는 조용히 썩는다: 단언을 더해도 아무도 그 줄을 고치지 않는다.

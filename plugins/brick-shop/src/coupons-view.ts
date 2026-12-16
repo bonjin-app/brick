@@ -105,6 +105,7 @@ const couponScript = (t: (k: string, p?: Record<string, string | number>) => str
           ? Number(c.discountValue) + '%'
           : won(c.discountValue);
         var notes = [];
+        if (c.target) notes.push(esc(c.target));
         if (c.minAmount > 0) notes.push(${JSON.stringify(t("coupons.minAmount", { amount: "__A__" }))}.replace('__A__', won(c.minAmount)));
         if (c.maxDiscount) notes.push(${JSON.stringify(t("coupons.maxDiscount", { amount: "__A__" }))}.replace('__A__', won(c.maxDiscount)));
         if (c.endsAt) notes.push(${JSON.stringify(t("coupons.until", { date: "__D__" }))}.replace('__D__', new Date(c.endsAt).toLocaleDateString(TAG, DATE_OPTS)));

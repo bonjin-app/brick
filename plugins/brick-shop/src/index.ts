@@ -9,7 +9,7 @@ import { registerShopDashboard, waitingReplies } from "./dashboard.js";
 import { buildReport } from "./report-view.js";
 import { DEFAULT_SETTINGS, ORDER_STATUS, PRODUCT_STATUS_LABEL, ShopError, STATUS_LABEL, STATUS_TRANSITIONS, escapeHtml, pgArray, won,
          type Db, type OrderStatus, type ShopSettings } from "./types.js";
-import { quote } from "./pricing.js";
+import { couponTargetNameSql, couponTargetNote, quote } from "./pricing.js";
 import { addToCart, clearCart, getCartItems, updateCartItem, type CartOwner } from "./cart.js";
 import { changeOrderStatus, createOrder, type PointsPort } from "./orders.js";
 import { cancelUnpaidOrders, depositDeadline } from "./unpaid.js";
@@ -1400,7 +1400,9 @@ export default definePlugin(async (ctx) => {
       SELECT id, code, name, discount_type, discount_value, min_amount, max_discount,
              usage_limit, used_count, is_active,
              per_user_limit, first_purchase_only, grade_id, requires_issue, birthday_auto,
-             zone_listed, zone_point, zone_limit,
+             zone_listed, zone_point, zone_limit, target_type,
+             CASE WHEN target_type = 'product' THEN target_id::text END AS target_product_id,
+             CASE WHEN target_type = 'category' THEN target_id::text END AS target_category_id,
              (SELECT count(*) FROM shop_user_coupons uc WHERE uc.coupon_id = shop_coupons.id) AS issued_count,
              -- 폼의 날짜 칸은 사이트 시간대의 날짜를 받는다(UTC 로 자르면 한국 시간 오전 9시 전에 하루가 어긋난다)
              to_char(starts_at AT TIME ZONE ${SITE_TZ}, 'YYYY-MM-DD') AS starts_at,
@@ -1420,12 +1422,12 @@ export default definePlugin(async (ctx) => {
         INSERT INTO shop_coupons
           (id, code, name, discount_type, discount_value, min_amount, max_discount, usage_limit,
            is_active, per_user_limit, first_purchase_only, grade_id, requires_issue, birthday_auto,
-           starts_at, ends_at, zone_listed, zone_point, zone_limit)
+           starts_at, ends_at, zone_listed, zone_point, zone_limit, target_type, target_id)
         VALUES (${id}, ${c.code}, ${c.name}, ${c.type}, ${c.value}, ${c.minAmount}, ${c.maxDiscount},
                 ${c.usageLimit}, ${c.isActive},
                 ${c.perUserLimit}, ${c.firstPurchaseOnly}, ${c.gradeId}::uuid, ${c.requiresIssue},
                 ${c.birthdayAuto}, ${dayStart(c.startsOn)}, ${dayEnd(c.endsOn)},
-                ${c.zoneListed}, ${c.zonePoint}, ${c.zoneLimit})
+                ${c.zoneListed}, ${c.zonePoint}, ${c.zoneLimit}, ${c.targetType}, ${c.targetId}::uuid)
       `);
     } catch (err) {
       if (isUniqueViolation(err, "shop_coupons_code")) {
@@ -1447,7 +1449,8 @@ export default definePlugin(async (ctx) => {
         grade_id = ${c.gradeId}::uuid, requires_issue = ${c.requiresIssue},
         birthday_auto = ${c.birthdayAuto},
         starts_at = ${dayStart(c.startsOn)}, ends_at = ${dayEnd(c.endsOn)},
-        zone_listed = ${c.zoneListed}, zone_point = ${c.zonePoint}, zone_limit = ${c.zoneLimit}
+        zone_listed = ${c.zoneListed}, zone_point = ${c.zonePoint}, zone_limit = ${c.zoneLimit},
+        target_type = ${c.targetType}, target_id = ${c.targetId}::uuid
       WHERE id = ${req.params.id}::uuid
     `);
     return { ok: true };
@@ -1756,7 +1759,7 @@ export default definePlugin(async (ctx) => {
     const { rows } = await db.execute(sql`
       SELECT uc.id, uc.issued_at, uc.used_at, uc.used_order_no,
              c.code, c.name, c.discount_type, c.discount_value, c.min_amount,
-             c.max_discount, c.ends_at, c.is_active
+             c.max_discount, c.ends_at, c.is_active, c.target_type, ${couponTargetNameSql} AS target_name
       FROM shop_user_coupons uc
       JOIN shop_coupons c ON c.id = uc.coupon_id
       WHERE uc.user_id = ${req.user.id}::uuid
@@ -1776,6 +1779,8 @@ export default definePlugin(async (ctx) => {
           minAmount: Number(r.min_amount),
           maxDiscount: r.max_discount === null ? null : Number(r.max_discount),
           endsAt: r.ends_at,
+          // "○○ 상품에만" — 주문 전체 쿠폰이면 null
+          target: couponTargetNote(r.target_type, r.target_name),
           // 상태를 계산해서 준다 — 화면이 "왜 못 쓰는지"를 보여줘야 한다
           status: r.used_at !== null ? "used" : expired ? "expired"
             : r.is_active !== true ? "inactive" : "usable",
@@ -1845,6 +1850,16 @@ export default definePlugin(async (ctx) => {
       return { issued: rows.length, targets: "all" };
     }
     throw new ShopError(400, "emails, gradeId, all 중 하나를 지정해주세요.");
+  });
+
+  /**
+   * 상품 선택지 — 쿠폰 폼의 "대상 상품" 이 읽는다. 이름이 같은 상품이 있을 수 있어 주소(slug)를 함께 보인다.
+   * 지운 상품 · 임시저장은 빼지 않는다 — 쿠폰을 미리 만들어 두는 일이 있다.
+   */
+  ctx.registerRoute("GET", "/admin/options/products", async (req) => {
+    requireAdmin(req);
+    const { rows } = await db.execute(sql`SELECT id, name, slug FROM shop_products ORDER BY name, slug LIMIT 5000`);
+    return rows.map((r) => ({ value: String(r.id), label: `${String(r.name)} (${String(r.slug)})` }));
   });
 
   /** 등급 선택지 — 쿠폰 폼의 grade_id 필드가 읽는다 */
@@ -3537,6 +3552,14 @@ function validateCoupon(b: Record<string, unknown>) {
   if (!Number.isFinite(zonePoint) || zonePoint < 0) throw new ShopError(400, "쿠폰존 교환 포인트는 0 이상이어야 합니다.");
   const zoneLimit = num(b.zone_limit);
   if (zoneLimit !== null && !(zoneLimit >= 1)) throw new ShopError(400, "쿠폰존 수량은 1 이상이어야 합니다.");
+  // 할인 대상 — 고른 대상의 칸만 읽는다(다른 칸에 남은 값은 버린다)
+  const targetType = String(b.target_type ?? "").trim() || "order";
+  if (!["order", "product", "category"].includes(targetType)) throw new ShopError(400, "할인 대상이 올바르지 않습니다.");
+  const targetId = targetType === "order" ? null
+    : String((targetType === "product" ? b.target_product_id : b.target_category_id) ?? "").trim() || null;
+  if (targetType !== "order" && !(targetId && UUID_RE.test(targetId))) {
+    throw new ShopError(400, targetType === "product" ? "할인 대상 상품을 골라주세요." : "할인 대상 분류를 골라주세요.");
+  }
   return {
     code,
     name: String(b.name ?? "").trim() || code,
@@ -3555,7 +3578,7 @@ function validateCoupon(b: Record<string, unknown>) {
     requiresIssue:
       b.requires_issue === true || b.requires_issue === "true" ||
       b.birthday_auto === true || b.birthday_auto === "true" || zoneListed,
-    startsOn, endsOn, zoneListed, zonePoint, zoneLimit,
+    startsOn, endsOn, zoneListed, zonePoint, zoneLimit, targetType, targetId,
     birthdayAuto: b.birthday_auto === true || b.birthday_auto === "true",
   };
 }

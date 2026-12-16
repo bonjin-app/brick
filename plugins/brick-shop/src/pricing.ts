@@ -33,6 +33,11 @@ export interface PricedLine {
   available: boolean;
   /** 주문할 수 없는 이유 (available=false일 때) */
   issue?: string;
+  /**
+   * 이 항목이 진 상품 · 분류 쿠폰 할인 — 주문 항목에 적어 부분 반품 · 상품별 매출이 쓴다(refunds.ts).
+   * 주문 전체 쿠폰은 여기에 적지 않는다(0).
+   */
+  couponDiscount?: number;
 }
 
 export interface Quote {
@@ -44,6 +49,8 @@ export interface Quote {
   couponDiscount: number;
   /** 발급형 쿠폰이면 주문 생성이 쿠폰함 사용 처리에 쓴다 */
   couponId: string | null;
+  /** 항목에 나눠 적은 상품 · 분류 쿠폰 할인의 합 (주문 전체 쿠폰이면 0) */
+  itemCouponDiscount: number;
   couponRequiresIssue: boolean;
   gradeDiscount: number;
   gradeName: string | null;
@@ -132,7 +139,7 @@ export async function quote(
     if (strict) throw new ShopError(400, "주문할 상품이 없습니다.");
     return {
       lines: [], subtotal: 0, discount: 0, couponDiscount: 0, couponId: null,
-      couponRequiresIssue: false, gradeDiscount: 0,
+      couponRequiresIssue: false, itemCouponDiscount: 0, gradeDiscount: 0,
       gradeName: null, pointUsed: 0, shippingFee: 0, freeShippingRemaining: 0,
       zoneFee: 0, zoneName: null, total: 0,
       couponCode: null, hasUnavailable: false,
@@ -239,8 +246,9 @@ export async function quote(
   let couponRequiresIssue = false;
   let couponError: string | undefined;
   try {
-    const applied = await applyCoupon(db, subtotal, couponCode, opts.userId ?? null);
+    const applied = await applyCoupon(db, payable, subtotal, couponCode, opts.userId ?? null);
     couponDiscount = applied.discount;
+    for (const [line, share] of applied.shares) line.couponDiscount = share;
     appliedCode = applied.code;
     couponId = applied.couponId;
     couponRequiresIssue = applied.requiresIssue;
@@ -298,6 +306,7 @@ export async function quote(
     couponDiscount,
     couponId,
     couponRequiresIssue,
+    itemCouponDiscount: payable.reduce((sum, l) => sum + (l.couponDiscount ?? 0), 0),
     gradeDiscount,
     gradeName: gradeDiscount > 0 || opts.grade ? (opts.grade?.name ?? null) : null,
     pointUsed,
@@ -358,20 +367,74 @@ export async function assertCouponMemberUse(
   }
 }
 
-/** 쿠폰 검증 및 할인액 계산 */
+/** 쿠폰의 할인 대상 이름 — 쿠폰함 · 쿠폰존이 "○○ 상품에만" 을 보인다. 쿠폰 별칭은 `c` */
+export const couponTargetNameSql = sql`CASE c.target_type
+  WHEN 'product' THEN (SELECT name FROM shop_products WHERE id = c.target_id)
+  WHEN 'category' THEN (SELECT name FROM shop_categories WHERE id = c.target_id) END`;
+
+/** 쿠폰함 · 쿠폰존의 "○○ 상품에만" 한 줄 — 주문 전체 쿠폰이면 null */
+export function couponTargetNote(type: unknown, name: unknown): string | null {
+  if (type !== "product" && type !== "category") return null;
+  return t(type === "product" ? "coupons.forProduct" : "coupons.forCategory", { name: String(name ?? "") });
+}
+
+/**
+ * 상품 · 분류 쿠폰이 깎을 수 있는 항목 — 그 상품, 또는 그 분류와 아래 분류의 상품.
+ * 대상이 지워졌으면 null(쓸 수 없는 쿠폰) — 주문 전체로 넓히지 않는다.
+ */
+async function couponTargetLines(
+  db: Db,
+  lines: PricedLine[],
+  c: Record<string, unknown>,
+): Promise<{ lines: PricedLine[]; name: string } | null> {
+  const targetId = String(c.target_id ?? "");
+  if (c.target_type === "product") {
+    const { rows } = await db.execute(sql`SELECT name FROM shop_products WHERE id = ${targetId}::uuid LIMIT 1`);
+    if (!rows[0]) return null;
+    return { lines: lines.filter((l) => l.productId === targetId), name: String(rows[0].name) };
+  }
+  const { rows: cat } = await db.execute(sql`SELECT name FROM shop_categories WHERE id = ${targetId}::uuid LIMIT 1`);
+  if (!cat[0]) return null;
+  const ids = [...new Set(lines.map((l) => l.productId))];
+  if (!ids.length) return { lines: [], name: String(cat[0].name) };
+  const { rows } = await db.execute(sql`
+    WITH RECURSIVE sub AS (
+      SELECT id, 0 AS depth FROM shop_categories WHERE id = ${targetId}::uuid
+      UNION ALL
+      SELECT c.id, sub.depth + 1 FROM shop_categories c JOIN sub ON c.parent_id = sub.id WHERE sub.depth < 10
+    )
+    SELECT p.id::text AS id FROM shop_products p
+    WHERE p.category_id IN (SELECT id FROM sub)
+      AND p.id IN (${sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `)})
+  `);
+  const inCat = new Set(rows.map((r) => String(r.id)));
+  return { lines: lines.filter((l) => inCat.has(l.productId)), name: String(cat[0].name) };
+}
+
+/**
+ * 쿠폰 검증 및 할인액 계산.
+ *
+ * 주문 전체 쿠폰은 상품 합계에서, 상품 · 분류 쿠폰은 **대상 항목의 합계에서** 깎는다 — 최소 주문 금액도 그 합계로
+ * 본다(영카트 상품쿠폰과 같다: "이 상품을 2만 원 이상 살 때"). 상품 · 분류 쿠폰의 할인은 대상 항목에 금액 비율로
+ * 나눠 `shares` 로 돌려준다(마지막 항목이 나머지를 받아 합이 할인액과 같다).
+ */
 async function applyCoupon(
   db: Db,
+  lines: PricedLine[],
   subtotal: number,
   code?: string | null,
   userId?: string | null,
-): Promise<{ discount: number; code: string | null; couponId: string | null; requiresIssue: boolean }> {
+): Promise<{
+  discount: number; code: string | null; couponId: string | null; requiresIssue: boolean;
+  shares: Array<[PricedLine, number]>;
+}> {
   const trimmed = (code ?? "").trim().toUpperCase();
-  if (!trimmed) return { discount: 0, code: null, couponId: null, requiresIssue: false };
+  if (!trimmed) return { discount: 0, code: null, couponId: null, requiresIssue: false, shares: [] };
 
   const { rows } = await db.execute(sql`
     SELECT id, code, discount_type, discount_value, min_amount, max_discount, usage_limit, used_count,
            starts_at, ends_at, is_active,
-           per_user_limit, first_purchase_only, grade_id, requires_issue
+           per_user_limit, first_purchase_only, grade_id, requires_issue, target_type, target_id
     FROM shop_coupons WHERE upper(code) = ${trimmed} LIMIT 1
   `);
   const c = rows[0];
@@ -425,22 +488,46 @@ async function applyCoupon(
   if (c.usage_limit !== null && Number(c.used_count) >= Number(c.usage_limit)) {
     throw new ShopError(400, "쿠폰 사용 한도가 모두 소진되었습니다.");
   }
-  if (subtotal < Number(c.min_amount)) {
+  // ── 대상 ── 주문 전체 · 그 상품 · 그 분류
+  let base = subtotal;
+  let targetLines: PricedLine[] | null = null;
+  if (c.target_type === "product" || c.target_type === "category") {
+    const target = await couponTargetLines(db, lines, c);
+    if (!target) throw new ShopError(400, "할인 대상 상품이나 분류가 없어져 사용할 수 없는 쿠폰입니다.");
+    if (!target.lines.length) {
+      throw new ShopError(400, t(c.target_type === "product" ? "err.couponProductOnly" : "err.couponCategoryOnly", { name: target.name }));
+    }
+    targetLines = target.lines;
+    base = target.lines.reduce((sum, l) => sum + l.lineTotal, 0);
+  }
+  if (base < Number(c.min_amount)) {
     throw new ShopError(400, t("coupon.minAmountError", { amount: money(Number(c.min_amount)) }));
   }
 
   let discount =
     c.discount_type === "percent"
-      ? Math.floor((subtotal * Number(c.discount_value)) / 100)
+      ? Math.floor((base * Number(c.discount_value)) / 100)
       : Number(c.discount_value);
   if (c.max_discount !== null) discount = Math.min(discount, Number(c.max_discount));
-  // 할인이 상품 금액을 넘어 총액이 음수가 되지 않게 한다
-  discount = Math.min(discount, subtotal);
+  // 할인이 (대상) 상품 금액을 넘어 총액이 음수가 되지 않게 한다
+  discount = Math.min(discount, base);
+
+  // 대상 항목에 나눠 적는다 — 마지막 항목이 내림 나머지를 받는다
+  const shares: Array<[PricedLine, number]> = [];
+  if (targetLines) {
+    let left = discount;
+    targetLines.forEach((l, i) => {
+      const share = i === targetLines!.length - 1 ? left : Math.floor((discount * l.lineTotal) / Math.max(1, base));
+      left -= share;
+      shares.push([l, share]);
+    });
+  }
 
   return {
     discount,
     code: String(c.code),
     couponId: String(c.id),
     requiresIssue: c.requires_issue === true,
+    shares,
   };
 }

@@ -7,6 +7,7 @@ import { ShopError } from "./types.js";
 import { restoreOrderPoints, type PointsPort } from "./orders.js";
 import { t, label, withJosa } from "./i18n.js";
 import { parseRefundAccount } from "./order-mail.js";
+import { itemDiscountShare } from "./refunds.js";
 
 /**
  * 주문 취소 · 반품 · 교환.
@@ -101,6 +102,8 @@ export interface ReturnableItem {
   cancelledQty: number;
   /** 아직 취소·반품할 수 있는 수량 */
   availableQty: number;
+  /** 이 항목이 진 상품 · 분류 쿠폰 할인 (주문 전체 기준 — 환불 계산이 수량만큼 나눈다) */
+  couponDiscount: number;
 }
 
 /**
@@ -148,7 +151,7 @@ export async function getReturnable(
 }> {
   const { rows } = await db.execute(sql`
     SELECT id, order_no, user_id, guest_token, status, subtotal, discount, shipping_fee,
-           point_used, total, delivered_at, coupon_code, payment_status
+           point_used, total, delivered_at, coupon_code, payment_status, item_coupon_discount
     FROM shop_orders WHERE order_no = ${params.orderNo} LIMIT 1
   `);
   const order = rows[0];
@@ -175,7 +178,7 @@ export async function getReturnable(
   `);
 
   const { rows: items } = await db.execute(sql`
-    SELECT id, product_name, option_name, unit_price, quantity, cancelled_qty
+    SELECT id, product_name, option_name, unit_price, quantity, cancelled_qty, coupon_discount
     FROM shop_order_items WHERE order_id = ${String(order.id)}::uuid
     ORDER BY product_name
   `);
@@ -204,6 +207,7 @@ export async function getReturnable(
         quantity,
         cancelledQty,
         availableQty: Math.max(0, quantity - cancelledQty),
+        couponDiscount: Number(i.coupon_discount ?? 0),
       };
     }),
     allowedKinds: allowedKinds(status, expired),
@@ -372,17 +376,20 @@ export async function requestReturn(
 
   // ── 금액 계산 ──
   const order = view.order;
-  const subtotal = Number(order.subtotal);
-  const discount = Number(order.discount) + Number(order.point_used ?? 0);
-  const totalQtyValue = view.items.reduce((sum, i) => sum + i.unitPrice * i.quantity, 0);
+  const shareOf = {
+    // 항목 스냅샷의 합 — 주문의 subtotal 과 같다(주문할 때 같은 값으로 적었다)
+    subtotal: view.items.reduce((sum, i) => sum + i.unitPrice * i.quantity, 0),
+    discount: Number(order.discount),
+    pointUsed: Number(order.point_used ?? 0),
+    itemCouponDiscount: Number(order.item_coupon_discount ?? 0),
+  };
 
   const refundPerLine = lines.map((l) => {
     const item = byId.get(l.orderItemId)!;
     const gross = item.unitPrice * l.quantity;
-    // 할인 안분 — 실제로 받은 돈을 기준으로 돌려준다.
-    // 마지막 항목에서 반올림 오차를 흡수하지 않는다(부분 반품은 여러 번 나뉘므로
-    // 매번 내림으로 계산해 사업자가 손해 보지 않게 한다 — 오차는 최대 1원이다).
-    const share = totalQtyValue > 0 ? Math.floor((discount * gross) / totalQtyValue) : 0;
+    // 할인 안분 — 실제로 받은 돈을 기준으로 돌려준다. 상품 · 분류 쿠폰은 그 항목에, 나머지는 금액 비율로
+    // (매출 리포트와 같은 정의 — refunds.ts itemDiscountShare)
+    const share = itemDiscountShare(shareOf, item, l.quantity);
     return { ...l, refundAmount: Math.max(0, gross - share) };
   });
 

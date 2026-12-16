@@ -6,6 +6,7 @@ import { ShopError, type Db } from "./types.js";
 import { money, t } from "./i18n.js";
 import type { PointsPort } from "./orders.js";
 import { COUPON_CSS } from "./coupons-view.js";
+import { couponTargetNameSql, couponTargetNote } from "./pricing.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -34,6 +35,7 @@ export function registerCouponZone(
     const { rows } = await db.execute(sql`
       SELECT c.id, c.name, c.discount_type, c.discount_value, c.min_amount, c.max_discount, c.ends_at,
              c.zone_point, c.zone_limit, c.first_purchase_only, g.name AS grade_name, c.grade_id,
+             c.target_type, ${couponTargetNameSql} AS target_name,
              (SELECT count(*) FROM shop_user_coupons uc WHERE uc.coupon_id = c.id) AS issued,
              ${userId ? sql`EXISTS (SELECT 1 FROM shop_user_coupons uc WHERE uc.coupon_id = c.id AND uc.user_id = ${userId}::uuid)` : sql`false`} AS claimed,
              ${userId ? sql`(c.grade_id IS NULL OR EXISTS (SELECT 1 FROM shop_user_grades ug WHERE ug.user_id = ${userId}::uuid AND ug.grade_id = c.grade_id))` : sql`c.grade_id IS NULL`} AS grade_ok
@@ -57,6 +59,7 @@ export function registerCouponZone(
         remaining: limit === null ? null : Math.max(0, limit - Number(r.issued)),
         firstPurchaseOnly: r.first_purchase_only === true,
         gradeName: r.grade_name ? String(r.grade_name) : null,
+        target: couponTargetNote(r.target_type, r.target_name),
         claimed: r.claimed === true,
         gradeOk: r.grade_ok === true,
       };
@@ -129,6 +132,7 @@ export function registerCouponZone(
       const cards = items.map((c) => {
         const amount = c.discountType === "percent" ? `${c.discountValue}%` : money(c.discountValue);
         const notes: string[] = [];
+        if (c.target) notes.push(c.target);
         if (c.minAmount > 0) notes.push(t("coupons.minAmount", { amount: money(c.minAmount) }));
         if (c.maxDiscount) notes.push(t("coupons.maxDiscount", { amount: money(c.maxDiscount) }));
         if (c.endsAt) notes.push(t("coupons.until", { date: date(c.endsAt) }));

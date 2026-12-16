@@ -295,6 +295,18 @@ export const COUPON_RESOURCE: AdminResource = {
       options: [{ value: "fixed", label: "정액(원)" }, { value: "percent", label: "정률(%)" }] },
     { name: "discount_value", label: "할인 값", type: "number", required: true, inList: true,
       help: "정액이면 원, 정률이면 퍼센트." },
+    // 영카트 상품쿠폰 · 분류쿠폰 — 그 상품(분류)의 금액에서만 깎는다
+    { name: "target_type", label: "할인 대상", type: "select", inList: true,
+      options: [
+        { value: "order", label: "주문 전체" },
+        { value: "product", label: "특정 상품" },
+        { value: "category", label: "특정 분류" },
+      ],
+      help: "특정 상품 · 분류를 고르면 그 상품(분류는 아래 분류까지)의 금액에서만 깎고, 최소 주문금액도 그 금액으로 봅니다." },
+    { name: "target_product_id", label: "대상 상품", type: "select", optionsFrom: "/admin/options/products",
+      help: "할인 대상이 '특정 상품' 일 때 고릅니다." },
+    { name: "target_category_id", label: "대상 분류", type: "select", optionsFrom: "/admin/options/categories",
+      help: "할인 대상이 '특정 분류' 일 때 고릅니다." },
     { name: "min_amount", label: "최소 주문금액", type: "money" },
     { name: "max_discount", label: "최대 할인액", type: "money", help: "정률 할인의 상한. 비우면 무제한." },
     { name: "usage_limit", label: "전체 사용 한도", type: "number", help: "비우면 무제한." },

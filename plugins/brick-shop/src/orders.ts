@@ -281,7 +281,7 @@ export async function createOrder(
         orderer_name, orderer_phone, orderer_email,
         receiver_name, receiver_phone, postcode, address1, address2, delivery_memo,
         guest_token, idempotency_key,
-        grade_discount, grade_name
+        grade_discount, grade_name, item_coupon_discount
       ) VALUES (
         ${orderId}, ${orderNo}, ${params.userId ?? null}::uuid, 'pending',
         ${q.subtotal}, ${q.discount}, ${q.shippingFee}, ${q.zoneFee}, ${q.zoneName},
@@ -291,7 +291,7 @@ export async function createOrder(
         ${orderer.receiverName || orderer.ordererName}, ${orderer.receiverPhone || orderer.ordererPhone},
         ${orderer.postcode}, ${orderer.address1}, ${orderer.address2 ?? null}, ${orderer.deliveryMemo ?? null},
         ${guestToken}, ${idemKey},
-        ${q.gradeDiscount}, ${q.gradeDiscount > 0 ? q.gradeName : null}
+        ${q.gradeDiscount}, ${q.gradeDiscount > 0 ? q.gradeName : null}, ${q.itemCouponDiscount}
       )
     `);
 
@@ -300,11 +300,11 @@ export async function createOrder(
       await tx.execute(sql`
         INSERT INTO shop_order_items
           (id, order_id, product_id, option_id, product_name, option_name, unit_price,
-           quantity, line_total, tax_free)
+           quantity, line_total, tax_free, coupon_discount)
         VALUES
           (${uuidv7()}, ${orderId}, ${line.productId}::uuid, ${line.optionId}::uuid,
            ${line.productName}, ${line.optionName}, ${line.unitPrice}, ${line.quantity},
-           ${line.lineTotal}, ${line.taxFree})
+           ${line.lineTotal}, ${line.taxFree}, ${line.couponDiscount ?? 0})
       `);
       await tx.execute(sql`
         UPDATE shop_products SET sold_count = sold_count + ${line.quantity} WHERE id = ${line.productId}::uuid
