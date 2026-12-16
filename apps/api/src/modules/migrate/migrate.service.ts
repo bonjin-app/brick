@@ -18,7 +18,7 @@ import {
 } from "./gnuboard-map.js";
 import {
   YC_TABLES, address, categoryParentId, categorySlug, hasYoungcart, itemImages,
-  itemSlug, itemStatus, orderStatus, parseItemOption, paymentMethod, postcode,
+  itemSlug, itemStatus, orderStatus, parseItemOption, parsePhpStringMap, paymentMethod, postcode,
 } from "./youngcart-map.js";
 
 /**
@@ -2062,6 +2062,10 @@ export class MigrateService {
     }
 
     // ── 2. 상품 ──
+    // 상품정보 제공고시(it_info_gubun · it_info_value) — 낡은 쇼핑몰 플러그인에는 칸이 없다
+    const hasInfoNotice = await this.columnsExist("shop_products", ["info_notice"]);
+    let infoNotices = 0;
+    let infoUnreadable = 0;
     for (const row of readRows(dump, `${prefix}${YC_TABLES.item}`, tables)) {
       const itId = String(row.it_id ?? "").trim();
       if (!itId) continue;
@@ -2117,8 +2121,32 @@ export class MigrateService {
       itemMap.set(itId, id);
       shopUrls.push([legacyKey.item(itId), `/shop/${encodeURIComponent(slug)}`, id]);
       result.shop.products += 1;
+
+      /*
+       * 상품정보 제공고시 — 영카트는 품목 키와 "항목 키 → 값" 을 PHP serialize 로 둔다.
+       * 키를 그대로 옮기고 이름은 쇼핑몰 플러그인의 품목 표가 붙인다(영카트와 같은 키).
+       * 옮기지 않으면 법이 요구하는 표가 이전한 날 모든 상품에서 사라진다.
+       */
+      const infoPairs = parsePhpStringMap(row.it_info_value as string | null);
+      if (infoPairs === null) infoUnreadable += 1;
+      else if (hasInfoNotice && infoPairs.length) {
+        const type = String(row.it_info_gubun ?? "").trim() || null;
+        const items = infoPairs
+          .map(([key, value]) => ({ key: key.slice(0, 100), value: htmlToPlain(value, looksLikeHtml(value)).slice(0, 1000) }))
+          .slice(0, 40);
+        await this.db.execute(sql`
+          UPDATE shop_products SET info_notice = ${JSON.stringify({ type, items })}::jsonb WHERE id = ${id}::uuid
+        `);
+        infoNotices += 1;
+      }
     }
 
+    if (infoNotices) warnings.push(`상품 ${infoNotices}개의 상품정보 제공고시를 옮겼습니다.`);
+    if (infoUnreadable) {
+      warnings.push(
+        `상품 ${infoUnreadable}개의 상품정보 제공고시(it_info_value)를 읽지 못해 비워 두었습니다 — 관리자 → 상품에서 다시 적어주세요.`,
+      );
+    }
     if (itemMap.size) await this.ensureRouterPage("shop", warnings);
     // 옛 상품 · 분류 주소(`/shop/item.php?it_id=…` · `/shop/list.php?ca_id=…`) → 새 주소
     await this.saveLegacyUrls(shopUrls, result);

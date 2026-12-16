@@ -1,3 +1,4 @@
+import { infoNoticeHtml } from "./info-notice.js";
 import { sql } from "drizzle-orm";
 import { CAPTCHA_WIDGET_CSS, CAPTCHA_WIDGET_JS, STACK_TABLE_CSS, captchaFieldHtml,
          type BlockRenderContext, type PluginContext, publicUrl } from "@brick/plugin-sdk";
@@ -358,7 +359,8 @@ export function registerStorefrontBlocks(
 
       const { rows } = await db.execute(sql`
         SELECT id, slug, name, summary, description, image_url, images, price, list_price,
-               stock, status, free_shipping, sub_interval, review_count, rating_sum, inquiry_count, adult_only, category_id
+               stock, status, free_shipping, sub_interval, review_count, rating_sum, inquiry_count, adult_only, category_id,
+               info_notice
         FROM shop_products WHERE slug = ${slug} AND status IN ('selling', 'soldout') LIMIT 1
       `);
       const p = rows[0];
@@ -569,6 +571,7 @@ ${breadcrumbHtml(shopBase, trail, String(p.name ?? ""))}
 </div>
 ${sectionNavHtml(reviewCount, Number(p.inquiry_count ?? 0))}
 <div id="brick-pd-desc" class="brick-detail-description">${String(p.description ?? "")}</div>
+${infoNoticeHtml(p.info_notice, t("detail.infoNotice"))}
 ${purchaseGuideHtml(s, Boolean(p.free_shipping))}
 ${
   // 상품은 팔지만 일부 옵션이 품절인 경우 — 가장 흔한 상황이다
@@ -1278,6 +1281,12 @@ p.brick-restock-msg.is-error{color:var(--color-danger,#c9342f)}
 }
 .brick-soldout-notice{padding:16px;background:var(--color-line, #e4e4ea);border-radius:var(--radius, 8px);text-align:center;color:var(--color-muted, #6c6c7a)}
 .brick-detail-description{margin:40px 0;line-height:1.8}
+.brick-info-notice{margin:0 0 40px}
+.brick-info-notice h3{font-size:1rem;margin:0 0 10px}
+.brick-info-notice table{width:100%;border-collapse:collapse;font-size:.9rem;table-layout:fixed}
+.brick-info-notice th,.brick-info-notice td{border:1px solid var(--color-line,#e5e5e5);padding:8px 12px;text-align:left;vertical-align:top;white-space:normal;overflow-wrap:anywhere}
+.brick-info-notice th{width:34%;background:var(--color-bg-soft,#f7f7f7);font-weight:600}
+@media (max-width:640px){.brick-info-notice th{width:40%}}
 .brick-detail-rating{display:flex;align-items:center;gap:7px;margin:0 0 10px;font-size:15px}
 .brick-detail-rating a{color:var(--color-muted, #6c6c7a);font-size:13px}
 .brick-stars{color:var(--color-warning, #96610a);letter-spacing:1px}

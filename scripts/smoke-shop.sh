@@ -915,6 +915,33 @@ absent "  손님에게는 없다" "$QB" 'mine=1'
 absent "내 문의 — 남의 문의는 빠진다" "$(page_html 'shop/qna&mine=1' "$CCK")" '배송 기간 문의'
 contains "내 문의 — 내 것은 있다" "$(page_html 'shop/qna&mine=1' "$BCK")" '배송 기간 문의'
 
+echo "── 상품정보 제공고시 (전자상거래법 제13조 제4항 · 영카트 it_info_gubun)"
+# 칸이 없어서 운영자가 상세 설명 HTML 에 표를 손으로 그려야 했다
+python3 -c 'import json;print(json.dumps({"slug":"info-shirt","name":"고시 티셔츠","price":10000,"status":"selling","info_type":"wear","info_text":"색상: 흰색\n제품소재 : 면 100%\n세탁 팁: <b>손세탁</b>\n색상: 흰색, 검정"}))' > "$TMP/info.json"
+INFO_ID="$(curl -s -b "$CK" -X POST "$SHOP/admin/products" -H 'content-type: application/json' --data-binary "@$TMP/info.json" | jq_get "['id']")"
+[[ -n "$INFO_ID" ]] && ok "품목과 항목을 적어 상품 등록" || bad "품목과 항목을 적어 상품 등록"
+INFO_GET="$(curl -s -b "$CK" "$SHOP/admin/products/$INFO_ID")"
+check "  수정 폼에 품목이 돌아온다" "$(printf '%s' "$INFO_GET" | jq_get "['info_type']")" "wear"
+check "  법정 항목이 고시 순서대로 모두 · 적지 않은 항목은 '상품 상세설명 참조' · 더 적은 항목은 뒤에 · 같은 항목은 나중 것" \
+  "$(printf '%s' "$INFO_GET" | python3 -c "import sys,json;print(json.load(sys.stdin)['info_text'].replace(chr(10),' / '))")" \
+  "제품소재: 면 100% / 색상: 흰색, 검정 / 치수: 상품 상세설명 참조 / 제조자: 상품 상세설명 참조 / 세탁방법 및 취급시 주의사항: 상품 상세설명 참조 / 제조연월: 상품 상세설명 참조 / 품질보증기준: 상품 상세설명 참조 / A/S 책임자와 전화번호: 상품 상세설명 참조 / 세탁 팁: <b>손세탁</b>"
+INFO_HTML="$(page_html 'shop/info-shirt')"
+contains "  상품 화면에 고시 표가 나온다" "$INFO_HTML" 'class="brick-info-notice"'
+contains "  항목과 내용" "$INFO_HTML" '<th scope="row">제품소재</th><td>면 100%</td>'
+contains "  운영자가 적은 글은 이스케이프한다" "$INFO_HTML" '&lt;b&gt;손세탁&lt;/b&gt;'
+absent "  태그가 그대로 나가지 않는다" "$INFO_HTML" '<b>손세탁</b>'
+check "  상세 설명 다음에 고시 (상세 → 고시 → 후기)" "$(printf '%s' "$INFO_HTML" | first_of 'id="brick-pd-desc"' 'class="brick-info-notice"')" "A"
+contains "  공개 API 도 이름 붙은 줄로" "$(curl -s "$SHOP/products/info-shirt")" '"info_notice":[{"label":"제품소재","value":"면 100%"}'
+check "  모르는 품목은 400" "$(code -b "$CK" -X PUT "$SHOP/admin/products/$INFO_ID" -H 'content-type: application/json' \
+  -d '{"slug":"info-shirt","name":"고시 티셔츠","price":10000,"status":"selling","info_type":"nope"}')" "400"
+python3 -c 'import json;print(json.dumps({"slug":"info-shirt","name":"고시 티셔츠","price":10000,"status":"selling","info_type":"","info_text":"제품소재 면 100%"}))' > "$TMP/info-bad.json"
+INFO_BAD="$(curl -s -b "$CK" -X PUT "$SHOP/admin/products/$INFO_ID" -H 'content-type: application/json' --data-binary "@$TMP/info-bad.json")"
+contains "  '항목: 내용' 이 아닌 줄은 400 (무엇이 틀렸는지 말한다)" "$INFO_BAD" '항목: 내용'
+check "  비우면 고시가 사라진다" "$(code -b "$CK" -X PUT "$SHOP/admin/products/$INFO_ID" -H 'content-type: application/json' \
+  -d '{"slug":"info-shirt","name":"고시 티셔츠","price":10000,"status":"selling","info_type":"","info_text":""}')" "200"
+absent "  비운 상품에는 표가 없다" "$(page_html 'shop/info-shirt')" 'class="brick-info-notice"'
+contains "  관리 폼에 품목 35가지" "$(curl -s -b "$CK" "$API/api/admin/resources/brick-shop/products")" '"value":"digital_contents"'
+
 echo "── 모바일 하단 구매 바 (내려 읽는 동안 살 수 있어야 한다)"
 contains "하단 바가 있다" "$DETAIL_HTML" 'class="brick-buybar"'
 contains "하단 바에 가격이 있다" "$DETAIL_HTML" 'class="brick-buybar-info"'

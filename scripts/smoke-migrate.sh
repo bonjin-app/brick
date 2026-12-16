@@ -275,6 +275,11 @@ check "  비밀 문의는 비밀인 채로 · 답이 있으면 답변 완료" "$
 check "  제목 없는 문의는 본문으로 제목을 · 답이 없으면 접수 상태" "$(psql_q "SELECT title || '|' || status || '|' || (user_id IS NULL) AS x FROM shop_inquiries WHERE imported_key = 'yc:qa:2'")" "세탁 방법이 궁금해요|open|true"
 check "  탈퇴한 회원의 비밀 문의는 되살리지 않는다 (탈퇴하면 지운다)" "$(psql_q "SELECT count(*) AS n FROM shop_inquiries WHERE imported_key = 'yc:qa:3'")" "0"
 contains "  그 사실을 알린다" "$RUN" "탈퇴한 회원의 비밀 상품 문의 1건"
+# 상품정보 제공고시 — 법이 요구하는 표가 이전한 날 모든 상품에서 사라졌다
+contains "상품정보 제공고시를 옮긴다" "$RUN" "상품 1개의 상품정보 제공고시를 옮겼습니다"
+check "  영카트의 품목 · 항목 키 · 값 그대로 (PHP serialize, 한글은 바이트 길이)" "$(psql_q "SELECT info_notice->>'type' || '|' || jsonb_array_length(info_notice->'items') || '|' || (info_notice->'items'->1->>'key') || '=' || (info_notice->'items'->1->>'value') AS x FROM shop_products WHERE name = '기본 티셔츠'")" "wear|4|color=흰색, 검정"
+contains "  읽지 못한 고시는 지어내지 않고 비워 두고 알린다" "$RUN" "상품 1개의 상품정보 제공고시(it_info_value)를 읽지 못해"
+check "  그 상품은 빈 고시" "$(psql_q "SELECT jsonb_array_length(info_notice->'items') AS n FROM shop_products WHERE name = '운동화'")" "0"
 check "  탈퇴한 회원의 공개 문의는 익명으로" "$(psql_q "SELECT (user_id IS NULL) || '|' || author_name AS x FROM shop_inquiries WHERE imported_key = 'yc:qa:4'")" "true|탈퇴한 회원"
 # 전자상거래법 제13조 표시 항목 — 옛 사이트에 이미 적혀 있는 것을 다시 치게 할 이유가 없다
 BIZ="$(psql_q "SELECT value::text FROM site_settings WHERE key='site.business_info'")"
@@ -601,6 +606,10 @@ contains "상품을 그릴 /shop 페이지도" "$RUN" "/shop 페이지가 없어
 contains "이어진 새 글 주소가 실제로 열린다" "$(legacy "board/free/$GUEST_ID")" '"status":200'
 contains "이어진 새 게시판 주소도" "$(legacy 'board/free')" '"status":200'
 contains "이어진 새 상품 주소도" "$(legacy "shop/$ITEM_SLUG")" '"status":200'
+ITEM_PAGE="$(legacy "shop/$ITEM_SLUG")"
+contains "  옮긴 고시가 상품 화면에 — 영카트 키에 법정 항목 이름을 붙여" "$ITEM_PAGE" '<th scope=\"row\">제품소재</th><td>면 100%</td>'
+contains "  A/S 항목도" "$ITEM_PAGE" 'A/S 책임자와 전화번호</th><td>달빛상회 02-1234-5678'
+contains "  옮긴 값도 이스케이프한다" "$ITEM_PAGE" '찬물 손세탁 &lt;주의&gt;'
 contains "영카트 쿠폰존 주소 → 새 쿠폰존" "$(legacy 'shop/couponzone.php')" '"location":"/shop/coupon-zone"'
 contains "영카트 사용후기 모아보기 → 새 후기 모아보기" "$(legacy 'shop/itemuselist.php')" '"location":"/shop/reviews"'
 contains "영카트 상품문의 모아보기 → 새 문의 모아보기" "$(legacy 'shop/itemqalist.php')" '"location":"/shop/qna"'

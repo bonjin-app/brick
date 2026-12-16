@@ -1,3 +1,4 @@
+import { formatInfoNotice, infoNoticeRows, parseInfoNotice } from "./info-notice.js";
 import { registerCouponZone } from "./coupon-zone.js";
 import { registerReviewBoard } from "./review-board.js";
 import { definePlugin, isUniqueViolation, isValidBusinessNo, maskEmail, rawResponse, searchExcerpt, siteToday, isCalendarDate, siteDayStart, siteDayEnd } from "@brick/plugin-sdk";
@@ -236,7 +237,7 @@ export default definePlugin(async (ctx) => {
       WHERE slug = ${req.params.slug} AND status IN ('selling', 'soldout')
       RETURNING id, slug, name, summary, description, image_url, images, price, list_price,
                 stock, status, free_shipping, sold_count, view_count, category_id,
-                review_count, rating_sum, inquiry_count
+                review_count, rating_sum, inquiry_count, info_notice
     `);
     const product = rows[0];
     if (!product) throw new ShopError(404, "상품을 찾을 수 없습니다.");
@@ -264,6 +265,8 @@ export default definePlugin(async (ctx) => {
       guestToken: viewToken,
       product: {
         ...product,
+        // 이름을 붙인 줄로 — 옮겨 온 항목은 영카트 키만 갖고 있다
+        info_notice: infoNoticeRows(product.info_notice).map(([label, value]) => ({ label, value })),
         rating_avg:
           Number(product.review_count) > 0
             ? Math.round((Number(product.rating_sum) / Number(product.review_count)) * 10) / 10
@@ -853,6 +856,7 @@ export default definePlugin(async (ctx) => {
       SELECT p.id, p.slug, p.name, p.price, p.list_price, p.stock, p.status, p.image_url,
              p.summary, p.description, p.free_shipping, p.sort_order, p.sold_count,
              p.category_id, p.tax_free, p.adult_only, p.sub_interval, p.images, p.review_count, p.rating_sum,
+             p.info_notice,
              coalesce(
                (SELECT json_agg(json_build_object('name', o.name, 'extra_price', o.extra_price, 'stock', o.stock)
                                 ORDER BY o.sort_order, o.name)
@@ -881,8 +885,12 @@ export default definePlugin(async (ctx) => {
         Number(r.review_count) > 0
           ? Math.round((Number(r.rating_sum) / Number(r.review_count)) * 10) / 10
           : 0,
+      // 상품정보 제공고시 — 품목은 고르는 칸, 항목은 "항목: 내용" 줄
+      info_type: (r.info_notice as { type?: unknown } | null)?.type ?? "",
+      info_text: formatInfoNotice(r.info_notice),
       images: undefined,
       options: undefined,
+      info_notice: undefined,
     };
   });
 
@@ -904,18 +912,19 @@ export default definePlugin(async (ctx) => {
     const p = validateProduct(body);
     const images = parseImages(String(body.images_text ?? ""));
     const options = parseOptions(String(body.options_text ?? ""));
+    const notice = parseInfoNotice(body.info_type, body.info_text);
     const mainImage = p.imageUrl ?? images[0] ?? null;
     const id = uuidv7();
     try {
       await db.execute(sql`
         INSERT INTO shop_products
           (id, slug, name, price, list_price, stock, status, image_url, thumb_url, summary, description,
-           free_shipping, sort_order, images, category_id, tax_free, adult_only, sub_interval)
+           free_shipping, sort_order, images, category_id, tax_free, adult_only, sub_interval, info_notice)
         VALUES
           (${id}, ${p.slug}, ${p.name}, ${p.price}, ${p.listPrice}, ${p.stock}, ${p.status},
            ${mainImage}, ${await thumbFor(mainImage)}, ${p.summary}, ${p.description},
            ${p.freeShipping}, ${p.sortOrder}, ${JSON.stringify(images)}::jsonb,
-           ${p.categoryId}::uuid, ${p.taxFree}, ${p.adultOnly}, ${p.subInterval})
+           ${p.categoryId}::uuid, ${p.taxFree}, ${p.adultOnly}, ${p.subInterval}, ${JSON.stringify(notice)}::jsonb)
       `);
     } catch (err) {
       throw slugConflict(err, "상품");
@@ -933,6 +942,7 @@ export default definePlugin(async (ctx) => {
     const p = validateProduct(body);
     const images = parseImages(String(body.images_text ?? ""));
     const options = parseOptions(String(body.options_text ?? ""));
+    const notice = parseInfoNotice(body.info_type, body.info_text);
     const mainImage = p.imageUrl ?? images[0] ?? null;
     try {
       const { rows } = await db.execute(sql`
@@ -942,7 +952,8 @@ export default definePlugin(async (ctx) => {
           image_url = ${mainImage}, thumb_url = ${await thumbFor(mainImage)}, summary = ${p.summary},
           description = ${p.description}, free_shipping = ${p.freeShipping}, sort_order = ${p.sortOrder},
           images = ${JSON.stringify(images)}::jsonb, category_id = ${p.categoryId}::uuid,
-          tax_free = ${p.taxFree}, adult_only = ${p.adultOnly}, sub_interval = ${p.subInterval}, updated_at = now()
+          tax_free = ${p.taxFree}, adult_only = ${p.adultOnly}, sub_interval = ${p.subInterval},
+          info_notice = ${JSON.stringify(notice)}::jsonb, updated_at = now()
         WHERE id = ${req.params.id}::uuid RETURNING id
       `);
       if (!rows.length) throw new ShopError(404, "상품을 찾을 수 없습니다.");

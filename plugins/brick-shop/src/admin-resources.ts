@@ -1,3 +1,4 @@
+import { INFO_NOTICE_TYPES } from "./info-notice.js";
 import type { AdminResource } from "@brick/plugin-sdk";
 import { ORDER_STATUS, STATUS_LABEL, PRODUCT_STATUS_LABEL } from "./types.js";
 import { KIND_LABEL, REASON_CODES, RETURN_KINDS, RETURN_STATUS, RETURN_STATUS_LABEL } from "./returns.js";
@@ -62,6 +63,12 @@ export const PRODUCT_RESOURCE: AdminResource = {
       help: "상품 주소(slug)를 한 줄에 하나씩. 비우면 함께 구매한 상품이 자동으로 표시됩니다." },
     { name: "summary", label: "짧은 설명", type: "textarea", help: "목록과 검색 결과에 노출됩니다." },
     { name: "description", label: "상세 설명", type: "richtext", help: "HTML을 사용할 수 있습니다." },
+    // 전자상거래법 제13조 제4항 — 품목마다 정해진 항목을 상품 화면에 적어야 한다
+    { name: "info_type", label: "상품정보 제공고시 품목", type: "select",
+      options: [{ value: "", label: "고르지 않음" }, ...INFO_NOTICE_TYPES.map((t) => ({ value: t.key, label: t.title }))],
+      help: "품목을 고르고 저장하면 그 품목의 법정 항목이 아래 칸에 모두 채워집니다. 적지 않은 항목은 \"상품 상세설명 참조\" 로 들어갑니다." },
+    { name: "info_text", label: "상품정보 제공고시", type: "textarea",
+      help: "한 줄에 하나: 항목: 내용 (예: 제품소재: 면 100%). 상품 상세 설명 아래에 표로 보여집니다." },
     { name: "free_shipping", label: "무료배송", type: "boolean" },
     // 도서·농수산물 등. 서점이 부가세를 붙여 증빙을 발급하면 잘못된 증빙이다
     { name: "tax_free", label: "면세 상품", type: "boolean",

@@ -218,3 +218,61 @@ export const YC_TABLES = {
 export function hasYoungcart(tables: Map<string, unknown>, prefix: string): boolean {
   return tables.has(`${prefix}${YC_TABLES.item}`) && tables.has(`${prefix}${YC_TABLES.order}`);
 }
+
+/**
+ * 영카트 상품정보 제공고시 값(`it_info_value`) — PHP `serialize()` 한 "키 → 값" 배열.
+ *
+ * `a:2:{s:8:"material";s:9:"면 100%";…}`. 문자열 길이는 **바이트** 수라 한글이 섞이면 글자 수로
+ * 자르면 어긋난다. 영카트는 읽을 때 `stripslashes` 를 한 번 더 하므로(저장할 때 따옴표에 역슬래시가
+ * 붙은 사이트가 있다) 그대로 읽히지 않으면 역슬래시를 걷어 내고 다시 읽는다.
+ * 읽지 못하면 null — 이전 도구가 그 상품의 고시를 비워 두고 알린다(값을 지어내지 않는다).
+ */
+export function parsePhpStringMap(raw: string | null | undefined): Array<[string, string]> | null {
+  const text = String(raw ?? "").trim();
+  if (!text) return [];
+  return readPhpMap(text) ?? readPhpMap(text.replace(/\\(.)/g, "$1"));
+}
+
+function readPhpMap(text: string): Array<[string, string]> | null {
+  const buf = Buffer.from(text, "utf8");
+  let pos = 0;
+  const expect = (s: string): boolean => {
+    if (buf.toString("utf8", pos, pos + s.length) !== s) return false;
+    pos += s.length;
+    return true;
+  };
+  const readUntil = (ch: string): string | null => {
+    const end = buf.indexOf(ch, pos);
+    if (end < 0) return null;
+    const out = buf.toString("utf8", pos, end);
+    pos = end + 1;
+    return out;
+  };
+  /** 스칼라 하나 — 문자열 · 정수 · 실수 · 참거짓 · null. 배열(중첩)은 고시에 없으므로 읽지 않는다 */
+  const scalar = (): string | null => {
+    const tag = buf.toString("utf8", pos, pos + 2);
+    pos += 2;
+    if (tag === "s:") {
+      const len = Number(readUntil(":"));
+      if (!Number.isInteger(len) || len < 0 || !expect('"')) return null;
+      const out = buf.toString("utf8", pos, pos + len);
+      pos += len;
+      return expect('";') ? out : null;
+    }
+    if (tag === "i:" || tag === "d:" || tag === "b:") return readUntil(";");
+    if (tag === "N;") return "";
+    return null;
+  };
+  if (!expect("a:")) return null;
+  const count = Number(readUntil(":"));
+  if (!Number.isInteger(count) || count < 0 || count > 200 || !expect("{")) return null;
+  const out: Array<[string, string]> = [];
+  for (let i = 0; i < count; i++) {
+    const k = scalar();
+    if (k === null) return null;
+    const v = scalar();
+    if (v === null) return null;
+    out.push([k, v]);
+  }
+  return expect("}") ? out : null;
+}
