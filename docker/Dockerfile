@@ -6,7 +6,7 @@
 # ── 1. 의존성 + 빌드 ───────────────────────────────────
 # LTS 에 머문다 — Node 26 은 아직 LTS 가 아니다.
 # 설치형 CMS 는 사용자가 몇 년 단위로 운영하므로, 짝수라도 LTS 로 승격된 뒤에 올린다.
-FROM node:24-alpine AS build
+FROM node:25-alpine AS build
 # alpine 에는 bash 가 없다 — 빌드 스크립트가 bash 문법을 쓴다
 RUN apk add --no-cache bash && corepack enable pnpm
 WORKDIR /app
@@ -32,7 +32,7 @@ RUN pnpm deploy --filter=@brick/api --prod /deploy/api \
 RUN bash scripts/collect-plugins.sh /seed/plugins
 
 # ── 2. 런타임 ─────────────────────────────────────────
-FROM node:24-alpine AS runtime
+FROM node:25-alpine AS runtime
 WORKDIR /app
 # 릴리스 워크플로가 태그 버전을 넣는다 — 대시보드의 "새 버전" 알림이 이 값과 비교한다
 ARG BRICK_VERSION=0.0.0-dev
