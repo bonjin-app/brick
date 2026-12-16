@@ -529,17 +529,54 @@ INSERT INTO `g5_shop_cart` VALUES
 (5,'20210605-0000005','hong','20200101120000','기본 티셔츠',19000,1,'',0,'이상한상태'),
 (6,'','hong','20200101120000','기본 티셔츠',19000,2,'',0,'쇼핑');
 
--- 옮기지 않는 것들 (analyze 가 알려줘야 한다)
+-- 상품 후기 · 상품 문의 (예전에는 옮기지 않아 이전한 날 후기가 0건이 됐다)
 CREATE TABLE `g5_shop_item_use` (
   `is_id` int(11) NOT NULL AUTO_INCREMENT,
   `it_id` varchar(20) NOT NULL DEFAULT '',
+  `mb_id` varchar(20) NOT NULL DEFAULT '',
+  `is_name` varchar(255) NOT NULL DEFAULT '',
+  `is_password` varchar(255) NOT NULL DEFAULT '',
+  `is_score` tinyint(4) NOT NULL DEFAULT '0',
+  `is_subject` varchar(255) NOT NULL DEFAULT '',
   `is_content` text NOT NULL,
+  `is_time` datetime NOT NULL DEFAULT '0000-00-00 00:00:00',
+  `is_ip` varchar(25) NOT NULL DEFAULT '',
+  `is_confirm` tinyint(4) NOT NULL DEFAULT '0',
+  `is_reply_subject` varchar(255) NOT NULL DEFAULT '',
+  `is_reply_content` text NOT NULL,
+  `is_reply_name` varchar(25) NOT NULL DEFAULT '',
   PRIMARY KEY (`is_id`)
 ) ENGINE=MyISAM DEFAULT CHARSET=utf8;
+
+INSERT INTO `g5_shop_item_use` VALUES
+(1,'20200101120000','hong','홍길동','','5','정말 편해요','<p>세탁해도 <b>늘어나지</b> 않아요</p><p><img src=\"/data/editor/2106/shirt.jpg\" alt=\"\"></p>','2021-06-10 10:00:00','127.0.0.1',1,'','<p>감사합니다 &amp; 또 오세요</p>','관리자'),
+(2,'20200303140000','','비회원손님','*pw*','4','','허리 30<32 사이면 M, 32> 이면 L 이에요','2021-06-11 11:00:00','127.0.0.1',1,'','',''),
+(3,'20200202130000','hong','홍길동','','3','승인 전 후기','<p>색이 사진과 달라요</p>','2021-06-12 12:00:00','127.0.0.1',0,'','',''),
+(4,'20200101120000','left','떠남','','2','그냥 그래요','<p>보통입니다</p>','2021-06-13 13:00:00','127.0.0.1',1,'','',''),
+(5,'20200101120000','hong','홍길동','','1','두 번째 후기','<p>또 씁니다</p>','2021-06-14 14:00:00','127.0.0.1',1,'','',''),
+(6,'20200101120000','staff','운영','','0','별점 없음','<p>별점이 비었다</p>','2021-06-15 15:00:00','127.0.0.1',1,'','',''),
+(7,'19990101000000','hong','홍길동','','5','없는 상품','<p>상품이 사라졌다</p>','2021-06-16 16:00:00','127.0.0.1',1,'','','');
 
 CREATE TABLE `g5_shop_item_qa` (
   `iq_id` int(11) NOT NULL AUTO_INCREMENT,
   `it_id` varchar(20) NOT NULL DEFAULT '',
+  `mb_id` varchar(20) NOT NULL DEFAULT '',
+  `iq_secret` tinyint(4) NOT NULL DEFAULT '0',
+  `iq_name` varchar(255) NOT NULL DEFAULT '',
+  `iq_email` varchar(255) NOT NULL DEFAULT '',
+  `iq_hp` varchar(255) NOT NULL DEFAULT '',
+  `iq_password` varchar(255) NOT NULL DEFAULT '',
+  `iq_subject` varchar(255) NOT NULL DEFAULT '',
   `iq_question` text NOT NULL,
+  `iq_answer` text NOT NULL,
+  `iq_time` datetime NOT NULL DEFAULT '0000-00-00 00:00:00',
+  `iq_ip` varchar(25) NOT NULL DEFAULT '',
   PRIMARY KEY (`iq_id`)
 ) ENGINE=MyISAM DEFAULT CHARSET=utf8;
+
+INSERT INTO `g5_shop_item_qa` VALUES
+(1,'20200101120000','hong',1,'홍길동','hong@old.test','010-5555-6666','','배송 언제 되나요','<p>주소는 서울시 강남구 101동입니다</p>','<p>내일 출발합니다</p>','2021-06-20 10:00:00','127.0.0.1'),
+(2,'20200202130000','',0,'손님A','a@guest.test','010-7777-0000','*pw*','','세탁 방법이 궁금해요','','2021-06-21 11:00:00','127.0.0.1'),
+(3,'20200101120000','left',1,'떠남','left@old.test','010-1212-3434','','탈퇴자의 비밀 문의','<p>집 주소 적음</p>','<p>답변</p>','2021-06-22 12:00:00','127.0.0.1'),
+(4,'20200202130000','left',0,'떠남','','','','탈퇴자의 공개 문의','<p>기장이 몇인가요</p>','<p>100cm 입니다</p>','2021-06-23 13:00:00','127.0.0.1'),
+(5,'20200303140000','',1,'비밀손님','','010-9090-8080','*pw*','비회원 비밀 문의','연락처 010-9090-8080 로 주세요','','2021-06-24 14:00:00','127.0.0.1');

@@ -1,5 +1,5 @@
 import { BadRequestException, Inject, Injectable, Logger, Optional } from "@nestjs/common";
-import type { CacheProvider } from "@brick/core";
+import { publicUrls, type CacheProvider } from "@brick/core";
 import { sql } from "drizzle-orm";
 import { REGISTER_LEVEL_KEY } from "../users/register-level.js";
 import { USE_REFERRAL_KEY } from "../users/referral.js";
@@ -12,7 +12,7 @@ import { PluginLoaderService } from "../plugins/plugin-loader.service.js";
 import { detectPrefix, parseTables, readRows, type DumpRow, type DumpTable } from "./dump-parser.js";
 import {
   DEFAULT_LEVEL_MAPPING, boardLevelToRole, convertContent, gnuAttachmentKey, gnuExtraFields,
-  gnuExtraValues, gnuLinks, guessContentType, levelToRole, normalizeEmail,
+  gnuExtraValues, gnuLinks, guessContentType, htmlToPlain, imgSources, levelToRole, looksLikeHtml, normalizeEmail,
   normalizeSlug, parseGnuDate, rewriteLegacyMediaUrls, wrapLegacyHash,
   type LevelMapping, type MigratePlan,
 } from "./gnuboard-map.js";
@@ -67,6 +67,9 @@ export interface AnalyzeResult {
     options: number;
     orders: number;
     orderItems: number;
+    /** 상품 후기 · 상품 문의 (영카트 g5_shop_item_use · g5_shop_item_qa) */
+    reviews: number;
+    inquiries: number;
     /** 주문 상태 분포 → Brick 상태로 어떻게 접히는지 */
     orderStatus: Array<{ from: string; to: string; count: number }>;
     revenue: number;
@@ -118,6 +121,9 @@ export interface RunResult {
   /** 포인트를 내고 읽은·받은 기록 (그누보드 포인트 내역의 '읽기'·'다운로드') — 다시 내지 않게 */
   passes: { created: number };
   wishlist: { created: number };
+  /** 영카트 상품 후기 · 상품 문의 — verified 는 옮긴 주문으로 구매가 확인된 후기 */
+  itemReviews: { created: number; verified: number };
+  itemInquiries: { created: number };
   points: { granted: number; total: number };
   shop: {
     categories: number;
@@ -385,6 +391,12 @@ export class MigrateService {
         }
       }
 
+      const countRows = (name: string): number => {
+        if (!tables.has(`${prefix}${name}`)) return 0;
+        let n = 0;
+        for (const _ of readRows(dump, `${prefix}${name}`, tables)) n += 1;
+        return n;
+      };
       shop = {
         categories,
         products,
@@ -392,6 +404,8 @@ export class MigrateService {
         options,
         orders,
         orderItems,
+        reviews: countRows(YC_TABLES.itemUse),
+        inquiries: countRows(YC_TABLES.itemQa),
         orderStatus: [...statusCounts.entries()]
           .map(([from, v]) => ({ from, to: v.to, count: v.count }))
           .sort((a, b) => b.count - a.count),
@@ -451,14 +465,7 @@ export class MigrateService {
     }
     // 영카트가 있어도 옮기지 않는 것들
     if (shop) {
-      if (tables.has(`${prefix}${YC_TABLES.itemUse}`)) {
-        skipped.push(
-          `${prefix}${YC_TABLES.itemUse} — 상품 후기 · 구매 검증을 다시 할 수 없어 옮기지 않습니다`,
-        );
-      }
-      if (tables.has(`${prefix}${YC_TABLES.itemQa}`)) {
-        skipped.push(`${prefix}${YC_TABLES.itemQa} — 상품 문의 · 개인정보가 포함되어 있습니다`);
-      }
+      // 상품 후기 · 상품 문의는 옮긴다 (importItemReviews) — 예전에는 여기서 "옮기지 않는다" 고 알렸다
       if (tables.has(`${prefix}shop_coupon`)) {
         skipped.push(
           `${prefix}shop_coupon — 쿠폰 · 발급 조건(대상 회원·상품·기간)의 구조가 달라 수동 이전을 권합니다`,
@@ -524,6 +531,8 @@ export class MigrateService {
       tickets: { created: 0, replies: 0 },
       passes: { created: 0 },
       wishlist: { created: 0 },
+      itemReviews: { created: 0, verified: 0 },
+      itemInquiries: { created: 0 },
       points: { granted: 0, total: 0 },
       shop: { categories: 0, products: 0, options: 0, orders: 0, orderItems: 0, skipped: 0 },
       warnings,
@@ -1858,18 +1867,6 @@ export class MigrateService {
     for (const row of readRows(dump, `${prefix}member`, tables)) {
       if (String(row.mb_leave_date ?? "").trim()) left.add(String(row.mb_id ?? "").trim());
     }
-    const plain = (v: unknown, html: boolean) => {
-      let t = String(v ?? "").replace(/\r\n?/g, "\n");
-      if (html) {
-        t = t
-          .replace(/<br\s*\/?>/gi, "\n")
-          .replace(/<\/(p|div|li|h[1-6])>/gi, "\n")
-          .replace(/<[^>]*>/g, "")
-          .replace(/&nbsp;/gi, " ")
-          .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#0?39;/g, "'").replace(/&amp;/g, "&");
-      }
-      return t.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
-    };
     const rows = [...readRows(dump, `${prefix}qa_content`, tables)];
     const answersOf = new Map<string, Array<Record<string, unknown>>>();
     for (const row of rows) {
@@ -1887,8 +1884,8 @@ export class MigrateService {
       if (!qaId) continue;
       if (!userId || left.has(gnuMember)) { orphan += 1; continue; }
       const html = Number(row.qa_html ?? 0) > 0;
-      const title = plain(row.qa_subject, true).replace(/\s+/g, " ").slice(0, 300);
-      const content = plain(row.qa_content, html);
+      const title = htmlToPlain(row.qa_subject, true).replace(/\s+/g, " ").slice(0, 300);
+      const content = htmlToPlain(row.qa_content, html);
       if (!title || !content) continue;
       const answers = (answersOf.get(qaId) ?? [])
         .map((a) => ({ row: a, at: parseGnuDate(String(a.qa_datetime ?? "")) ?? new Date() }))
@@ -1913,7 +1910,7 @@ export class MigrateService {
       result.tickets.created += 1;
       for (const f of [row.qa_file1, row.qa_file2]) if (String(f ?? "").trim()) files += 1;
       for (const a of answers) {
-        const body = plain(a.row.qa_content, Number(a.row.qa_html ?? 0) > 0);
+        const body = htmlToPlain(a.row.qa_content, Number(a.row.qa_html ?? 0) > 0);
         if (!body) continue;
         const answerer = String(a.row.mb_id ?? "").trim();
         await this.db.execute(sql`
@@ -2290,6 +2287,7 @@ export class MigrateService {
     `);
 
     await this.importWishlist(dump, tables, prefix, memberMap, itemMap, result, warnings);
+    await this.importItemReviews(dump, tables, prefix, memberMap, itemMap, fixMedia, result, warnings);
   }
 
   /**
@@ -2328,6 +2326,166 @@ export class MigrateService {
       result.wishlist.created += created;
       warnings.push(`위시리스트 ${created}건을 옮겼습니다.`);
     }
+  }
+
+  /**
+   * 상품 후기(`g5_shop_item_use`) · 상품 문의(`g5_shop_item_qa`).
+   *
+   * 예전에는 "구매 검증을 다시 할 수 없다" · "개인정보가 있다" 며 옮기지 않았다. 그러면 몇 년 쌓인
+   * 후기가 이전한 날 0건이 되고, 후기 · 문의 모아보기(`/shop/reviews` · `/shop/qna`)가 비어서 열린다.
+   * 둘 다 풀 수 있는 이유였다:
+   *
+   * - **구매 인증** — 주문을 함께 옮기므로 다시 확인할 수 있다. 쓴 회원의 옮긴 주문에 그 상품이
+   *   결제된 채로 들어 있으면 그 주문번호를 근거로 남긴다(Brick 이 후기를 쓸 때 보는 조건과 같다 —
+   *   `brick-shop` 의 `findPurchase`). 근거가 없으면 인증 표시 없이 옮긴다. 영카트의 `is_confirm` 은
+   *   구매 확인이 아니라 운영자 승인이다 — 승인 전 후기는 숨긴 채로 옮긴다(영카트에서도 안 보였다).
+   * - **개인정보** — 문의자의 이메일 · 휴대폰(`iq_email` · `iq_hp`)과 비밀번호는 옮기지 않는다.
+   *   비밀 문의는 비밀인 채로 옮긴다(쓴 회원과 운영자만 본다 — 비회원의 비밀 문의는 운영자만).
+   * - **탈퇴한 회원** — Brick 이 탈퇴할 때 하는 일을 그대로 한다(데이터 파기): 후기는 "탈퇴한 회원" 으로
+   *   남기고, 비밀 문의는 옮기지 않고, 공개 문의는 "탈퇴한 회원" 으로 남긴다.
+   *
+   * 다시 실행해도 같은 글이 두 번 들어가지 않는다 — 원래 번호를 `imported_key` 에 남긴다.
+   */
+  private async importItemReviews(
+    dump: string,
+    tables: Map<string, DumpTable>,
+    prefix: string,
+    memberMap: Map<string, string>,
+    itemMap: Map<string, string>,
+    fixMedia: (html: string) => string,
+    result: RunResult,
+    warnings: string[],
+  ): Promise<void> {
+    const useTable = `${prefix}${YC_TABLES.itemUse}`;
+    const qaTable = `${prefix}${YC_TABLES.itemQa}`;
+    if (!tables.has(useTable) && !tables.has(qaTable)) return;
+    if (
+      !(await this.columnsExist("shop_reviews", ["imported_key"])) ||
+      !(await this.columnsExist("shop_inquiries", ["imported_key"]))
+    ) {
+      warnings.push("쇼핑몰 플러그인이 낡아 상품 후기 · 문의를 옮기지 않았습니다. brick-shop 을 업데이트하고 다시 실행해주세요.");
+      return;
+    }
+    const left = new Set<string>();
+    for (const row of readRows(dump, `${prefix}member`, tables)) {
+      if (String(row.mb_leave_date ?? "").trim()) left.add(String(row.mb_id ?? "").trim());
+    }
+    /** 영카트 본문 → 평문. 에디터를 쓰면 HTML, 아니면 평문이다 — 표시가 없어 태그로 가린다 */
+    const text = (v: unknown) => htmlToPlain(v, looksLikeHtml(v));
+    /** 쓴 사람 — 탈퇴했으면 Brick 의 탈퇴 처리와 같게 익명으로 */
+    const writer = (mbId: unknown, name: unknown) => {
+      const gnu = String(mbId ?? "").trim();
+      if (gnu && left.has(gnu)) return { userId: null, name: "탈퇴한 회원", left: true };
+      const userId = gnu ? memberMap.get(gnu) ?? null : null;
+      return { userId, name: String(name ?? "").trim().slice(0, 100) || gnu || "손님", left: false };
+    };
+    const touched = new Set<string>();
+    let noProduct = 0;
+    let badScore = 0;
+
+    // ── 후기 ──
+    for (const row of tables.has(useTable) ? readRows(dump, useTable, tables) : []) {
+      const isId = String(row.is_id ?? "").trim();
+      const productId = itemMap.get(String(row.it_id ?? "").trim());
+      if (!isId) continue;
+      if (!productId) { noProduct += 1; continue; }
+      const rating = Math.floor(Number(row.is_score));
+      // 별점을 지어내지 않는다 — 1~5 가 아니면 옮기지 않고 알린다
+      if (!(rating >= 1 && rating <= 5)) { badScore += 1; continue; }
+      const html = fixMedia(String(row.is_content ?? ""));
+      const subject = text(row.is_subject).replace(/\s+/g, " ");
+      const body = text(html);
+      // 영카트 후기에는 제목이 있고 Brick 후기에는 없다 — 본문이 제목으로 시작하지 않으면 첫 줄에 둔다
+      const content = subject && !body.startsWith(subject) ? (body ? `${subject}\n\n${body}` : subject) : body;
+      if (!content) continue;
+      const w = writer(row.mb_id, row.is_name);
+      let orderNo: string | null = null;
+      if (w.userId) {
+        const { rows: bought } = await this.db.execute(sql`
+          SELECT o.order_no FROM shop_order_items i JOIN shop_orders o ON o.id = i.order_id
+          WHERE i.product_id = ${productId}::uuid AND o.user_id = ${w.userId}::uuid
+            AND o.status IN ('paid', 'preparing', 'shipped', 'delivered')
+          ORDER BY o.created_at DESC LIMIT 1
+        `);
+        orderNo = bought[0] ? String(bought[0].order_no) : null;
+      }
+      const reply = text(row.is_reply_content) || text(row.is_reply_subject);
+      const createdAt = parseGnuDate(row.is_time) ?? new Date();
+      const { rows: made } = await this.db.execute(sql`
+        INSERT INTO shop_reviews
+          (id, product_id, user_id, author_name, order_no, rating, content, images,
+           admin_reply, is_visible, created_at, updated_at, imported_key)
+        VALUES
+          (${uuidv7()}, ${productId}::uuid, ${w.userId ? sql`${w.userId}::uuid` : sql`NULL`}, ${w.name},
+           ${orderNo}, ${rating}, ${content},
+           ${JSON.stringify(publicUrls(imgSources(html), { max: 5 }))}::jsonb,
+           -- 영카트는 답한 때를 남기지 않는다 — 답한 때(admin_replied_at)는 비워 둔다
+           ${reply || null},
+           ${row.is_confirm === undefined || row.is_confirm === null ? true : Number(row.is_confirm) === 1},
+           ${createdAt}, ${createdAt}, ${`yc:use:${isId}`.slice(0, 40)})
+        -- 원래 번호(다시 실행) 또는 상품당 1인 1회(영카트에서 한 회원이 두 번 쓴 경우)
+        ON CONFLICT DO NOTHING
+        RETURNING id
+      `);
+      if (!made.length) continue;
+      touched.add(productId);
+      result.itemReviews.created += 1;
+      if (orderNo) result.itemReviews.verified += 1;
+    }
+
+    // ── 문의 ──
+    let secretLeft = 0;
+    for (const row of tables.has(qaTable) ? readRows(dump, qaTable, tables) : []) {
+      const iqId = String(row.iq_id ?? "").trim();
+      const productId = itemMap.get(String(row.it_id ?? "").trim());
+      if (!iqId) continue;
+      if (!productId) { noProduct += 1; continue; }
+      const secret = Number(row.iq_secret ?? 0) === 1;
+      const w = writer(row.mb_id, row.iq_name);
+      // 탈퇴하면 비밀 문의를 지운다(배송지 · 연락처를 적는다) — 이전으로 되살리지 않는다
+      if (w.left && secret) { secretLeft += 1; continue; }
+      const question = text(fixMedia(String(row.iq_question ?? "")));
+      const title = (text(row.iq_subject).replace(/\s+/g, " ") || question.replace(/\s+/g, " ")).slice(0, 300);
+      if (!title || !question) continue;
+      const answer = text(fixMedia(String(row.iq_answer ?? "")));
+      const createdAt = parseGnuDate(row.iq_time) ?? new Date();
+      const { rows: made } = await this.db.execute(sql`
+        INSERT INTO shop_inquiries
+          (id, product_id, user_id, author_name, title, content, is_secret, status,
+           admin_reply, created_at, imported_key)
+        VALUES
+          (${uuidv7()}, ${productId}::uuid, ${w.userId ? sql`${w.userId}::uuid` : sql`NULL`}, ${w.name},
+           ${title}, ${question}, ${secret}, ${answer ? "answered" : "open"},
+           ${answer || null}, ${createdAt}, ${`yc:qa:${iqId}`.slice(0, 40)})
+        ON CONFLICT DO NOTHING
+        RETURNING id
+      `);
+      if (!made.length) continue;
+      touched.add(productId);
+      result.itemInquiries.created += 1;
+    }
+
+    // 상품의 후기 수 · 별점 합 · 문의 수를 다시 센다 (상품 목록 · 별점 정렬이 이 칸을 본다)
+    if (touched.size) {
+      const ids = sql.join([...touched].map((id) => sql`${id}::uuid`), sql`, `);
+      await this.db.execute(sql`
+        UPDATE shop_products p SET
+          review_count = (SELECT count(*) FROM shop_reviews r WHERE r.product_id = p.id AND r.is_visible = true),
+          rating_sum = (SELECT coalesce(sum(r.rating), 0) FROM shop_reviews r WHERE r.product_id = p.id AND r.is_visible = true),
+          inquiry_count = (SELECT count(*) FROM shop_inquiries q WHERE q.product_id = p.id)
+        WHERE p.id IN (${ids})
+      `);
+    }
+
+    const { created, verified } = result.itemReviews;
+    if (created || result.itemInquiries.created) {
+      warnings.push(
+        `상품 후기 ${created}건(옮긴 주문으로 구매가 확인된 ${verified}건은 구매 인증 표시)과 상품 문의 ${result.itemInquiries.created}건을 옮겼습니다.`,
+      );
+    }
+    if (noProduct) warnings.push(`상품 후기 · 문의 ${noProduct}건은 상품이 없어(옮기지 않은 상품) 옮기지 않았습니다.`);
+    if (badScore) warnings.push(`상품 후기 ${badScore}건은 별점이 1~5 가 아니라 옮기지 않았습니다 — 별점을 지어내지 않습니다.`);
+    if (secretLeft) warnings.push(`탈퇴한 회원의 비밀 상품 문의 ${secretLeft}건은 옮기지 않았습니다(Brick 은 탈퇴하면 비밀 문의를 지웁니다).`);
   }
 
   /** 열이 모두 있는가 — 플러그인이 낡아 새 열이 없을 수 있다 (현재 스키마만 본다) */

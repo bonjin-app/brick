@@ -256,6 +256,26 @@ absent "  '옮기지 않는 것' 에 스크랩이 없다" "$AN" "스크랩 —"
 contains "위시리스트를 옮긴다" "$RUN" '"wishlist":{"created":2}'
 check "회원의 목록으로 들어간다" \
   "$(psql_q "SELECT count(*) FROM shop_wishlist w JOIN users u ON u.id = w.user_id WHERE u.email='hong@old.test'")" "2"
+# 상품 후기 · 문의 — 옮기지 않으면 몇 년 쌓인 후기가 0건이 되고 후기 · 문의 모아보기가 비어서 열린다
+contains "상품 후기를 옮긴다 (별점 없음 · 없는 상품 · 같은 회원의 두 번째 후기는 빠진다)" "$RUN" '"itemReviews":{"created":4,"verified":1}'
+contains "상품 문의를 옮긴다 (탈퇴한 회원의 비밀 문의는 빠진다)" "$RUN" '"itemInquiries":{"created":4}'
+check "  옮긴 주문으로 구매를 확인해 주문번호를 근거로 남긴다 · 별점 · 운영자 승인 그대로" \
+  "$(psql_q "SELECT r.rating || '|' || coalesce(r.order_no, '-') || '|' || r.is_visible AS x FROM shop_reviews r JOIN users u ON u.id = r.user_id JOIN shop_products p ON p.id = r.product_id WHERE u.email = 'hong@old.test' AND p.name = '기본 티셔츠'")" "5|20210601-0000001|true"
+check "  제목은 첫 줄로, HTML 본문은 평문으로" "$(psql_q "SELECT content = E'정말 편해요\\n\\n세탁해도 늘어나지 않아요' AS ok FROM shop_reviews WHERE imported_key = 'yc:use:1'")" "true"
+check "  본문 속 사진은 후기 사진으로 (옛 /data/editor 주소는 새 주소로)" "$(psql_q "SELECT images::text AS x FROM shop_reviews WHERE imported_key = 'yc:use:1'")" '["/uploads/editor/2106/shirt.jpg"]'
+check "  판매자 답변도 평문으로 (영카트는 답한 때를 남기지 않아 비워 둔다)" "$(psql_q "SELECT admin_reply || '|' || (admin_replied_at IS NULL) AS x FROM shop_reviews WHERE imported_key = 'yc:use:1'")" "감사합니다 & 또 오세요|true"
+check "  상품당 1인 1회 — 같은 회원의 두 번째 후기는 넣지 않는다" "$(psql_q "SELECT count(*) AS n FROM shop_reviews r JOIN users u ON u.id = r.user_id JOIN shop_products p ON p.id = r.product_id WHERE u.email = 'hong@old.test' AND p.name = '기본 티셔츠'")" "1"
+check "  비회원 후기 — 평문의 30<32 … 32> 를 태그로 보고 지우지 않는다 · 구매 인증 없음" "$(psql_q "SELECT (user_id IS NULL) || '|' || author_name || '|' || content || '|' || coalesce(order_no, '-') AS x FROM shop_reviews WHERE imported_key = 'yc:use:2'")" "true|비회원손님|허리 30<32 사이면 M, 32> 이면 L 이에요|-"
+check "  승인 전 후기는 숨긴 채로 · 사지 않은 상품은 구매 인증 없음" "$(psql_q "SELECT is_visible || '|' || coalesce(order_no, '-') AS x FROM shop_reviews WHERE imported_key = 'yc:use:3'")" "false|-"
+check "  탈퇴한 회원의 후기는 탈퇴 처리와 같게 익명으로" "$(psql_q "SELECT (user_id IS NULL) || '|' || author_name AS x FROM shop_reviews WHERE imported_key = 'yc:use:4'")" "true|탈퇴한 회원"
+contains "  별점이 없는 후기는 지어내지 않고 알린다" "$RUN" "별점이 1~5 가 아니라"
+contains "  없는 상품의 후기를 알린다" "$RUN" "상품 후기 · 문의 1건은 상품이 없어"
+check "  상품의 후기 수 · 별점 합 · 문의 수를 다시 센다 (숨긴 후기는 빼고)" "$(psql_q "SELECT string_agg(name || ':' || review_count || '/' || rating_sum || '/' || inquiry_count, ',' ORDER BY name) AS x FROM shop_products WHERE name IN ('기본 티셔츠', '청바지', '운동화')")" "기본 티셔츠:2/7/1,운동화:1/4/1,청바지:0/0/2"
+check "  비밀 문의는 비밀인 채로 · 답이 있으면 답변 완료" "$(psql_q "SELECT q.is_secret || '|' || q.status || '|' || q.title || '|' || q.admin_reply || '|' || u.email AS x FROM shop_inquiries q JOIN users u ON u.id = q.user_id WHERE q.imported_key = 'yc:qa:1'")" "true|answered|배송 언제 되나요|내일 출발합니다|hong@old.test"
+check "  제목 없는 문의는 본문으로 제목을 · 답이 없으면 접수 상태" "$(psql_q "SELECT title || '|' || status || '|' || (user_id IS NULL) AS x FROM shop_inquiries WHERE imported_key = 'yc:qa:2'")" "세탁 방법이 궁금해요|open|true"
+check "  탈퇴한 회원의 비밀 문의는 되살리지 않는다 (탈퇴하면 지운다)" "$(psql_q "SELECT count(*) AS n FROM shop_inquiries WHERE imported_key = 'yc:qa:3'")" "0"
+contains "  그 사실을 알린다" "$RUN" "탈퇴한 회원의 비밀 상품 문의 1건"
+check "  탈퇴한 회원의 공개 문의는 익명으로" "$(psql_q "SELECT (user_id IS NULL) || '|' || author_name AS x FROM shop_inquiries WHERE imported_key = 'yc:qa:4'")" "true|탈퇴한 회원"
 # 전자상거래법 제13조 표시 항목 — 옛 사이트에 이미 적혀 있는 것을 다시 치게 할 이유가 없다
 BIZ="$(psql_q "SELECT value::text FROM site_settings WHERE key='site.business_info'")"
 contains "사업자정보를 가져온다" "$BIZ" "달빛상회"
@@ -441,8 +461,10 @@ contains "알 수 없는 상태는 pending" "$AN" '{"from":"이상한상태","to
 contains "알 수 없는 상태 경고" "$AN" "알 수 없는 주문 상태"
 contains "매출은 취소·반품 제외 (22000+44000+85000+22000)" "$AN" '"revenue":173000'
 contains "이미지 파일 안내" "$AN" "data/item/"
-contains "상품 후기는 옮기지 않음" "$AN" "구매 검증을 다시 할 수 없어"
-contains "상품 문의는 옮기지 않음" "$AN" "개인정보가 포함"
+# 상품 후기 · 문의 — 예전에는 "구매 검증을 다시 할 수 없다" 며 버려서 이전한 날 후기가 0건이 됐다
+contains "상품 후기 7건을 센다" "$AN" '"reviews":7'
+contains "상품 문의 5건을 센다" "$AN" '"inquiries":5'
+absent "  '옮기지 않는 것' 에 상품 후기 · 문의가 없다" "$AN" "구매 검증을 다시 할 수 없어"
 contains "장바구니는 옮기지 않음" "$AN" "주문되지 않은 장바구니"
 absent "지원하지 않는다는 옛 안내는 사라짐" "$AN" "아직 지원하지 않습니다"
 
@@ -585,6 +607,14 @@ contains "영카트 상품문의 모아보기 → 새 문의 모아보기" "$(le
 contains "  이어진 쿠폰존이 실제로 열린다 (옮겨 만든 shop 페이지가 상품 slug 로 집지 않는다)" "$(legacy 'shop/coupon-zone')" 'id=\"brick-zone\"'
 contains "  이어진 후기 모아보기가 실제로 열린다 (shop 페이지가 상품 slug 로 집지 않는다)" "$(legacy 'shop/reviews')" 'id=\"brick-review-board\"'
 contains "  이어진 문의 모아보기가 실제로 열린다" "$(legacy 'shop/qna')" 'id=\"brick-qna-board\"'
+RB_HTML="$(legacy 'shop/reviews')"
+contains "  후기 모아보기에 옮긴 후기가 보인다" "$RB_HTML" "정말 편해요"
+contains "  옮긴 주문으로 확인한 후기에 구매확인 표시" "$RB_HTML" "구매확인"
+absent "  승인 전 후기는 보이지 않는다" "$RB_HTML" "색이 사진과 달라요"
+QNA_HTML="$(legacy 'shop/qna')"
+contains "  문의 모아보기에 옮긴 공개 문의가 보인다" "$QNA_HTML" "세탁 방법이 궁금해요"
+absent "  옮긴 비밀 문의의 본문은 손님에게 가지 않는다" "$QNA_HTML" "서울시 강남구 101동"
+absent "  비회원 비밀 문의의 연락처도" "$QNA_HTML" "010-9090-8080"
 # 그누보드 5.4 의 "글 제목 주소"(cf_bbs_rewrite 2) — 주소에 글 번호가 없다 (wr_seo_title · co_seo_title)
 IMG_ID="$(psql_q "SELECT id FROM board_posts WHERE title = '이미지가 있는 글'")"
 contains "제목 주소 /free/비회원이-쓴-글 → 그 글" "$(legacy 'free/%EB%B9%84%ED%9A%8C%EC%9B%90%EC%9D%B4-%EC%93%B4-%EA%B8%80')" "\"location\":\"/board/free/$GUEST_ID\""
@@ -634,6 +664,9 @@ DUP_ITEMS="$(psql_q "SELECT count(*) FROM shop_order_items")"
 check "주문 항목 중복 없음" "$DUP_ITEMS" "5"
 contains "FAQ 도 건너뜀 (이미 옮긴 분류의 질문은 다시 넣지 않는다)" "$RUN2" '"faqs":{"categories":0,"created":0}'
 contains "1:1 문의도 건너뜀" "$RUN2" '"tickets":{"created":0,"replies":0}'
+contains "상품 후기 · 문의도 건너뜀 (비회원 글도 원래 번호로 알아본다)" "$RUN2" '"itemReviews":{"created":0,"verified":0},"itemInquiries":{"created":0}'
+check "상품 후기 · 문의 중복 없음" "$(psql_q "SELECT (SELECT count(*) FROM shop_reviews) || '|' || (SELECT count(*) FROM shop_inquiries) AS x")" "4|4"
+check "후기 수도 그대로" "$(psql_q "SELECT review_count || '/' || rating_sum AS x FROM shop_products WHERE name = '기본 티셔츠'")" "2/7"
 check "1:1 문의·답변 중복 없음" "$(psql_q "SELECT count(*) AS n FROM help_replies r JOIN help_tickets t ON t.id = r.ticket_id WHERE t.ticket_no='G000001'")" "1"
 check "FAQ 중복 없음" "$(psql_q "SELECT count(*) AS n FROM help_faqs WHERE question = '비밀번호를 잊었어요'")" "1"
 

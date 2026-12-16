@@ -123,6 +123,36 @@ export function normalizeEmail(raw: string | null, memberId: string): string {
   return `${safe}@gnuboard.invalid`;
 }
 
+/**
+ * 그누보드 HTML 본문 → 평문. 1:1 문의 · 상품 후기 · 상품 문의처럼 Brick 이 평문으로 보여주는 자리에 쓴다.
+ * 줄을 나누는 태그는 줄바꿈으로, 나머지 태그는 벗기고, 흔한 엔티티는 글자로 되돌린다.
+ * `html` 이 거짓이면 태그로 보이는 글자(`a<b`)를 지우지 않는다 — 평문 문의를 잘라 먹지 않게.
+ */
+export function htmlToPlain(v: unknown, html: boolean): string {
+  let t = String(v ?? "").replace(/\r\n?/g, "\n");
+  if (html) {
+    t = t
+      .replace(/<br\s*\/?>/gi, "\n")
+      .replace(/<\/(p|div|li|h[1-6])>/gi, "\n")
+      .replace(/<[^>]*>/g, "")
+      .replace(/&nbsp;/gi, " ")
+      .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#0?39;/g, "'").replace(/&amp;/g, "&");
+  }
+  return t.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+/** 태그가 들어 있는가 — 영카트 후기·문의는 에디터 설정에 따라 HTML 일 수도, 평문일 수도 있다 */
+export function looksLikeHtml(v: unknown): boolean {
+  return /<\/?(p|br|div|span|img|strong|b|em|a|ul|ol|li|h[1-6]|table)\b[^>]*>/i.test(String(v ?? ""));
+}
+
+/** 본문 속 이미지 주소 (`<img src>`) — 순서대로 */
+export function imgSources(html: string): string[] {
+  const out: string[] = [];
+  for (const m of html.matchAll(/<img\b[^>]*?\ssrc\s*=\s*["']?([^"'\s>]+)/gi)) out.push(m[1]);
+  return out;
+}
+
 /** 게시글 본문의 그누보드 표기를 정리한다 */
 export function convertContent(raw: string | null, html: string | null): string {
   const body = String(raw ?? "");
