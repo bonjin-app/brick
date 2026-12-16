@@ -611,5 +611,10 @@
   "detail.perQty": " ({n}개마다)",
   "guide.ownFee": "이 상품은 배송비 {fee}를 따로 받습니다.",
   "guide.ownPerQty": "{n}개마다 한 번씩 받습니다.",
-  "guide.ownFreeOver": "이 상품을 {over} 이상 구매하시면 배송비가 없습니다."
+  "guide.ownFreeOver": "이 상품을 {over} 이상 구매하시면 배송비가 없습니다.",
+  "issue.minQty": "최소 {n}개 이상 주문해야 합니다",
+  "issue.maxQty": "최대 {n}개까지 주문할 수 있습니다",
+  "detail.buyQty": "구매 수량",
+  "detail.minQty": "최소 {n}개",
+  "detail.maxQty": "최대 {n}개"
 }

@@ -855,7 +855,7 @@ export default definePlugin(async (ctx) => {
     const { rows } = await db.execute(sql`
       SELECT p.id, p.slug, p.name, p.price, p.list_price, p.stock, p.status, p.image_url,
              p.summary, p.description, p.free_shipping, p.sort_order, p.sold_count,
-             p.shipping_fee, p.shipping_free_over, p.shipping_per_qty,
+             p.shipping_fee, p.shipping_free_over, p.shipping_per_qty, p.buy_min_qty, p.buy_max_qty,
              p.category_id, p.tax_free, p.adult_only, p.sub_interval, p.images, p.review_count, p.rating_sum,
              p.info_notice,
              coalesce(
@@ -921,13 +921,13 @@ export default definePlugin(async (ctx) => {
         INSERT INTO shop_products
           (id, slug, name, price, list_price, stock, status, image_url, thumb_url, summary, description,
            free_shipping, sort_order, images, category_id, tax_free, adult_only, sub_interval, info_notice,
-           shipping_fee, shipping_free_over, shipping_per_qty)
+           shipping_fee, shipping_free_over, shipping_per_qty, buy_min_qty, buy_max_qty)
         VALUES
           (${id}, ${p.slug}, ${p.name}, ${p.price}, ${p.listPrice}, ${p.stock}, ${p.status},
            ${mainImage}, ${await thumbFor(mainImage)}, ${p.summary}, ${p.description},
            ${p.freeShipping}, ${p.sortOrder}, ${JSON.stringify(images)}::jsonb,
            ${p.categoryId}::uuid, ${p.taxFree}, ${p.adultOnly}, ${p.subInterval}, ${JSON.stringify(notice)}::jsonb,
-           ${p.shippingFee}, ${p.shippingFreeOver}, ${p.shippingPerQty})
+           ${p.shippingFee}, ${p.shippingFreeOver}, ${p.shippingPerQty}, ${p.buyMinQty}, ${p.buyMaxQty})
       `);
     } catch (err) {
       throw slugConflict(err, "상품");
@@ -958,6 +958,7 @@ export default definePlugin(async (ctx) => {
           tax_free = ${p.taxFree}, adult_only = ${p.adultOnly}, sub_interval = ${p.subInterval},
           info_notice = ${JSON.stringify(notice)}::jsonb,
           shipping_fee = ${p.shippingFee}, shipping_free_over = ${p.shippingFreeOver}, shipping_per_qty = ${p.shippingPerQty},
+          buy_min_qty = ${p.buyMinQty}, buy_max_qty = ${p.buyMaxQty},
           updated_at = now()
         WHERE id = ${req.params.id}::uuid RETURNING id
       `);
@@ -3531,6 +3532,19 @@ function validateProduct(b: Record<string, unknown>) {
       };
     })(),
     sortOrder: Math.floor(Number(b.sort_order ?? 0)) || 0,
+    // 최소 · 최대 구매수량 (0 이면 제한 없음). 계산은 pricing.ts
+    ...((): { buyMinQty: number; buyMaxQty: number } => {
+      const q = (v: unknown) => {
+        if (v === null || v === undefined || String(v).trim() === "") return 0;
+        const n = Number(v);
+        if (!Number.isInteger(n) || n < 0 || n > 9999) throw new ShopError(400, "구매수량 제한이 올바르지 않습니다.");
+        return n;
+      };
+      const buyMinQty = q(b.buy_min_qty);
+      const buyMaxQty = q(b.buy_max_qty);
+      if (buyMaxQty > 0 && buyMinQty > buyMaxQty) throw new ShopError(400, "최소 구매수량이 최대 구매수량보다 큽니다.");
+      return { buyMinQty, buyMaxQty };
+    })(),
     // 정기배송 주기. 빈 값이면 일반 상품
     subInterval: ((): string | null => {
       const v = String(b.sub_interval ?? "").trim();

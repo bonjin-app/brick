@@ -23,6 +23,9 @@ export interface PricedLine {
   shippingFee: number | null;
   shippingFreeOver: number;
   shippingPerQty: number;
+  /** 최소 · 최대 구매수량 — 한 주문에서 이 상품(옵션을 모두 더한 수량). 0 이면 제한 없음 */
+  minQty: number;
+  maxQty: number;
   /**
    * 면세 상품인가 (도서·농수산물 등).
    *
@@ -173,7 +176,7 @@ export async function quote(
 
     const { rows } = await db.execute(sql`
       SELECT p.id, p.slug, p.name, p.price, p.stock, p.status, p.free_shipping, p.tax_free,
-             p.shipping_fee, p.shipping_free_over, p.shipping_per_qty, p.adult_only, coalesce(p.thumb_url, p.image_url) AS image_url,
+             p.shipping_fee, p.shipping_free_over, p.shipping_per_qty, p.buy_min_qty, p.buy_max_qty, p.adult_only, coalesce(p.thumb_url, p.image_url) AS image_url,
              o.id AS option_id, o.name AS option_name, o.extra_price, o.stock AS option_stock, o.is_active
       FROM shop_products p
       LEFT JOIN shop_product_options o
@@ -234,12 +237,33 @@ export async function quote(
       quantity: qty,
       lineTotal: unitPrice * qty,
       ...productShipping(row),
+      minQty: Math.max(0, Number(row.buy_min_qty ?? 0) || 0),
+      maxQty: Math.max(0, Number(row.buy_max_qty ?? 0) || 0),
       taxFree: Boolean(row.tax_free),
       adultOnly,
       stock,
       available: !issue,
       ...(issue ? { issue } : {}),
     });
+  }
+
+  /*
+   * 최소 · 최대 구매수량 (영카트 it_buy_min_qty · it_buy_max_qty) — 옵션이 달라도 한 상품으로 더한다.
+   * 항목마다 보면 500ml 1 + 2L 1 처럼 옵션을 나눠 담아 "2개부터" 를 피하거나 "3개까지" 를 넘긴다.
+   * 장바구니에서는 그 상품의 항목을 모두 살 수 없음으로 두고 까닭을 적는다(손님이 수량을 고친다).
+   */
+  const qtyByProduct = new Map<string, number>();
+  for (const l of lines) if (l.available) qtyByProduct.set(l.productId, (qtyByProduct.get(l.productId) ?? 0) + l.quantity);
+  for (const l of lines) {
+    if (!l.available) continue;
+    const sum = qtyByProduct.get(l.productId) ?? 0;
+    const qtyIssue = l.minQty > 0 && sum < l.minQty ? t("issue.minQty", { n: l.minQty })
+      : l.maxQty > 0 && sum > l.maxQty ? t("issue.maxQty", { n: l.maxQty })
+      : null;
+    if (!qtyIssue) continue;
+    if (strict) throw new ShopError(400, `"${l.productName}" ${qtyIssue}.`);
+    l.available = false;
+    l.issue = qtyIssue;
   }
 
   // 합계는 주문 가능한 항목만 (품절 상품이 금액에 섞이면 안 된다)

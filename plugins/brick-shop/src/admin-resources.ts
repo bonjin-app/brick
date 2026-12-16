@@ -73,6 +73,10 @@ export const PRODUCT_RESOURCE: AdminResource = {
     // 상품별 배송비 — 계산은 shipping.ts 한 곳 (주문서 · 상품 화면 · EP 가 같은 규칙)
     { name: "shipping_fee", label: "상품별 배송비", type: "money",
       help: "비우면 쇼핑몰 기본 배송비를 씁니다. 적으면 이 상품은 이 배송비를 따로 받고, 쇼핑몰의 무료배송 기준 금액에 넣지 않습니다 (예: 3000). 무료배송을 켜면 받지 않습니다." },
+    { name: "buy_min_qty", label: "최소 구매수량", type: "number",
+      help: "한 주문에서 이 상품을 이만큼 이상 사야 합니다 (옵션을 모두 더한 수량). 0 이면 제한이 없습니다." },
+    { name: "buy_max_qty", label: "최대 구매수량", type: "number",
+      help: "한 주문에서 이 상품을 이만큼까지만 살 수 있습니다 (옵션을 모두 더한 수량). 한정 상품에 씁니다. 0 이면 제한이 없습니다." },
     { name: "shipping_free_over", label: "이 금액 이상이면 무료", type: "money",
       help: "상품별 배송비를 쓸 때, 이 상품을 이 금액 이상 사면 배송비를 받지 않습니다 (조건부 무료배송). 0 이면 늘 받습니다." },
     { name: "shipping_per_qty", label: "몇 개마다 배송비", type: "number",

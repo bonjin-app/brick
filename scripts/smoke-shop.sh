@@ -1577,6 +1577,31 @@ contains "  구매 안내" "$RPAGE" "이 상품을 60,000원 이상 구매하시
 check "잘못된 값은 막는다 (음수)" "$(code -b "$CK" -X POST "$SHOP/admin/products" -H 'content-type: application/json' -d '{"slug":"ship-bad","name":"x","price":100,"status":"selling","shipping_fee":-1}')" "400"
 check "관리 화면에서 다시 읽는다" "$(curl -s -b "$CK" "$SHOP/admin/products/$SHB" | python3 -c "import sys,json;d=json.load(sys.stdin);print(d['shipping_fee'],d['shipping_free_over'],d['shipping_per_qty'])")" "3000 0 2"
 
+echo "── 최소 · 최대 구매수량 (영카트 it_buy_min_qty · it_buy_max_qty)"
+printf '{"slug":"qty-socks","name":"양말 묶음","price":3000,"status":"selling","buy_min_qty":2,"buy_max_qty":5,"options_text":"흰색|0|\\n검정|0|"}' > "$TMP/qs.json"
+QS="$(curl -s -b "$CK" -X POST "$SHOP/admin/products" -H 'content-type: application/json' --data-binary "@$TMP/qs.json" | jq_get "['id']")"
+read -r QO1 QO2 <<< "$(curl -s "$SHOP/products/qty-socks" | python3 -c "import sys,json;print(' '.join(o['id'] for o in json.load(sys.stdin)['options']))")"
+qtyq() { # 옵션1수량 옵션2수량 → 견적 상태코드
+  printf '{"items":[{"productId":"%s","optionId":"%s","quantity":%s},{"productId":"%s","optionId":"%s","quantity":%s}]}' "$QS" "$QO1" "$1" "$QS" "$QO2" "$2" > "$TMP/qq.json"
+  code -X POST "$SHOP/quote" -H 'content-type: application/json' --data-binary "@$TMP/qq.json"
+}
+check "최소보다 적으면 주문할 수 없다 (흰색 1 + 검정 0)" "$(printf '{"items":[{"productId":"%s","optionId":"%s","quantity":1}]}' "$QS" "$QO1" > "$TMP/qq1.json"; code -X POST "$SHOP/quote" -H 'content-type: application/json' --data-binary "@$TMP/qq1.json")" "400"
+check "  옵션을 더해 센다 (흰색 1 + 검정 1 = 2 → 된다)" "$(qtyq 1 1)" "200"
+check "최대까지는 된다 (3 + 2 = 5)" "$(qtyq 3 2)" "200"
+check "  최대를 넘으면 막는다 (3 + 3 = 6 — 옵션마다 보면 둘 다 5 이하라 통과한다)" "$(qtyq 3 3)" "400"
+printf '{"items":[{"productId":"%s","optionId":"%s","quantity":1}],"orderer":{"ordererName":"구매자","ordererPhone":"010-2222-3333","postcode":"06236","address1":"서울"}}' "$QS" "$QO1" > "$TMP/qorder.json"
+QERR="$(curl -s -b "$BCK" -X POST "$SHOP/orders" -H 'content-type: application/json' --data-binary "@$TMP/qorder.json")"
+contains "주문도 막고 까닭을 말한다" "$QERR" "최소 2개 이상 주문해야 합니다"
+# 장바구니는 보여 주되 그 상품을 살 수 없음으로 두고 까닭을 적는다 — 손님이 수량을 고친다
+printf '{"productId":"%s","optionId":"%s","quantity":1}' "$QS" "$QO1" > "$TMP/qc1.json"
+QGT="$(curl -s -X POST "$SHOP/cart" -H 'content-type: application/json' --data-binary "@$TMP/qc1.json" | jq_get "['guestToken']")"
+check "장바구니: 살 수 없음 · 까닭 · 합계에서 뺀다" "$(curl -s "$SHOP/cart?guest=$QGT" | python3 -c "import sys,json;d=json.load(sys.stdin);i=d['items'][0];print(i['available'],i['issue'],d['subtotal'])")" "False 최소 2개 이상 주문해야 합니다 0"
+QPAGE="$(page_html shop/qty-socks)"
+contains "상품 화면: 수량 칸은 최소부터 · 최대까지" "$QPAGE" 'value="2" min="2" max="5"'
+contains "  구매 수량을 적는다" "$QPAGE" "최소 2개 · 최대 5개"
+check "최소가 최대보다 크면 저장하지 않는다" "$(code -b "$CK" -X POST "$SHOP/admin/products" -H 'content-type: application/json' -d '{"slug":"qty-bad","name":"x","price":100,"status":"selling","buy_min_qty":6,"buy_max_qty":5}')" "400"
+check "기존 상품은 제한이 없다 (0/0)" "$(psql_q "SELECT buy_min_qty || '/' || buy_max_qty AS x FROM shop_products WHERE slug = 'smoke-item'")" "0/0"
+
 echo "결과: ${PASS}개 통과, ${FAIL}개 실패"
 # 실측을 남긴다(설정됐을 때만) — README 의 표가 실제와 같은지 CI 가 대조한다.
 # 표의 숫자는 조용히 썩는다: 단언을 더해도 아무도 그 줄을 고치지 않는다.

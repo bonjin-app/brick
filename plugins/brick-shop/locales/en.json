@@ -1314,5 +1314,16 @@
   "몇 개마다 배송비": "Shipping per N items",
   "비우면 쇼핑몰 기본 배송비를 씁니다. 적으면 이 상품은 이 배송비를 따로 받고, 쇼핑몰의 무료배송 기준 금액에 넣지 않습니다 (예: 3000). 무료배송을 켜면 받지 않습니다.": "Leave empty to use the store's default shipping fee. If set, this item charges this fee on its own and does not count toward the store's free-shipping threshold (e.g. 3000). Not charged when free shipping is on.",
   "상품별 배송비를 쓸 때, 이 상품을 이 금액 이상 사면 배송비를 받지 않습니다 (조건부 무료배송). 0 이면 늘 받습니다.": "When the item has its own shipping fee, no fee is charged if this item is bought for this amount or more (conditional free shipping). 0 means always charged.",
-  "상품별 배송비를 쓸 때, 이 개수마다 배송비를 한 번씩 받습니다 (2 로 적으면 1·2개는 한 번, 3·4개는 두 번). 0 이면 수량과 관계없이 한 번입니다.": "When the item has its own shipping fee, charge it once per this many items (2 means once for 1 or 2 items, twice for 3 or 4). 0 means once regardless of quantity."
+  "상품별 배송비를 쓸 때, 이 개수마다 배송비를 한 번씩 받습니다 (2 로 적으면 1·2개는 한 번, 3·4개는 두 번). 0 이면 수량과 관계없이 한 번입니다.": "When the item has its own shipping fee, charge it once per this many items (2 means once for 1 or 2 items, twice for 3 or 4). 0 means once regardless of quantity.",
+  "issue.minQty": "requires a minimum order of {n}",
+  "issue.maxQty": "can be ordered up to {n}",
+  "detail.buyQty": "Order quantity",
+  "detail.minQty": "Min {n}",
+  "detail.maxQty": "Max {n}",
+  "구매수량 제한이 올바르지 않습니다.": "The order quantity limit is invalid.",
+  "최소 구매수량이 최대 구매수량보다 큽니다.": "The minimum order quantity is greater than the maximum.",
+  "최소 구매수량": "Minimum order quantity",
+  "최대 구매수량": "Maximum order quantity",
+  "한 주문에서 이 상품을 이만큼 이상 사야 합니다 (옵션을 모두 더한 수량). 0 이면 제한이 없습니다.": "Customers must buy at least this many of this item in one order (all options combined). 0 means no limit.",
+  "한 주문에서 이 상품을 이만큼까지만 살 수 있습니다 (옵션을 모두 더한 수량). 한정 상품에 씁니다. 0 이면 제한이 없습니다.": "Customers can buy at most this many of this item in one order (all options combined). Use for limited items. 0 means no limit."
 }

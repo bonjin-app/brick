@@ -360,7 +360,7 @@ export function registerStorefrontBlocks(
 
       const { rows } = await db.execute(sql`
         SELECT id, slug, name, summary, description, image_url, images, price, list_price,
-               stock, status, free_shipping, shipping_fee, shipping_free_over, shipping_per_qty,
+               stock, status, free_shipping, shipping_fee, shipping_free_over, shipping_per_qty, buy_min_qty, buy_max_qty,
                sub_interval, review_count, rating_sum, inquiry_count, adult_only, category_id, info_notice
         FROM shop_products WHERE slug = ${slug} AND status IN ('selling', 'soldout') LIMIT 1
       `);
@@ -495,6 +495,8 @@ ${breadcrumbHtml(shopBase, trail, String(p.name ?? ""))}
     <dl class="brick-detail-meta">
       <dt>${escapeHtml(t("detail.shipping"))}</dt>
       <dd>${shippingDetailHtml(productShipping(p), s)}</dd>
+      ${buyQtyNote(p) ? `<dt>${escapeHtml(t("detail.buyQty"))}</dt>
+      <dd>${escapeHtml(buyQtyNote(p))}</dd>` : ""}
       <dt>${escapeHtml(t("detail.stock"))}</dt>
       <dd>${p.stock === null ? escapeHtml(t("detail.canBuy")) : soldout ? escapeHtml(t("common.soldout")) : escapeHtml(t("detail.stockLeft", { n: Number(p.stock) }))}</dd>
       ${earn > 0 ? `<dt>${escapeHtml(t("detail.earn"))}</dt>
@@ -533,7 +535,7 @@ ${breadcrumbHtml(shopBase, trail, String(p.name ?? ""))}
         <label for="brick-qty">${escapeHtml(t("detail.qty"))}</label>
         <div class="brick-qty">
           <button type="button" data-step="-1" aria-label="${escapeHtml(t("qty.less"))}">−</button>
-          <input id="brick-qty" type="number" inputmode="numeric" value="1" min="1" max="${p.stock === null ? 999 : Math.max(1, Math.min(999, Number(p.stock)))}" />
+          <input id="brick-qty" type="number" inputmode="numeric" value="${qtyRange(p).min}" min="${qtyRange(p).min}" max="${qtyRange(p).max}" />
           <button type="button" data-step="1" aria-label="${escapeHtml(t("qty.more"))}">+</button>
         </div>
       </div>
@@ -1317,6 +1319,7 @@ const SHOP_QTY_CSS = `
 .brick-main .brick-qty button:hover{background:var(--color-bg-soft, #f6f6f9);color:var(--color-text, #17171c)}
 .brick-main .brick-qty button:disabled{color:var(--color-muted, #6c6c7a);cursor:not-allowed;background:var(--color-bg, #ffffff)}
 .brick-main .brick-qty input{width:64px;border:0;border-left:1px solid var(--color-line, #e4e4ea);border-right:1px solid var(--color-line, #e4e4ea);border-radius:0;text-align:center;font-size:15px;padding:0;-moz-appearance:textfield;appearance:textfield}
+.brick-cart-issue{margin:4px 0 0;font-size:13px;color:var(--color-danger, #b42318)}
 .brick-qty input::-webkit-outer-spin-button,.brick-qty input::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}</style>`;
 
 const SHOP_CART_CSS = `
@@ -1718,10 +1721,12 @@ const cartScript = (shopBase: string) => `
     }
     var rows = d.items.map(function(it){
       var max = it.stock == null ? 999 : Math.max(1, Math.min(999, Number(it.stock)));
+      if (Number(it.maxQty) > 0) max = Math.min(max, Number(it.maxQty));
       var q = Number(it.quantity);
       return '<tr data-item="' + esc(it.id) + '">' +
         '<td class="brick-cart-cell-prod" data-label="' + COL_PRODUCT + '"><a class="brick-cart-prod" href="' + ${JSON.stringify(shopBase)} + '/' + encodeURIComponent(it.slug || '') + '">' + thumb(it.imageUrl) +
-          '<span>' + esc(it.productName) + (it.optionName ? ' <small>' + esc(it.optionName) + '</small>' : '') + '</span></a></td>' +
+          '<span>' + esc(it.productName) + (it.optionName ? ' <small>' + esc(it.optionName) + '</small>' : '') + '</span></a>' +
+          (it.issue ? '<p class="brick-cart-issue" role="alert">' + esc(it.issue) + '</p>' : '') + '</td>' +
         '<td data-label="' + COL_UNIT + '">' + fmt(it.unitPrice) + '</td>' +
         '<td data-label="' + COL_QTY + '"><div class="brick-qty">' +
           '<button type="button" data-step="-1" aria-label="' + ${JSON.stringify(t("qty.less"))} + '"' + (q <= 1 ? ' disabled' : '') + '>−</button>' +
@@ -1807,4 +1812,19 @@ function shippingDetailHtml(p: ProductShipping, s: ShopSettings): string {
       p.shippingFreeOver > 0 ? escapeHtml(t("detail.freeOver", { amount: won(p.shippingFreeOver) })) : ""}`;
   }
   return `${won(s.shippingFee)}${s.freeShippingOver > 0 ? escapeHtml(t("detail.freeOver", { amount: won(s.freeShippingOver) })) : ""}`;
+}
+
+/** 상품 화면 수량 칸의 범위 — 최소 구매수량부터, 재고 · 최대 구매수량까지 */
+function qtyRange(p: Record<string, unknown>): { min: number; max: number } {
+  const min = Math.max(1, Number(p.buy_min_qty ?? 0) || 0);
+  let max = p.stock === null ? 999 : Math.max(1, Math.min(999, Number(p.stock)));
+  if (Number(p.buy_max_qty ?? 0) > 0) max = Math.min(max, Number(p.buy_max_qty));
+  return { min, max: Math.max(min, max) };
+}
+
+/** "최소 2개 · 최대 5개" — 제한이 없으면 빈 글 */
+function buyQtyNote(p: Record<string, unknown>): string {
+  const min = Number(p.buy_min_qty ?? 0) || 0;
+  const max = Number(p.buy_max_qty ?? 0) || 0;
+  return [min > 1 ? t("detail.minQty", { n: min }) : "", max > 0 ? t("detail.maxQty", { n: max }) : ""].filter(Boolean).join(" · ");
 }

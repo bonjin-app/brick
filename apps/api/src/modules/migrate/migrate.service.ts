@@ -2073,6 +2073,9 @@ export class MigrateService {
     // 상품정보 제공고시(it_info_gubun · it_info_value) — 낡은 쇼핑몰 플러그인에는 칸이 없다
     const hasInfoNotice = await this.columnsExist("shop_products", ["info_notice"]);
     const hasItemShipping = await this.columnsExist("shop_products", ["shipping_fee", "shipping_free_over", "shipping_per_qty"]);
+    const hasBuyQty = await this.columnsExist("shop_products", ["buy_min_qty", "buy_max_qty"]);
+    /** 최소 · 최대 구매수량을 둔 상품 */
+    let buyQtyLimited = 0;
     let infoNotices = 0;
     let infoUnreadable = 0;
     /** 상품별 배송비(조건부 무료 · 유료 · 수량별)를 쓰던 상품 · 그중 착불이던 상품 */
@@ -2138,6 +2141,21 @@ export class MigrateService {
        * 상품별 배송비 — 조건부 무료(2) · 유료(3) · 수량별(4). 옮기지 않으면 가구 · 생수처럼 배송비가 큰 상품이
        * 이전한 날부터 쇼핑몰 기본 배송비(또는 무료)로 팔린다. 착불(it_sc_method 1)은 Brick 에 없어 주문할 때 받는다.
        */
+      /*
+       * 최소 · 최대 구매수량 (it_buy_min_qty · it_buy_max_qty) — 옮기지 않으면 묶음으로만 팔던 상품을 낱개로,
+       * 한정 상품을 몇 개든 팔게 된다. 영카트의 1 은 제한이 없는 것과 같다.
+       */
+      const buyMin = Math.max(0, Math.floor(Number(row.it_buy_min_qty ?? 0)) || 0);
+      const buyMax = Math.max(0, Math.floor(Number(row.it_buy_max_qty ?? 0)) || 0);
+      if ((buyMin > 1 || buyMax > 0) && hasBuyQty) {
+        // 최소가 최대보다 크면 영카트에서도 살 수 없던 상품이다 — 최대를 최소로 맞춰 살 수 있게 둔다
+        await this.db.execute(sql`
+          UPDATE shop_products SET buy_min_qty = ${buyMin > 1 ? buyMin : 0},
+                 buy_max_qty = ${buyMax > 0 ? Math.max(buyMax, buyMin) : 0}
+          WHERE id = ${id}::uuid
+        `);
+        buyQtyLimited += 1;
+      }
       const own = itemShipping(row as Record<string, unknown>);
       if (own) {
         perItemShipping += 1;
@@ -2180,6 +2198,7 @@ export class MigrateService {
           : `상품별 배송비를 쓰던 상품 ${perItemShipping}개는 쇼핑몰 기본 배송비로 옮겼습니다 — 쇼핑몰 플러그인을 업데이트한 뒤 다시 옮기면 상품별 배송비도 옮겨집니다.`,
       );
     }
+    if (buyQtyLimited) warnings.push(`상품 ${buyQtyLimited}개의 최소 · 최대 구매수량을 옮겼습니다.`);
     if (codShipping && hasItemShipping) {
       warnings.push(
         `착불로 받던 상품 ${codShipping}개의 배송비는 주문할 때 받습니다 — Brick 에는 착불이 없습니다. 착불로 받으려면 관리자 → 상품에서 상품별 배송비를 비우고 상품 설명에 적어 주세요.`,

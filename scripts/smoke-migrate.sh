@@ -523,6 +523,9 @@ check "it_sc_type=1 → 무료배송 · 2(조건부 무료) → 무료가 아니
 check "  조건부 무료 · 수량별 배송비를 그대로 옮긴다 (기본 배송비 상품은 비운다)" "$(psql_q "SELECT string_agg(name || '=' || coalesce(shipping_fee::text, '-') || '/' || shipping_free_over || '/' || shipping_per_qty, ',' ORDER BY name) AS x FROM shop_products WHERE name IN ('운동화', '단종된 상품', '기본 티셔츠')")" "기본 티셔츠=-/0/0,단종된 상품=2500/0/3,운동화=3000/100000/0"
 contains "  상품별 배송비를 옮긴 상품 수를 알린다" "$RUN" "상품 2개의 상품별 배송비"
 contains "  착불은 주문할 때 받는다고 알린다 (Brick 에 착불이 없다)" "$RUN" "착불로 받던 상품 1개"
+# 최소 · 최대 구매수량 — 청바지 2~5개. 티셔츠의 최소 1 은 제한이 없는 것과 같다
+check "최소 · 최대 구매수량을 옮긴다 (영카트의 최소 1 은 제한 없음)" "$(psql_q "SELECT string_agg(name || '=' || buy_min_qty || '/' || buy_max_qty, ',' ORDER BY name) AS x FROM shop_products WHERE name IN ('청바지', '기본 티셔츠')")" "기본 티셔츠=0/0,청바지=2/5"
+contains "  옮긴 상품 수를 알린다" "$RUN" "상품 1개의 최소 · 최대 구매수량"
 LIST_PRICE="$(psql_q "SELECT list_price FROM shop_products WHERE name = '청바지'")"
 check "정가가 판매가보다 낮으면 버림 (할인 표시가 거꾸로 된다)" "$LIST_PRICE" ""
 SLUG="$(psql_q "SELECT slug FROM shop_products WHERE name = '기본 티셔츠'")"

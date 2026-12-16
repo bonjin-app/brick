@@ -121,7 +121,9 @@ export const DETAIL_EXTRAS_SCRIPT = () => `
     var opt = form.querySelector('#brick-opt');
     var total = form.querySelector('[data-total]');
     var max = Number(qty.getAttribute('max')) || 999;
-    function clamp(n){ n = Math.floor(Number(n) || 1); return Math.min(max, Math.max(1, n)); }
+    // 최소 구매수량부터 — 칸의 min 을 따른다
+    var min = Math.max(1, Number(qty.getAttribute('min')) || 1);
+    function clamp(n){ n = Math.floor(Number(n) || min); return Math.min(max, Math.max(min, n)); }
     function refresh(){
       var n = clamp(qty.value);
       var unit = Number(form.dataset.price || 0);
@@ -129,7 +131,7 @@ export const DETAIL_EXTRAS_SCRIPT = () => `
       if (total) total.textContent = fmt(unit * n);
       var cnt = form.querySelector('[data-total-qty]');
       if (cnt) cnt.textContent = ${JSON.stringify(t("buy.totalQty"))}.replace('{n}', n);
-      form.querySelectorAll('[data-step="-1"]').forEach(function(b){ b.disabled = n <= 1; });
+      form.querySelectorAll('[data-step="-1"]').forEach(function(b){ b.disabled = n <= min; });
       form.querySelectorAll('[data-step="1"]').forEach(function(b){ b.disabled = n >= max; });
     }
     form.querySelectorAll('[data-step]').forEach(function(b){
