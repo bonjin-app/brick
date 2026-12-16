@@ -118,3 +118,54 @@ export function dateScript(tz: string = SITE_TZ): string {
 })();
 `;
 }
+
+/**
+ * 날짜만 받는 입력(`YYYY-MM-DD`)이 실제로 있는 날인지 — 왕복으로 본다.
+ *
+ * `new Date("2026-02-31")` 은 3월 3일로 받아 주고, 그대로 DB 에 가면 500 이 나거나
+ * 운영자가 넣지 않은 날이 저장된다. 정규식만으로는 31일을 못 거른다.
+ */
+export function isCalendarDate(s: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const back = new Date(`${s}T00:00:00Z`);
+  return Number.isFinite(back.getTime()) && back.toISOString().slice(0, 10) === s;
+}
+
+/** 그 순간 사이트 시간대가 UTC 보다 몇 ms 앞서는가 (서머타임이 있는 시간대도 맞도록 순간마다 잰다) */
+function siteOffsetMs(at: number): number {
+  const p: Record<string, string> = {};
+  new Intl.DateTimeFormat("en-US", {
+    timeZone: SITE_TZ, hourCycle: "h23",
+    year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", second: "2-digit",
+  }).formatToParts(new Date(at)).forEach((x) => { p[x.type] = x.value; });
+  const asUtc = Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour % 24, +p.minute, +p.second);
+  return asUtc - Math.floor(at / 1000) * 1000;
+}
+
+/**
+ * 사이트 시간대로 그날 0시 — 관리 화면의 "시작일" 이 뜻하는 순간.
+ *
+ * 날짜 입력칸은 `YYYY-MM-DD` 만 보낸다. 그것을 `new Date(s)` 로 받으면 **UTC 0시**,
+ * 한국 시간 오전 9시다. 그래서 "20일까지" 라고 둔 설문이 20일 오전 9시에 닫혔다.
+ * 쇼핑몰 쿠폰은 같은 일을 SQL 로 따로 하고 있었다 — 정의는 여기 한 곳에 둔다.
+ */
+export function siteDayStart(day: string): Date {
+  const [y, m, d] = day.split("-").map(Number);
+  const guess = Date.UTC(y!, m! - 1, d!);
+  // 두 번 잰다 — 첫 추정이 서머타임 경계 반대편이면 오프셋이 다르다
+  let t = guess - siteOffsetMs(guess);
+  t = guess - siteOffsetMs(t);
+  return new Date(t);
+}
+
+/**
+ * 사이트 시간대로 그날의 끝 — "종료일" 이 뜻하는 순간.
+ *
+ * 다음 날 0시에서 1ms 를 뺀다. 다음 날 0시로 두면 화면의 "~까지" 가 하루 뒤로 찍힌다.
+ */
+export function siteDayEnd(day: string): Date {
+  const [y, m, d] = day.split("-").map(Number);
+  const next = new Date(Date.UTC(y!, m! - 1, d! + 1)).toISOString().slice(0, 10);
+  return new Date(siteDayStart(next).getTime() - 1);
+}

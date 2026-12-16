@@ -48,7 +48,7 @@ export type { CaptchaWidgetLabels } from "@brick/core";
 export { publicUrl, publicUrls, toAbsoluteUrl, MAX_PUBLIC_URL_LENGTH } from "@brick/core";
 // 검색 발췌·HTML 제거 — 여러 플러그인이 같은 규칙을 써야 한다
 // "오늘"의 정의는 한 곳 — JS 쪽(siteToday)도 SQL 쪽과 같은 시간대를 쓴다
-export { stripHtml, searchExcerpt, escapeHtml, maskEmail, SITE_TZ, siteToday, siteDateParts, dateScript } from "@brick/core";
+export { stripHtml, searchExcerpt, escapeHtml, maskEmail, SITE_TZ, siteToday, siteDateParts, dateScript, isCalendarDate, siteDayStart, siteDayEnd } from "@brick/core";
 /** 손님 화면의 목록 표를 폰에서 카드로 접는 CSS — 표를 그리는 플러그인은 자기 style 에 넣는다 */
 export { STACK_TABLE_CSS } from "@brick/core";
 // DB 오류 판별 — 중복 등록을 409로 돌려줄 때 쓴다.

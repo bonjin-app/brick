@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 import { createHash } from "node:crypto";
-import type { PluginDb } from "@brick/plugin-sdk";
+import { isCalendarDate, siteDayStart, siteDayEnd, SITE_TZ, type PluginDb } from "@brick/plugin-sdk";
 import { t } from "./i18n.js";
 
 export type Db = PluginDb;
@@ -363,8 +363,8 @@ export function validatePoll(b: Record<string, unknown>) {
     ? Math.min(20, Math.max(2, Math.floor(Number(b.max_choices ?? 2)) || 2))
     : 1;
 
-  const startsAt = parseDate(b.starts_at);
-  const endsAt = parseDate(b.ends_at);
+  const startsAt = parseDate(b.starts_at, "start");
+  const endsAt = parseDate(b.ends_at, "end");
   if (startsAt && endsAt && startsAt >= endsAt) {
     throw new PollError(400, "종료 시각이 시작 시각보다 빠릅니다.");
   }
@@ -384,9 +384,20 @@ export function validatePoll(b: Record<string, unknown>) {
   };
 }
 
-function parseDate(v: unknown): Date | null {
+/**
+ * 시작·종료 — 관리 화면의 날짜 칸은 `YYYY-MM-DD` 만 보낸다.
+ *
+ * 그것을 `new Date(s)` 로 받으면 UTC 0시(한국 시간 오전 9시)라, "20일까지" 둔 설문이
+ * **20일 오전 9시에 닫혔다**. 날짜만 오면 사이트 시간대의 그날 0시 / 그날 끝으로 읽는다.
+ * 시각까지 적어 보내는 API 호출은 그 시각 그대로 둔다.
+ */
+function parseDate(v: unknown, edge: "start" | "end"): Date | null {
   const s = String(v ?? "").trim();
   if (!s) return null;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+    if (!isCalendarDate(s)) throw new PollError(400, "날짜 형식이 올바르지 않습니다.");
+    return edge === "start" ? siteDayStart(s) : siteDayEnd(s);
+  }
   const d = new Date(s);
   if (!Number.isFinite(d.getTime())) throw new PollError(400, "날짜 형식이 올바르지 않습니다.");
   return d;
@@ -465,7 +476,11 @@ export async function listPollsAdmin(db: Db, page: number) {
   const size = 30;
   const { rows } = await db.execute(sql`
     SELECT p.id, p.slug, p.question, p.description, p.allow_multiple, p.max_choices,
-           p.vote_role, p.result_visibility, p.allow_comment, p.starts_at, p.ends_at,
+           p.vote_role, p.result_visibility, p.allow_comment,
+           -- 날짜 칸은 앞 10자만 쓴다 — UTC 문자열을 주면 한국 0시가 전날로 보이고,
+           -- 그대로 저장하면 고칠 때마다 하루씩 당겨진다
+           to_char(p.starts_at AT TIME ZONE ${SITE_TZ}, 'YYYY-MM-DD') AS starts_at,
+           to_char(p.ends_at AT TIME ZONE ${SITE_TZ}, 'YYYY-MM-DD') AS ends_at,
            p.is_active, p.vote_count,
            coalesce(
              (SELECT json_agg(json_build_object('label', o.label) ORDER BY o.sort_order, o.label)

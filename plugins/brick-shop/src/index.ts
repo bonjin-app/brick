@@ -1,5 +1,5 @@
 import { registerCouponZone } from "./coupon-zone.js";
-import { definePlugin, isUniqueViolation, isValidBusinessNo, maskEmail, rawResponse, searchExcerpt, siteToday } from "@brick/plugin-sdk";
+import { definePlugin, isUniqueViolation, isValidBusinessNo, maskEmail, rawResponse, searchExcerpt, siteToday, isCalendarDate, siteDayStart, siteDayEnd } from "@brick/plugin-sdk";
 import { sql } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 import { t } from "./i18n.js";
@@ -3513,11 +3513,7 @@ function validateCoupon(b: Record<string, unknown>) {
   const day = (v: unknown) => {
     const s = String(v ?? "").trim().slice(0, 10);
     if (!s) return null;
-    // 왕복으로 본다 — Date.parse 는 2월 31일을 3월 3일로 받아 주고, 그대로 DB 에 가면 500 이 난다
-    const back = new Date(`${s}T00:00:00Z`);
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(s) || !Number.isFinite(back.getTime()) || back.toISOString().slice(0, 10) !== s) {
-      throw new ShopError(400, "날짜 형식이 올바르지 않습니다.");
-    }
+    if (!isCalendarDate(s)) throw new ShopError(400, "날짜 형식이 올바르지 않습니다.");
     return s;
   };
   const startsOn = day(b.starts_at);
@@ -3553,11 +3549,11 @@ function validateCoupon(b: Record<string, unknown>) {
 
 /** 날짜만 받은 시작일 — 사이트 시간대의 그날 0시 */
 function dayStart(d: string | null) {
-  return d ? sql`(${d}::date::timestamp AT TIME ZONE ${SITE_TZ})` : sql`NULL`;
+  return d ? siteDayStart(d) : null;
 }
-/** 날짜만 받은 종료일 — 그날 끝까지. 다음 날 0시에서 1ms 를 빼 둔다(화면의 "~까지" 날짜가 그날로 찍힌다) */
+/** 날짜만 받은 종료일 — 그날 끝까지 (정의는 코어 `siteDayEnd` 한 곳) */
 function dayEnd(d: string | null) {
-  return d ? sql`((${d}::date + 1)::timestamp AT TIME ZONE ${SITE_TZ}) - interval '1 millisecond'` : sql`NULL`;
+  return d ? siteDayEnd(d) : null;
 }
 
 function slugConflict(err: unknown, label: string): unknown {

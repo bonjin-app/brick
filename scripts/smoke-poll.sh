@@ -232,6 +232,27 @@ printf '{"optionId":"%s"}' "$P3_OPT" > "$TMP/v6.json"
 check "종료 후 투표 차단" \
   "$(code -b "$U1" -X POST "$PL/polls/closed-only/vote" -H 'content-type: application/json' --data-binary "@$TMP/v6.json")" "409"
 
+echo "── 날짜만 넣은 기간은 사이트 시간대의 하루 전체"
+# 관리 화면 날짜 칸은 YYYY-MM-DD 만 보낸다. 예전엔 그것을 UTC 0시(한국 오전 9시)로 읽어
+# "오늘까지" 둔 설문이 오전 9시에 닫혔고, 시작=종료 하루짜리 설문은 거부됐다.
+TODAY="$(psql_q "SELECT to_char(now() AT TIME ZONE '${BRICK_TIMEZONE:-Asia/Seoul}', 'YYYY-MM-DD') AS d")"
+printf '{"slug":"one-day","question":"오늘 하루","options_text":"a\\nb","starts_at":"%s","ends_at":"%s"}' "$TODAY" "$TODAY" > "$TMP/poll-day.json"
+check "시작=종료 하루짜리 설문 허용" \
+  "$(code -b "$CK" -X POST "$PL/admin/polls" -H 'content-type: application/json' --data-binary "@$TMP/poll-day.json")" "200"
+contains "오늘까지인 설문은 지금 진행 중" "$(curl -s "$PL/polls/one-day")" '"phase":"open"'
+check "시작은 그날 0시 (사이트 시간대)" \
+  "$(psql_q "SELECT to_char(starts_at AT TIME ZONE '${BRICK_TIMEZONE:-Asia/Seoul}', 'YYYY-MM-DD HH24:MI:SS') AS s FROM poll_polls WHERE slug='one-day'")" "$TODAY 00:00:00"
+check "종료는 그날 끝 (사이트 시간대)" \
+  "$(psql_q "SELECT to_char(ends_at AT TIME ZONE '${BRICK_TIMEZONE:-Asia/Seoul}', 'YYYY-MM-DD HH24:MI:SS.MS') AS e FROM poll_polls WHERE slug='one-day'")" "$TODAY 23:59:59.999"
+# 관리 화면은 받은 날짜를 그대로 돌려줘야 한다 — UTC 문자열을 주면 앞 10자가 전날이라
+# 고칠 때마다 하루씩 당겨진다
+ADM_DAY="$(curl -s -b "$CK" "$PL/admin/polls")"
+contains "관리 목록의 시작일이 넣은 날 그대로" "$ADM_DAY" "\"starts_at\":\"$TODAY\""
+contains "관리 목록의 종료일이 넣은 날 그대로" "$ADM_DAY" "\"ends_at\":\"$TODAY\""
+check "없는 날짜(2월 31일) 거부" \
+  "$(code -b "$CK" -X POST "$PL/admin/polls" -H 'content-type: application/json' \
+      -d '{"slug":"feb31","question":"질문","options_text":"a\nb","ends_at":"2026-02-31"}')" "400"
+
 echo "── 회원 전용 설문"
 cat > "$TMP/poll5.json" <<'JSON'
 {"slug":"members-only","question":"회원만","options_text":"찬성\n반대","vote_role":"member",
