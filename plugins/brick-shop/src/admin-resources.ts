@@ -73,6 +73,16 @@ export const PRODUCT_RESOURCE: AdminResource = {
     // 상품별 배송비 — 계산은 shipping.ts 한 곳 (주문서 · 상품 화면 · EP 가 같은 규칙)
     { name: "shipping_fee", label: "상품별 배송비", type: "money",
       help: "비우면 쇼핑몰 기본 배송비를 씁니다. 적으면 이 상품은 이 배송비를 따로 받고, 쇼핑몰의 무료배송 기준 금액에 넣지 않습니다 (예: 3000). 무료배송을 켜면 받지 않습니다." },
+    // 상품별 구매 적립 (영카트 it_point_type · it_point) — 계산은 product-point.ts
+    { name: "point_mode", label: "구매 적립", type: "select",
+      options: [
+        { value: "default", label: "쇼핑몰 적립률" },
+        { value: "fixed", label: "1개마다 정한 점수" },
+        { value: "rate", label: "이 상품 결제 금액의 %" },
+      ],
+      help: "포인트 확장이 켜져 있을 때 이 상품을 사면 쌓이는 포인트. 쇼핑몰 적립률이면 포인트 설정의 구매 적립률(결제 금액 × %)을 따릅니다." },
+    { name: "point_value", label: "구매 적립 값", type: "number",
+      help: "1개마다 정한 점수면 그 점수(1개당), 비율이면 이 상품을 실제로 낸 금액(할인 · 포인트 사용 몫을 뺀)의 %입니다. 비율은 100 을 넘을 수 없습니다." },
     { name: "buy_min_qty", label: "최소 구매수량", type: "number",
       help: "한 주문에서 이 상품을 이만큼 이상 사야 합니다 (옵션을 모두 더한 수량). 0 이면 제한이 없습니다." },
     { name: "buy_max_qty", label: "최대 구매수량", type: "number",

@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import { orderShipping, productShipping } from "./shipping.js";
+import { pointMode, type PointMode } from "./product-point.js";
 import type { Db, ShopSettings } from "./types.js";
 import { ShopError } from "./types.js";
 import { findZoneFee } from "./wishlist.js";
@@ -23,6 +24,9 @@ export interface PricedLine {
   shippingFee: number | null;
   shippingFreeOver: number;
   shippingPerQty: number;
+  /** 상품별 구매 적립 — product-point.ts (default 면 포인트 확장의 적립률) */
+  pointMode: PointMode;
+  pointValue: number;
   /** 최소 · 최대 구매수량 — 한 주문에서 이 상품(옵션을 모두 더한 수량). 0 이면 제한 없음 */
   minQty: number;
   maxQty: number;
@@ -176,7 +180,8 @@ export async function quote(
 
     const { rows } = await db.execute(sql`
       SELECT p.id, p.slug, p.name, p.price, p.stock, p.status, p.free_shipping, p.tax_free,
-             p.shipping_fee, p.shipping_free_over, p.shipping_per_qty, p.buy_min_qty, p.buy_max_qty, p.adult_only, coalesce(p.thumb_url, p.image_url) AS image_url,
+             p.shipping_fee, p.shipping_free_over, p.shipping_per_qty, p.buy_min_qty, p.buy_max_qty,
+             p.point_mode, p.point_value, p.adult_only, coalesce(p.thumb_url, p.image_url) AS image_url,
              o.id AS option_id, o.name AS option_name, o.extra_price, o.stock AS option_stock, o.is_active
       FROM shop_products p
       LEFT JOIN shop_product_options o
@@ -237,6 +242,8 @@ export async function quote(
       quantity: qty,
       lineTotal: unitPrice * qty,
       ...productShipping(row),
+      pointMode: pointMode(row.point_mode),
+      pointValue: Math.max(0, Number(row.point_value ?? 0) || 0),
       minQty: Math.max(0, Number(row.buy_min_qty ?? 0) || 0),
       maxQty: Math.max(0, Number(row.buy_max_qty ?? 0) || 0),
       taxFree: Boolean(row.tax_free),

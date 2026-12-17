@@ -1,4 +1,5 @@
 import { infoNoticeHtml } from "./info-notice.js";
+import { pointMode, previewProductEarn } from "./product-point.js";
 import { hasOwnShipping, productShipping, type ProductShipping } from "./shipping.js";
 import { sql } from "drizzle-orm";
 import { CAPTCHA_WIDGET_CSS, CAPTCHA_WIDGET_JS, STACK_TABLE_CSS, captchaFieldHtml,
@@ -361,6 +362,7 @@ export function registerStorefrontBlocks(
       const { rows } = await db.execute(sql`
         SELECT id, slug, name, summary, description, image_url, images, price, list_price,
                stock, status, free_shipping, shipping_fee, shipping_free_over, shipping_per_qty, buy_min_qty, buy_max_qty,
+               point_mode, point_value,
                sub_interval, review_count, rating_sum, inquiry_count, adult_only, category_id, info_notice
         FROM shop_products WHERE slug = ${slug} AND status IN ('selling', 'soldout') LIMIT 1
       `);
@@ -450,8 +452,9 @@ export function registerStorefrontBlocks(
        * 적립률이 0 이면 줄을 내지 않는다. 계산은 포인트 쪽이 한다(적립률을 두 곳에 적지 않는다).
        */
       const points = ctx.useService<PointsPort>("points");
+      // 상품별 적립(product-point.ts)이 있으면 그것을 — 포인트 확장이 없으면 쌓을 곳이 없으니 내지 않는다
       const earn = points?.previewEarn
-        ? await points.previewEarn(Number(p.price)).catch(() => 0)
+        ? await previewProductEarn(pointMode(p.point_mode), Number(p.point_value ?? 0), Number(p.price), (a) => points.previewEarn!(a))
         : 0;
 
       // JSON-LD: 검색엔진에 상품 정보를 구조화해 전달 (커머스 SEO)

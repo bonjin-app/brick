@@ -1325,5 +1325,14 @@
   "최소 구매수량": "Minimum order quantity",
   "최대 구매수량": "Maximum order quantity",
   "한 주문에서 이 상품을 이만큼 이상 사야 합니다 (옵션을 모두 더한 수량). 0 이면 제한이 없습니다.": "Customers must buy at least this many of this item in one order (all options combined). 0 means no limit.",
-  "한 주문에서 이 상품을 이만큼까지만 살 수 있습니다 (옵션을 모두 더한 수량). 한정 상품에 씁니다. 0 이면 제한이 없습니다.": "Customers can buy at most this many of this item in one order (all options combined). Use for limited items. 0 means no limit."
+  "한 주문에서 이 상품을 이만큼까지만 살 수 있습니다 (옵션을 모두 더한 수량). 한정 상품에 씁니다. 0 이면 제한이 없습니다.": "Customers can buy at most this many of this item in one order (all options combined). Use for limited items. 0 means no limit.",
+  "구매 적립 방식이 올바르지 않습니다.": "The purchase point mode is invalid.",
+  "구매 적립 값이 올바르지 않습니다.": "The purchase point value is invalid.",
+  "구매 적립": "Purchase points",
+  "구매 적립 값": "Purchase point value",
+  "쇼핑몰 적립률": "Store earn rate",
+  "1개마다 정한 점수": "Fixed points per item",
+  "이 상품 결제 금액의 %": "% of this item's paid amount",
+  "포인트 확장이 켜져 있을 때 이 상품을 사면 쌓이는 포인트. 쇼핑몰 적립률이면 포인트 설정의 구매 적립률(결제 금액 × %)을 따릅니다.": "Points earned when this item is bought, if the points extension is on. Store earn rate follows the purchase earn rate in point settings (% of the paid amount).",
+  "1개마다 정한 점수면 그 점수(1개당), 비율이면 이 상품을 실제로 낸 금액(할인 · 포인트 사용 몫을 뺀)의 %입니다. 비율은 100 을 넘을 수 없습니다.": "For fixed points, the points per item; for a rate, the % of what was actually paid for this item (after discounts and points used). A rate cannot exceed 100."
 }

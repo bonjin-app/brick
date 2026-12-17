@@ -676,6 +676,45 @@ contains "추천한 회원이 탈퇴" "$(curl -s -b "$TMP/rfa.txt" -X POST "$API
 check "  탈퇴하면 추천 코드를 지운다" "$(psql_one "SELECT count(*) FROM users WHERE id='$RFA_ID' AND referral_code IS NOT NULL")" "0"
 contains "  떠난 사람의 링크로는 가입이 거절된다" "$(regu rfc "$RCODE")" '"field":"referralCode"'
 
+echo "── 상품별 구매 적립 (영카트 it_point_type · it_point)"
+printf '{"purchaseRate":5}' > "$TMP/rate5.json"
+curl -s -o /dev/null -b "$ADMIN" -X PUT "$PT/admin/settings" -H 'content-type: application/json' --data-binary "@$TMP/rate5.json"
+mkp() { # slug 가격 추가JSON → id
+  printf '{"slug":"%s","name":"%s","price":%s,"stock":50,"status":"selling"%s}' "$1" "$1" "$2" "$3" > "$TMP/pp-$1.json"
+  curl -s -b "$ADMIN" -X POST "$SH/admin/products" -H 'content-type: application/json' --data-binary "@$TMP/pp-$1.json" | python3 -c 'import sys,json;print(json.load(sys.stdin).get("id",""))'
+}
+PFIX="$(mkp pt-fixed 10000 ',"point_mode":"fixed","point_value":700')"
+PRAT="$(mkp pt-rate 20000 ',"point_mode":"rate","point_value":10')"
+PDEF="$(mkp pt-default 8000 '')"
+contains "상품 화면의 적립 예정은 상품별 적립 (정한 점수 700 — 적립률 5% 면 500)" "$(curl -s "$API/api/render/page?path=shop/pt-fixed&_=$RANDOM")" "구매 시 700점"
+contains "  비율은 판매가의 % (20,000 × 10% = 2,000)" "$(curl -s "$API/api/render/page?path=shop/pt-rate&_=$RANDOM")" "구매 시 2,000점"
+paid_order() { # 주문 JSON 파일 → 주문번호 (운영자가 결제완료로)
+  local no id
+  no="$(curl -s -b "$MEMBER" -X POST "$SH/orders" -H 'content-type: application/json' --data-binary "@$1" | python3 -c 'import sys,json;print(json.load(sys.stdin).get("orderNo",""))')"
+  id="$(psql_one "SELECT id FROM shop_orders WHERE order_no='$no'")"
+  [[ -n "${2:-}" ]] && eval "$2"
+  curl -s -o /dev/null -b "$ADMIN" -X PUT "$SH/admin/orders/$id" -H 'content-type: application/json' -d '{"status":"paid"}'
+  echo "$no"
+}
+earn_of() { psql_one "SELECT coalesce(sum(amount), 0) FROM point_ledger WHERE kind='earn' AND ref_type='shop.order' AND ref_id='$1'"; }
+# 정한 점수 700 × 2 + 비율 10% × 20,000 + 나머지(쇼핑몰 적립률 5%) — 주문한 뒤 상품 설정을 바꿔도 주문할 때 본 그대로
+printf '{"items":[{"productId":"%s","quantity":2},{"productId":"%s","quantity":1},{"productId":"%s","quantity":1}],"orderer":{"ordererName":"회원","ordererPhone":"010-0000-0000","postcode":"06236","address1":"서울"}}' "$PFIX" "$PRAT" "$PDEF" > "$TMP/pp1.json"
+PNO1="$(paid_order "$TMP/pp1.json" 'printf "{\"slug\":\"pt-fixed\",\"name\":\"pt-fixed\",\"price\":10000,\"stock\":50,\"status\":\"selling\",\"point_mode\":\"fixed\",\"point_value\":9999}" > "$TMP/pfx.json"; curl -s -o /dev/null -b "$ADMIN" -X PUT "$SH/admin/products/$PFIX" -H "content-type: application/json" --data-binary "@$TMP/pfx.json"')"
+sleep 1
+PT1="$(psql_one "SELECT total FROM shop_orders WHERE order_no='$PNO1'")"
+check "정한 점수 · 비율 · 나머지는 적립률 (700×2 + 2,000 + (결제금액−40,000)×5%)" "$(earn_of "$PNO1")" "$((1400 + 2000 + (PT1 - 40000) * 5 / 100))"
+check "  주문할 때 정한 적립이 남는다 (상품을 9,999점으로 바꿔도)" "$(psql_one "SELECT string_agg(coalesce(point_earn::text, '-'), ',' ORDER BY unit_price) FROM shop_order_items oi JOIN shop_orders o ON o.id = oi.order_id WHERE o.order_no='$PNO1'")" "-,1400,2000"
+# 비율은 실제로 낸 금액에 — 포인트 1,000 을 쓰면 그 몫을 뺀 19,000 의 10% = 1,900, 나머지(배송비 3,000)는 5%
+printf '{"items":[{"productId":"%s","quantity":1}],"pointUsed":1000,"orderer":{"ordererName":"회원","ordererPhone":"010-0000-0000","postcode":"06236","address1":"서울"}}' "$PRAT" > "$TMP/pp2.json"
+PNO2="$(paid_order "$TMP/pp2.json")"
+sleep 1
+check "비율은 할인 · 포인트 사용 몫을 뺀 금액에 (1,900 + 배송비 3,000 × 5%)" "$(earn_of "$PNO2")" "$((1900 + 3000 * 5 / 100))"
+printf '{"items":[{"productId":"%s","quantity":1}],"orderer":{"ordererName":"회원","ordererPhone":"010-0000-0000","postcode":"06236","address1":"서울"}}' "$PDEF" > "$TMP/pp3.json"
+PNO3="$(paid_order "$TMP/pp3.json")"
+sleep 1
+check "상품별 적립 없는 주문은 예전과 같다 (결제금액 × 5%)" "$(earn_of "$PNO3")" "$(( $(psql_one "SELECT total FROM shop_orders WHERE order_no='$PNO3'") * 5 / 100 ))"
+check "비율은 100% 를 넘을 수 없다" "$(code -b "$ADMIN" -X POST "$SH/admin/products" -H 'content-type: application/json' -d '{"slug":"pt-bad","name":"x","price":100,"status":"selling","point_mode":"rate","point_value":101}')" "400"
+
 echo "── 플러그인 비활성화 시 서비스 해제"
 # 끄기 전에 선언 화면이 열리는 것을 확인해 둔다 (끈 뒤와 대조하기 위해)
 check "끄기 전 내역 화면은 200" \

@@ -170,14 +170,17 @@ export default definePlugin(async (ctx) => {
    * refId를 주문번호로 두면 같은 주문에 두 번 적립되지 않는다(멱등 인덱스).
    */
   ctx.hooks.onAction("shop.order.paid", "brick-point", async (payload) => {
-    const { userId, orderNo, amount } = (payload ?? {}) as {
+    const { userId, orderNo, amount, customEarn } = (payload ?? {}) as {
       userId?: string | null;
       orderNo?: string;
       amount?: number;
+      /** 상품별 구매 적립의 합 — 쇼핑몰이 상품마다 정한 적립(그 상품들을 낸 금액은 amount 에서 빠져 있다) */
+      customEarn?: number;
     };
-    if (!userId || !orderNo || !amount) return;
+    if (!userId || !orderNo || (!amount && !customEarn)) return;
     const s = await settings();
-    const earn = Math.floor((Number(amount) * s.purchaseRate) / 100);
+    const earn = Math.floor((Math.max(0, Number(amount ?? 0)) * s.purchaseRate) / 100)
+      + Math.max(0, Math.floor(Number(customEarn ?? 0)));
     if (earn > 0) {
       await points.grant({
         userId,

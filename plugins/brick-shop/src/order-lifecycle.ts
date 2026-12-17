@@ -3,6 +3,7 @@ import { onOrderTransition } from "./orders.js";
 import { markRequestPaid } from "./direct-payment.js";
 import { cancelReceiptsForOrder } from "./tax.js";
 import { STOCK_RESTORING, type Db, type OrderStatus } from "./types.js";
+import { itemDiscountShareSql } from "./refunds.js";
 
 /**
  * 주문 상태가 바뀔 때 따라 나가야 하는 일들 — 한 자리에 모았다.
@@ -53,10 +54,23 @@ export async function announcePaid(deps: OrderLifecycleDeps, orderId: string, op
     }
     // 개인결제 청구서였으면 결제완료로 표시한다
     await markRequestPaid(tx, String(o.order_no));
+    /*
+     * 상품별 구매 적립(product-point.ts) — 주문할 때 항목에 정해 둔 적립의 합은 customEarn 으로, 그 항목들을
+     * 낸 금액은 amount 에서 뺀다(같은 돈에 적립률이 또 붙지 않게). 상품별 적립이 없는 주문은 예전과 같다.
+     */
+    const { rows: earnRows } = await tx.execute(sql`
+      SELECT coalesce(sum(oi.point_earn), 0) AS custom_earn,
+             coalesce(sum(oi.line_total - ${itemDiscountShareSql}) FILTER (WHERE oi.point_earn IS NOT NULL), 0) AS custom_paid
+      FROM shop_order_items oi JOIN shop_orders o ON o.id = oi.order_id
+      WHERE oi.order_id = ${orderId}::uuid
+    `);
+    const customEarn = Number(earnRows[0]?.custom_earn ?? 0);
+    const customPaid = Number(earnRows[0]?.custom_paid ?? 0);
     await deps.hooks.doActionOrThrow("shop.order.paid", {
       orderNo: String(o.order_no),
       userId: o.user_id ? String(o.user_id) : null,
-      amount: Number(o.total),
+      amount: Math.max(0, Number(o.total) - customPaid),
+      customEarn,
     });
     // 구독자가 모두 끝낸 뒤에만 적는다 — 여기 오기 전에 죽거나 던지면 비어 있어 sweep 이 다시 알린다
     await tx.execute(sql`UPDATE shop_orders SET paid_announced_at = now() WHERE id = ${orderId}::uuid`);

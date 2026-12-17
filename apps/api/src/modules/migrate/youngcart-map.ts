@@ -320,3 +320,15 @@ export function itemShipping(row: Record<string, unknown>): { fee: number; freeO
   if (type === 4) return { fee, freeOver: 0, perQty: Math.max(1, n(row.it_sc_qty)) };
   return { fee, freeOver: 0, perQty: 0 };
 }
+
+/**
+ * 영카트 상품 적립(`it_point_type` · `it_point`, shop.lib.php get_item_point) → Brick 상품별 구매 적립.
+ *   0 정한 점수(1개마다 it_point 점) · 1 판매가의 it_point % · 2 구매가(옵션 포함)의 it_point %.
+ * 정한 점수 0 은 null — 쇼핑몰 적립률을 따른다.
+ */
+export function itemPoint(row: Record<string, unknown>): { mode: "fixed" | "rate"; value: number } | null {
+  const type = Math.floor(Number(row.it_point_type ?? 0)) || 0;
+  const value = Math.max(0, Math.floor(Number(row.it_point ?? 0)) || 0);
+  if (type === 1 || type === 2) return value > 0 ? { mode: "rate", value: Math.min(100, value) } : null;
+  return value > 0 ? { mode: "fixed", value } : null;
+}

@@ -56,9 +56,10 @@ console.log("── announcePaid");
   };
   const doneMarks = (r) => r.db.calls.filter((c) => c.includes("SET paid_announced_at")).length;
   const paid = await run("paid");
-  eq("결제완료면 shop.order.paid 를 알린다", paid.fired, [["shop.order.paid", { orderNo: "N1", userId: "u1", amount: 1000 }]]);
+  eq("결제완료면 shop.order.paid 를 알린다", paid.fired, [["shop.order.paid", { orderNo: "N1", userId: "u1", amount: 1000, customEarn: 0 }]]);
   eq("주문 행을 잠그고 읽는다 (취소와 줄을 선다)", paid.db.calls[0].includes("FOR UPDATE"), true);
-  eq("끝나면 알림 완료를 기록한다 (개인결제 표시 + 완료 기록)", [paid.db.calls.length, doneMarks(paid)], [3, 1]);
+  // 개인결제 표시 · 상품별 구매 적립 합(product-point.ts) · 완료 기록
+  eq("끝나면 알림 완료를 기록한다 (개인결제 표시 + 상품별 적립 합 + 완료 기록)", [paid.db.calls.length, doneMarks(paid)], [4, 1]);
   const failedRun = await run("paid", async () => { throw new Error("구독자 실패"); });
   eq("구독자가 실패하면 던지고 완료를 기록하지 않는다 (재처리 대상으로 남는다)", [!!failedRun.thrown, doneMarks(failedRun)], [true, 0]);
   for (const s of ["cancelled", "refunded"]) {

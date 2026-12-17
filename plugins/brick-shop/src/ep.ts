@@ -24,6 +24,7 @@
  * 모바일 가격·쿠폰·카드 할인(가격은 상품의 판매가 하나다), 네이버 분류 번호 매칭.
  */
 import { productShipping, singleItemShipping, type ProductShipping } from "./shipping.js";
+import { pointMode, previewProductEarn, type PointMode } from "./product-point.js";
 import { sql } from "drizzle-orm";
 import { toAbsoluteUrl } from "@brick/plugin-sdk";
 import type { Db, ShopSettings } from "./types.js";
@@ -57,6 +58,8 @@ interface EpRow {
   price: number;
   image_url: string | null;
   shipping: ProductShipping;
+  point_mode: PointMode;
+  point_value: number;
   review_count: number;
   cat1: string | null;
   cat2: string | null;
@@ -97,6 +100,7 @@ async function loadRows(db: Db, where: ReturnType<typeof sql>, since: Date | nul
   const { rows } = await db.execute(sql`
     SELECT p.id::text AS id, p.slug, p.name, p.price, coalesce(nullif(p.image_url, ''), p.thumb_url) AS image_url,
            p.free_shipping, p.shipping_fee, p.shipping_free_over, p.shipping_per_qty, p.review_count, p.info_notice,
+           p.point_mode, p.point_value,
            (${CATEGORY_PATH}) AS cats,
            ${SELLABLE} AS sellable,
            ${since ? sql`p.created_at >= ${since}` : sql`false`} AS is_new,
@@ -110,7 +114,7 @@ async function loadRows(db: Db, where: ReturnType<typeof sql>, since: Date | nul
     return {
       id: String(r.id), slug: String(r.slug), name: String(r.name), price: Number(r.price),
       image_url: r.image_url ? String(r.image_url) : null,
-      shipping: productShipping(r), review_count: Number(r.review_count ?? 0),
+      shipping: productShipping(r), point_mode: pointMode(r.point_mode), point_value: Number(r.point_value ?? 0), review_count: Number(r.review_count ?? 0),
       cat1: cats[0] ?? null, cat2: cats[1] ?? null, cat3: cats[2] ?? null, cat4: cats[3] ?? null,
       sellable: Boolean(r.sellable), is_new: Boolean(r.is_new), updated: String(r.updated),
       maker: infoNoticeValue(r.info_notice, MAKER_LABELS),
@@ -139,7 +143,8 @@ async function cells(row: EpRow, c: EpContext): Promise<Record<string, string | 
     category_name2: row.cat2 ?? "",
     category_name3: row.cat3 ?? "",
     category_name4: row.cat4 ?? "",
-    point: c.previewEarn ? Math.max(0, Math.floor(await c.previewEarn(row.price))) : "",
+    // 상품별 적립이 있으면 그것을(product-point.ts) — 주문할 때 쌓이는 것과 같은 계산
+    point: c.previewEarn ? await previewProductEarn(row.point_mode, row.point_value, row.price, c.previewEarn) : "",
     review_count: row.review_count,
     // 상품 하나를 하나 살 때 — 주문서와 같은 계산(shipping.ts)
     shipping: singleItemShipping(row.shipping, row.price, c.settings),

@@ -6,6 +6,8 @@ import { ShopError, STATUS_LABEL, STATUS_TRANSITIONS, STOCK_RESTORING } from "./
 import { assertCouponMemberUse, quote, type Quote } from "./pricing.js";
 import { t, localeTag, label, withJosa } from "./i18n.js";
 import { isKnownPaymentMethod } from "./gateway-registry.js";
+import { lineEarn } from "./product-point.js";
+import { itemDiscountShare } from "./refunds.js";
 
 /**
  * 포인트 서비스의 최소 계약 — brick-point가 공개하는 것 중 쇼핑몰이 쓰는 부분만.
@@ -300,11 +302,23 @@ export async function createOrder(
       await tx.execute(sql`
         INSERT INTO shop_order_items
           (id, order_id, product_id, option_id, product_name, option_name, unit_price,
-           quantity, line_total, tax_free, coupon_discount)
+           quantity, line_total, tax_free, coupon_discount, point_earn)
         VALUES
           (${uuidv7()}, ${orderId}, ${line.productId}::uuid, ${line.optionId}::uuid,
            ${line.productName}, ${line.optionName}, ${line.unitPrice}, ${line.quantity},
-           ${line.lineTotal}, ${line.taxFree}, ${line.couponDiscount ?? 0})
+           ${line.lineTotal}, ${line.taxFree}, ${line.couponDiscount ?? 0},
+           ${
+             /*
+              * 상품별 구매 적립을 주문할 때 정해 둔다 — 비율이면 그 항목을 실제로 낸 금액(할인 · 포인트 사용 몫을 뺀,
+              * 부분 반품과 같은 나눔 refunds.ts)에. 입금을 기다리는 동안 상품 설정이 바뀌어도 본 그대로 쌓인다.
+              */
+             lineEarn(line.pointMode, line.pointValue, line.quantity,
+               line.lineTotal - itemDiscountShare(
+                 { subtotal: q.subtotal, discount: q.discount, pointUsed: q.pointUsed, itemCouponDiscount: q.itemCouponDiscount },
+                 { unitPrice: line.unitPrice, quantity: line.quantity, couponDiscount: line.couponDiscount ?? 0 },
+                 line.quantity,
+               ))
+           })
       `);
       await tx.execute(sql`
         UPDATE shop_products SET sold_count = sold_count + ${line.quantity} WHERE id = ${line.productId}::uuid

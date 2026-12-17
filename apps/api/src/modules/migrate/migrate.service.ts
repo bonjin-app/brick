@@ -18,7 +18,7 @@ import {
 } from "./gnuboard-map.js";
 import {
   YC_TABLES, address, categoryParentId, categorySlug, hasYoungcart, itemImages,
-  itemSlug, itemStatus, orderStatus, parseItemOption, parsePhpStringMap, paymentMethod, postcode, shippingType, itemShipping, YC_LIST_TYPES,
+  itemSlug, itemStatus, orderStatus, parseItemOption, parsePhpStringMap, paymentMethod, postcode, shippingType, itemShipping, itemPoint, YC_LIST_TYPES,
 } from "./youngcart-map.js";
 
 /**
@@ -2074,6 +2074,9 @@ export class MigrateService {
     const hasInfoNotice = await this.columnsExist("shop_products", ["info_notice"]);
     const hasItemShipping = await this.columnsExist("shop_products", ["shipping_fee", "shipping_free_over", "shipping_per_qty"]);
     const hasBuyQty = await this.columnsExist("shop_products", ["buy_min_qty", "buy_max_qty"]);
+    const hasItemPoint = await this.columnsExist("shop_products", ["point_mode", "point_value"]);
+    /** 상품별 구매 적립을 둔 상품 */
+    let itemPoints = 0;
     /** 최소 · 최대 구매수량을 둔 상품 */
     let buyQtyLimited = 0;
     let infoNotices = 0;
@@ -2156,6 +2159,17 @@ export class MigrateService {
         `);
         buyQtyLimited += 1;
       }
+      /*
+       * 상품별 구매 적립 (it_point_type · it_point) — 영카트는 상품마다 적립을 정한다. 0 은 정한 점수(it_point 점),
+       * 1 · 2 는 판매가의 it_point %. 정한 점수가 0 이면 쇼핑몰 적립률을 따르게 둔다(영카트는 쇼핑몰 적립률이 없다).
+       */
+      const point = itemPoint(row as Record<string, unknown>);
+      if (point && hasItemPoint) {
+        await this.db.execute(sql`
+          UPDATE shop_products SET point_mode = ${point.mode}, point_value = ${point.value} WHERE id = ${id}::uuid
+        `);
+        itemPoints += 1;
+      }
       const own = itemShipping(row as Record<string, unknown>);
       if (own) {
         perItemShipping += 1;
@@ -2198,6 +2212,7 @@ export class MigrateService {
           : `상품별 배송비를 쓰던 상품 ${perItemShipping}개는 쇼핑몰 기본 배송비로 옮겼습니다 — 쇼핑몰 플러그인을 업데이트한 뒤 다시 옮기면 상품별 배송비도 옮겨집니다.`,
       );
     }
+    if (itemPoints) warnings.push(`상품 ${itemPoints}개의 상품별 구매 적립을 옮겼습니다 — 포인트 확장이 켜져 있어야 쌓입니다.`);
     if (buyQtyLimited) warnings.push(`상품 ${buyQtyLimited}개의 최소 · 최대 구매수량을 옮겼습니다.`);
     if (codShipping && hasItemShipping) {
       warnings.push(
