@@ -529,6 +529,9 @@ contains "  옮긴 상품 수를 알린다" "$RUN" "상품 1개의 최소 · 최
 # 상품별 구매 적립 — 티셔츠 정한 점수 500 · 운동화 구매가의 5% · 청바지 0 은 쇼핑몰 적립률
 check "상품별 구매 적립을 옮긴다 (정한 점수 · 비율 · 0 은 쇼핑몰 적립률)" "$(psql_q "SELECT string_agg(name || '=' || point_mode || '/' || point_value, ',' ORDER BY name) AS x FROM shop_products WHERE name IN ('기본 티셔츠', '운동화', '청바지')")" "기본 티셔츠=fixed/500,운동화=rate/5,청바지=default/0"
 contains "  적립을 옮긴 상품 수를 알린다" "$RUN" "상품 2개의 상품별 구매 적립"
+# 쿠폰 적용 제외 — 청바지(it_nocoupon) · 신발 분류(ca_nocoupon). 분류에 표시하면 운동화도 빠진다(쇼핑몰이 위 분류까지 본다)
+check "쿠폰 적용 제외 상품 · 분류를 옮긴다" "$(psql_q "SELECT (SELECT string_agg(name, ',' ORDER BY name) FROM shop_products WHERE no_coupon) || '|' || (SELECT string_agg(name, ',' ORDER BY name) FROM shop_categories WHERE no_coupon) AS x")" "청바지|신발"
+contains "  옮긴 수를 알린다" "$RUN" "쿠폰 적용 제외로 정한 분류 · 상품 2개"
 LIST_PRICE="$(psql_q "SELECT list_price FROM shop_products WHERE name = '청바지'")"
 check "정가가 판매가보다 낮으면 버림 (할인 표시가 거꾸로 된다)" "$LIST_PRICE" ""
 SLUG="$(psql_q "SELECT slug FROM shop_products WHERE name = '기본 티셔츠'")"

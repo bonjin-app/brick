@@ -2031,6 +2031,10 @@ export class MigrateService {
     const shopUrls: Array<[string, string, string | null]> = [];
     /** 영카트 it_id → Brick 상품 uuid */
     const itemMap = new Map<string, string>();
+    /** 쿠폰 적용 제외 (ca_nocoupon · it_nocoupon) — 낡은 쇼핑몰 플러그인에는 칸이 없다 */
+    const hasNoCoupon =
+      (await this.columnsExist("shop_products", ["no_coupon"])) && (await this.columnsExist("shop_categories", ["no_coupon"]));
+    let noCoupon = 0;
 
     // ── 1. 분류 ──
     //
@@ -2064,6 +2068,11 @@ export class MigrateService {
                   ${String(row.ca_use ?? "1") === "1"})
         `);
         catMap.set(caId, id);
+        // 쿠폰 적용 제외 분류 (ca_nocoupon) — 옮기지 않으면 상품권 분류에 쿠폰이 쓰인다
+        if (String(row.ca_nocoupon ?? "0") === "1" && hasNoCoupon) {
+          await this.db.execute(sql`UPDATE shop_categories SET no_coupon = true WHERE id = ${id}::uuid`);
+          noCoupon += 1;
+        }
         shopUrls.push([legacyKey.shopCategory(caId), `/shop?category=${encodeURIComponent(slug)}`, null]);
         result.shop.categories += 1;
       }
@@ -2163,6 +2172,11 @@ export class MigrateService {
        * 상품별 구매 적립 (it_point_type · it_point) — 영카트는 상품마다 적립을 정한다. 0 은 정한 점수(it_point 점),
        * 1 · 2 는 판매가의 it_point %. 정한 점수가 0 이면 쇼핑몰 적립률을 따르게 둔다(영카트는 쇼핑몰 적립률이 없다).
        */
+      // 쿠폰 적용 제외 상품 (it_nocoupon) — 판정은 쇼핑몰의 coupon-exclusion.ts
+      if (String(row.it_nocoupon ?? "0") === "1" && hasNoCoupon) {
+        await this.db.execute(sql`UPDATE shop_products SET no_coupon = true WHERE id = ${id}::uuid`);
+        noCoupon += 1;
+      }
       const point = itemPoint(row as Record<string, unknown>);
       if (point && hasItemPoint) {
         await this.db.execute(sql`
@@ -2212,6 +2226,7 @@ export class MigrateService {
           : `상품별 배송비를 쓰던 상품 ${perItemShipping}개는 쇼핑몰 기본 배송비로 옮겼습니다 — 쇼핑몰 플러그인을 업데이트한 뒤 다시 옮기면 상품별 배송비도 옮겨집니다.`,
       );
     }
+    if (noCoupon) warnings.push(`쿠폰 적용 제외로 정한 분류 · 상품 ${noCoupon}개를 옮겼습니다 — 주문 전체 쿠폰도 그 상품은 깎지 않습니다.`);
     if (itemPoints) warnings.push(`상품 ${itemPoints}개의 상품별 구매 적립을 옮겼습니다 — 포인트 확장이 켜져 있어야 쌓입니다.`);
     if (buyQtyLimited) warnings.push(`상품 ${buyQtyLimited}개의 최소 · 최대 구매수량을 옮겼습니다.`);
     if (codShipping && hasItemShipping) {

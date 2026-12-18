@@ -1334,5 +1334,14 @@
   "1개마다 정한 점수": "Fixed points per item",
   "이 상품 결제 금액의 %": "% of this item's paid amount",
   "포인트 확장이 켜져 있을 때 이 상품을 사면 쌓이는 포인트. 쇼핑몰 적립률이면 포인트 설정의 구매 적립률(결제 금액 × %)을 따릅니다.": "Points earned when this item is bought, if the points extension is on. Store earn rate follows the purchase earn rate in point settings (% of the paid amount).",
-  "1개마다 정한 점수면 그 점수(1개당), 비율이면 이 상품을 실제로 낸 금액(할인 · 포인트 사용 몫을 뺀)의 %입니다. 비율은 100 을 넘을 수 없습니다.": "For fixed points, the points per item; for a rate, the % of what was actually paid for this item (after discounts and points used). A rate cannot exceed 100."
+  "1개마다 정한 점수면 그 점수(1개당), 비율이면 이 상품을 실제로 낸 금액(할인 · 포인트 사용 몫을 뺀)의 %입니다. 비율은 100 을 넘을 수 없습니다.": "For fixed points, the points per item; for a rate, the % of what was actually paid for this item (after discounts and points used). A rate cannot exceed 100.",
+  "detail.coupon": "Coupons",
+  "detail.noCoupon": "Coupons cannot be used on this item",
+  "cart.noCoupon": "Coupons do not apply",
+  "쿠폰 적용 제외": "Exclude from coupons",
+  "상품권 · 이미 할인한 상품처럼 쿠폰을 쓰면 안 되는 상품. 주문 전체 쿠폰도 이 상품은 깎지 않고, 최소 주문 금액에도 넣지 않습니다.": "For items such as gift cards or already-discounted items. Order-wide coupons do not discount this item either, and it does not count toward a coupon's minimum order amount.",
+  "이 분류와 아래 분류의 상품에는 어느 쿠폰도 쓰지 않습니다.": "No coupon applies to items in this category or its subcategories.",
+  "쿠폰 적용 제외 상품은 할인 대상으로 고를 수 없습니다.": "An item excluded from coupons cannot be a coupon target.",
+  "쿠폰 적용 제외 분류는 할인 대상으로 고를 수 없습니다.": "A category excluded from coupons cannot be a coupon target.",
+  "쿠폰 적용 제외 상품에는 쓸 수 없는 쿠폰입니다.": "This coupon cannot be used on items excluded from coupons."
 }

@@ -204,8 +204,8 @@ DATABASE_URL=postgresql://... node scripts/migrate-gnuboard.mjs --dump gnuboard.
 | `g5_config` | 사업자정보 · 가입 레벨 · 추천인 | 상호·대표자·사업자등록번호·통신판매업 신고번호·주소·연락처·개인정보 보호책임자, 가입 레벨(`cf_register_level`), 추천인 사용·포인트(`cf_use_recommend`·`cf_recommend_point`) **만** |
 | `g5_shop_wish` | 위시리스트 | 회원이 담아 둔 상품 |
 | `g5_point` | 포인트 | **현재 잔액**을 이월 적립 하나로 · 포인트를 내고 읽은 글·받은 첨부(`po_rel_action` '읽기'·'다운로드')는 이용권으로 — 같은 글을 다시 사지 않게 |
-| `g5_shop_category` | 상품 분류 | 계층 복원 (ca_id 앞자리가 부모) |
-| `g5_shop_item` | 상품 | 가격·재고·이미지·옵션·조회수 · 상품 적립(`it_point_type` · `it_point` — 정한 점수 · 판매가의 % 로, 0 은 쇼핑몰 적립률) · 최소 · 최대 구매수량(`it_buy_min_qty` · `it_buy_max_qty` — 최소 1 은 제한 없음으로) · 배송비 유형(`it_sc_type` 1 무료배송 · 2 조건부 무료 · 3 유료 · 4 수량별 — `it_sc_price` · `it_sc_minimum` · `it_sc_qty` 를 상품별 배송비로. 착불(`it_sc_method` 1)은 Brick 에 없어 주문할 때 받고 몇 개인지 알린다) · **상품정보 제공고시**(`it_info_gubun` · `it_info_value` — 품목과 항목을 그대로, 항목 이름은 영카트와 같은 품목 표로 붙인다 · 읽지 못한 값은 지어내지 않고 비워 두고 알린다) |
+| `g5_shop_category` | 상품 분류 | 계층 복원 (ca_id 앞자리가 부모) · 쿠폰 적용 제외(`ca_nocoupon`) |
+| `g5_shop_item` | 상품 | 가격·재고·이미지·옵션·조회수 · 쿠폰 적용 제외(`it_nocoupon` — 영카트는 쿠폰을 만들 때만 막았지만 Brick 은 주문 전체 쿠폰도 그 상품을 깎지 않는다) · 상품 적립(`it_point_type` · `it_point` — 정한 점수 · 판매가의 % 로, 0 은 쇼핑몰 적립률) · 최소 · 최대 구매수량(`it_buy_min_qty` · `it_buy_max_qty` — 최소 1 은 제한 없음으로) · 배송비 유형(`it_sc_type` 1 무료배송 · 2 조건부 무료 · 3 유료 · 4 수량별 — `it_sc_price` · `it_sc_minimum` · `it_sc_qty` 를 상품별 배송비로. 착불(`it_sc_method` 1)은 Brick 에 없어 주문할 때 받고 몇 개인지 알린다) · **상품정보 제공고시**(`it_info_gubun` · `it_info_value` — 품목과 항목을 그대로, 항목 이름은 영카트와 같은 품목 표로 붙인다 · 읽지 못한 값은 지어내지 않고 비워 두고 알린다) |
 | `g5_shop_item_option` | 상품 옵션 | 조합형을 한 줄로 펼침 |
 | `g5_shop_order` | 주문 | 상태 매핑, **영카트 주문번호 그대로** |
 | `g5_shop_cart` | 주문 항목 | 주문된 것만 (장바구니는 제외) |

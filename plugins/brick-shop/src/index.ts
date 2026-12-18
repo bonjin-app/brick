@@ -60,6 +60,7 @@ import {
   SITE_TZ, parseGroupBy, parsePeriod, salesByCategory, salesByPeriod,
   salesByProduct, salesSummary, toCsv,
 } from "./reports.js";
+import { assertCouponTargetAllowed } from "./coupon-exclusion.js";
 import { orderRefundsJoin } from "./refunds.js";
 import { naverFullEp, naverSummaryEp } from "./ep.js";
 import { registerOrderLifecycle, sweepUnannouncedPaid, PAID_SWEEP_QUEUE_JOB } from "./order-lifecycle.js";
@@ -856,7 +857,7 @@ export default definePlugin(async (ctx) => {
       SELECT p.id, p.slug, p.name, p.price, p.list_price, p.stock, p.status, p.image_url,
              p.summary, p.description, p.free_shipping, p.sort_order, p.sold_count,
              p.shipping_fee, p.shipping_free_over, p.shipping_per_qty, p.buy_min_qty, p.buy_max_qty,
-             p.point_mode, p.point_value,
+             p.point_mode, p.point_value, p.no_coupon,
              p.category_id, p.tax_free, p.adult_only, p.sub_interval, p.images, p.review_count, p.rating_sum,
              p.info_notice,
              coalesce(
@@ -922,14 +923,14 @@ export default definePlugin(async (ctx) => {
         INSERT INTO shop_products
           (id, slug, name, price, list_price, stock, status, image_url, thumb_url, summary, description,
            free_shipping, sort_order, images, category_id, tax_free, adult_only, sub_interval, info_notice,
-           shipping_fee, shipping_free_over, shipping_per_qty, buy_min_qty, buy_max_qty, point_mode, point_value)
+           shipping_fee, shipping_free_over, shipping_per_qty, buy_min_qty, buy_max_qty, point_mode, point_value, no_coupon)
         VALUES
           (${id}, ${p.slug}, ${p.name}, ${p.price}, ${p.listPrice}, ${p.stock}, ${p.status},
            ${mainImage}, ${await thumbFor(mainImage)}, ${p.summary}, ${p.description},
            ${p.freeShipping}, ${p.sortOrder}, ${JSON.stringify(images)}::jsonb,
            ${p.categoryId}::uuid, ${p.taxFree}, ${p.adultOnly}, ${p.subInterval}, ${JSON.stringify(notice)}::jsonb,
            ${p.shippingFee}, ${p.shippingFreeOver}, ${p.shippingPerQty}, ${p.buyMinQty}, ${p.buyMaxQty},
-           ${p.pointMode}, ${p.pointValue})
+           ${p.pointMode}, ${p.pointValue}, ${p.noCoupon})
       `);
     } catch (err) {
       throw slugConflict(err, "상품");
@@ -961,7 +962,7 @@ export default definePlugin(async (ctx) => {
           info_notice = ${JSON.stringify(notice)}::jsonb,
           shipping_fee = ${p.shippingFee}, shipping_free_over = ${p.shippingFreeOver}, shipping_per_qty = ${p.shippingPerQty},
           buy_min_qty = ${p.buyMinQty}, buy_max_qty = ${p.buyMaxQty},
-          point_mode = ${p.pointMode}, point_value = ${p.pointValue},
+          point_mode = ${p.pointMode}, point_value = ${p.pointValue}, no_coupon = ${p.noCoupon},
           updated_at = now()
         WHERE id = ${req.params.id}::uuid RETURNING id
       `);
@@ -1001,7 +1002,7 @@ export default definePlugin(async (ctx) => {
      * 칸이 빈칸으로 열리고, 이름만 고쳐 저장해도 계층이 끊어진다 — 실제로 끊어졌다.
      */
     const { rows } = await db.execute(sql`
-      SELECT id, slug, name, sort_order, is_visible, parent_id
+      SELECT id, slug, name, sort_order, is_visible, parent_id, no_coupon
       FROM shop_categories ORDER BY sort_order, name
     `);
     return { items: rows, total: rows.length };
@@ -1018,9 +1019,9 @@ export default definePlugin(async (ctx) => {
     const id = uuidv7();
     try {
       await db.execute(sql`
-        INSERT INTO shop_categories (id, slug, name, sort_order, is_visible, parent_id)
+        INSERT INTO shop_categories (id, slug, name, sort_order, is_visible, parent_id, no_coupon)
         VALUES (${id}, ${slug}, ${String(b.name).trim()}, ${Number(b.sort_order ?? 0)},
-                ${b.is_visible !== false}, ${parentId}::uuid)
+                ${b.is_visible !== false}, ${parentId}::uuid, ${b.no_coupon === true || b.no_coupon === "true"})
       `);
     } catch (err) {
       throw slugConflict(err, "분류");
@@ -1053,7 +1054,7 @@ export default definePlugin(async (ctx) => {
       await db.execute(sql`
         UPDATE shop_categories SET slug = ${slug}, name = ${String(b.name ?? "").trim()},
           sort_order = ${Number(b.sort_order ?? 0)}, is_visible = ${b.is_visible !== false},
-          parent_id = ${parentId}::uuid
+          parent_id = ${parentId}::uuid, no_coupon = ${b.no_coupon === true || b.no_coupon === "true"}
         WHERE id = ${req.params.id}::uuid
       `);
     } catch (err) {
@@ -1424,6 +1425,7 @@ export default definePlugin(async (ctx) => {
   ctx.registerRoute("POST", "/admin/coupons", async (req) => {
     requireAdmin(req);
     const c = validateCoupon(req.body as Record<string, unknown>);
+    await assertCouponTargetAllowed(db, c);
     const id = uuidv7();
     try {
       await db.execute(sql`
@@ -1451,6 +1453,7 @@ export default definePlugin(async (ctx) => {
   ctx.registerRoute("PUT", "/admin/coupons/:id", async (req) => {
     requireAdmin(req);
     const c = validateCoupon(req.body as Record<string, unknown>);
+    await assertCouponTargetAllowed(db, c);
     await db.execute(sql`
       UPDATE shop_coupons SET code = ${c.code}, name = ${c.name}, discount_type = ${c.type},
         discount_value = ${c.value}, min_amount = ${c.minAmount}, max_discount = ${c.maxDiscount},
@@ -3516,6 +3519,7 @@ function validateProduct(b: Record<string, unknown>) {
     taxFree: b.tax_free === true || b.tax_free === "true",
     // 성인 상품 — 본인인증으로 19세 이상임을 확인한 회원만 보고 산다
     adultOnly: b.adult_only === true || b.adult_only === "true",
+    noCoupon: b.no_coupon === true || b.no_coupon === "true",
     imageUrl: String(b.image_url ?? "").trim() || null,
     summary: String(b.summary ?? "").trim() || null,
     description: String(b.description ?? ""),

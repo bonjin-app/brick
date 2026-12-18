@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import { orderShipping, productShipping } from "./shipping.js";
 import { pointMode, type PointMode } from "./product-point.js";
+import { couponExcludedSql } from "./coupon-exclusion.js";
 import type { Db, ShopSettings } from "./types.js";
 import { ShopError } from "./types.js";
 import { findZoneFee } from "./wishlist.js";
@@ -39,6 +40,8 @@ export interface PricedLine {
   taxFree: boolean;
   /** 성인 상품 — 본인인증으로 19세 이상임을 확인한 회원만 주문할 수 있다 */
   adultOnly: boolean;
+  /** 쿠폰 적용 제외 상품 — 어느 쿠폰도 이 항목을 깎지 않는다 (coupon-exclusion.ts) */
+  couponExcluded: boolean;
   /** 현재 남은 재고 (null이면 무한) */
   stock: number | null;
   /** 지금 이 수량으로 주문 가능한가 */
@@ -47,7 +50,8 @@ export interface PricedLine {
   issue?: string;
   /**
    * 이 항목이 진 상품 · 분류 쿠폰 할인 — 주문 항목에 적어 부분 반품 · 상품별 매출이 쓴다(refunds.ts).
-   * 주문 전체 쿠폰은 여기에 적지 않는다(0).
+   * 주문 전체 쿠폰은 여기에 적지 않는다(0) — 쿠폰 적용 제외 상품이 함께 담겨 있을 때만 나머지 항목에 나눠 적는다
+   * (제외 상품을 반품하면 그 상품이 지지 않은 할인을 떼지 않게).
    */
   couponDiscount?: number;
 }
@@ -61,7 +65,7 @@ export interface Quote {
   couponDiscount: number;
   /** 발급형 쿠폰이면 주문 생성이 쿠폰함 사용 처리에 쓴다 */
   couponId: string | null;
-  /** 항목에 나눠 적은 상품 · 분류 쿠폰 할인의 합 (주문 전체 쿠폰이면 0) */
+  /** 항목에 나눠 적은 쿠폰 할인의 합 (주문 전체 쿠폰이면 0 — 쿠폰 적용 제외 상품이 함께 담겼을 때만 할인 전부) */
   itemCouponDiscount: number;
   couponRequiresIssue: boolean;
   gradeDiscount: number;
@@ -182,6 +186,7 @@ export async function quote(
       SELECT p.id, p.slug, p.name, p.price, p.stock, p.status, p.free_shipping, p.tax_free,
              p.shipping_fee, p.shipping_free_over, p.shipping_per_qty, p.buy_min_qty, p.buy_max_qty,
              p.point_mode, p.point_value, p.adult_only, coalesce(p.thumb_url, p.image_url) AS image_url,
+             ${couponExcludedSql} AS coupon_excluded,
              o.id AS option_id, o.name AS option_name, o.extra_price, o.stock AS option_stock, o.is_active
       FROM shop_products p
       LEFT JOIN shop_product_options o
@@ -247,6 +252,7 @@ export async function quote(
       minQty: Math.max(0, Number(row.buy_min_qty ?? 0) || 0),
       maxQty: Math.max(0, Number(row.buy_max_qty ?? 0) || 0),
       taxFree: Boolean(row.tax_free),
+      couponExcluded: row.coupon_excluded === true,
       adultOnly,
       stock,
       available: !issue,
@@ -450,6 +456,8 @@ async function couponTargetLines(
  * 주문 전체 쿠폰은 상품 합계에서, 상품 · 분류 쿠폰은 **대상 항목의 합계에서** 깎는다 — 최소 주문 금액도 그 합계로
  * 본다(영카트 상품쿠폰과 같다: "이 상품을 2만 원 이상 살 때"). 상품 · 분류 쿠폰의 할인은 대상 항목에 금액 비율로
  * 나눠 `shares` 로 돌려준다(마지막 항목이 나머지를 받아 합이 할인액과 같다).
+ * 쿠폰 적용 제외 상품(coupon-exclusion.ts)은 어느 쿠폰에서나 대상에서 빠진다 — 주문 전체 쿠폰도 그때는 남은 항목의
+ * 합계에서 깎고 그 항목에 나눠 적는다.
  */
 async function applyCoupon(
   db: Db,
@@ -532,7 +540,18 @@ async function applyCoupon(
       throw new ShopError(400, t(c.target_type === "product" ? "err.couponProductOnly" : "err.couponCategoryOnly", { name: target.name }));
     }
     targetLines = target.lines;
-    base = target.lines.reduce((sum, l) => sum + l.lineTotal, 0);
+  } else if (lines.some((l) => l.couponExcluded)) {
+    // 주문 전체 쿠폰도 제외 상품은 깎지 않는다 — 나머지 항목이 대상이 되고 할인도 그 항목에 적는다
+    targetLines = lines;
+  }
+  /*
+   * 쿠폰 적용 제외 상품은 어느 쿠폰의 대상도 아니다 — 할인도 최소 주문 금액도 남은 항목의 금액으로 본다.
+   * 빼지 않으면 상품권 5만 원을 담아 "5만 원 이상 10%" 쿠폰으로 같이 산 상품을 깎는다.
+   */
+  if (targetLines) {
+    targetLines = targetLines.filter((l) => !l.couponExcluded);
+    if (!targetLines.length) throw new ShopError(400, "쿠폰 적용 제외 상품에는 쓸 수 없는 쿠폰입니다.");
+    base = targetLines.reduce((sum, l) => sum + l.lineTotal, 0);
   }
   if (base < Number(c.min_amount)) {
     throw new ShopError(400, t("coupon.minAmountError", { amount: money(Number(c.min_amount)) }));

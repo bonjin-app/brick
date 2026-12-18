@@ -1,5 +1,6 @@
 import { infoNoticeHtml } from "./info-notice.js";
 import { pointMode, previewProductEarn } from "./product-point.js";
+import { couponExcludedSql } from "./coupon-exclusion.js";
 import { hasOwnShipping, productShipping, type ProductShipping } from "./shipping.js";
 import { sql } from "drizzle-orm";
 import { CAPTCHA_WIDGET_CSS, CAPTCHA_WIDGET_JS, STACK_TABLE_CSS, captchaFieldHtml,
@@ -363,8 +364,9 @@ export function registerStorefrontBlocks(
         SELECT id, slug, name, summary, description, image_url, images, price, list_price,
                stock, status, free_shipping, shipping_fee, shipping_free_over, shipping_per_qty, buy_min_qty, buy_max_qty,
                point_mode, point_value,
-               sub_interval, review_count, rating_sum, inquiry_count, adult_only, category_id, info_notice
-        FROM shop_products WHERE slug = ${slug} AND status IN ('selling', 'soldout') LIMIT 1
+               sub_interval, review_count, rating_sum, inquiry_count, adult_only, category_id, info_notice,
+               ${couponExcludedSql} AS coupon_excluded
+        FROM shop_products p WHERE slug = ${slug} AND status IN ('selling', 'soldout') LIMIT 1
       `);
       const p = rows[0];
       if (!p) return `<div class="brick-shop-empty">${escapeHtml(t("detail.notFound"))}</div>`;
@@ -500,6 +502,8 @@ ${breadcrumbHtml(shopBase, trail, String(p.name ?? ""))}
       <dd>${shippingDetailHtml(productShipping(p), s)}</dd>
       ${buyQtyNote(p) ? `<dt>${escapeHtml(t("detail.buyQty"))}</dt>
       <dd>${escapeHtml(buyQtyNote(p))}</dd>` : ""}
+      ${p.coupon_excluded === true ? `<dt>${escapeHtml(t("detail.coupon"))}</dt>
+      <dd class="brick-detail-nocoupon">${escapeHtml(t("detail.noCoupon"))}</dd>` : ""}
       <dt>${escapeHtml(t("detail.stock"))}</dt>
       <dd>${p.stock === null ? escapeHtml(t("detail.canBuy")) : soldout ? escapeHtml(t("common.soldout")) : escapeHtml(t("detail.stockLeft", { n: Number(p.stock) }))}</dd>
       ${earn > 0 ? `<dt>${escapeHtml(t("detail.earn"))}</dt>
@@ -1323,6 +1327,7 @@ const SHOP_QTY_CSS = `
 .brick-main .brick-qty button:disabled{color:var(--color-muted, #6c6c7a);cursor:not-allowed;background:var(--color-bg, #ffffff)}
 .brick-main .brick-qty input{width:64px;border:0;border-left:1px solid var(--color-line, #e4e4ea);border-right:1px solid var(--color-line, #e4e4ea);border-radius:0;text-align:center;font-size:15px;padding:0;-moz-appearance:textfield;appearance:textfield}
 .brick-cart-issue{margin:4px 0 0;font-size:13px;color:var(--color-danger, #b42318)}
+.brick-cart-nocoupon{margin:4px 0 0;font-size:12px;color:var(--color-muted, #555)}
 .brick-qty input::-webkit-outer-spin-button,.brick-qty input::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}</style>`;
 
 const SHOP_CART_CSS = `
@@ -1729,7 +1734,8 @@ const cartScript = (shopBase: string) => `
       return '<tr data-item="' + esc(it.id) + '">' +
         '<td class="brick-cart-cell-prod" data-label="' + COL_PRODUCT + '"><a class="brick-cart-prod" href="' + ${JSON.stringify(shopBase)} + '/' + encodeURIComponent(it.slug || '') + '">' + thumb(it.imageUrl) +
           '<span>' + esc(it.productName) + (it.optionName ? ' <small>' + esc(it.optionName) + '</small>' : '') + '</span></a>' +
-          (it.issue ? '<p class="brick-cart-issue" role="alert">' + esc(it.issue) + '</p>' : '') + '</td>' +
+          (it.issue ? '<p class="brick-cart-issue" role="alert">' + esc(it.issue) + '</p>' : '') +
+          (it.couponExcluded ? '<p class="brick-cart-nocoupon">' + ${JSON.stringify(t("cart.noCoupon"))} + '</p>' : '') + '</td>' +
         '<td data-label="' + COL_UNIT + '">' + fmt(it.unitPrice) + '</td>' +
         '<td data-label="' + COL_QTY + '"><div class="brick-qty">' +
           '<button type="button" data-step="-1" aria-label="' + ${JSON.stringify(t("qty.less"))} + '"' + (q <= 1 ? ' disabled' : '') + '>−</button>' +

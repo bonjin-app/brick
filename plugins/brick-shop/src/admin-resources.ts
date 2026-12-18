@@ -91,6 +91,9 @@ export const PRODUCT_RESOURCE: AdminResource = {
       help: "상품별 배송비를 쓸 때, 이 상품을 이 금액 이상 사면 배송비를 받지 않습니다 (조건부 무료배송). 0 이면 늘 받습니다." },
     { name: "shipping_per_qty", label: "몇 개마다 배송비", type: "number",
       help: "상품별 배송비를 쓸 때, 이 개수마다 배송비를 한 번씩 받습니다 (2 로 적으면 1·2개는 한 번, 3·4개는 두 번). 0 이면 수량과 관계없이 한 번입니다." },
+    // 쿠폰 적용 제외 (영카트 it_nocoupon) — 판정은 coupon-exclusion.ts
+    { name: "no_coupon", label: "쿠폰 적용 제외", type: "boolean",
+      help: "상품권 · 이미 할인한 상품처럼 쿠폰을 쓰면 안 되는 상품. 주문 전체 쿠폰도 이 상품은 깎지 않고, 최소 주문 금액에도 넣지 않습니다." },
     // 도서·농수산물 등. 서점이 부가세를 붙여 증빙을 발급하면 잘못된 증빙이다
     { name: "tax_free", label: "면세 상품", type: "boolean",
       help: "도서·농수산물 등 부가세가 없는 상품. 현금영수증·세금계산서 금액 계산에 반영됩니다." },
@@ -224,6 +227,9 @@ export const CATEGORY_RESOURCE: AdminResource = {
       help: "비우면 최상위 분류가 됩니다." },
     { name: "sort_order", label: "순서", type: "number", inList: true },
     { name: "is_visible", label: "표시", type: "boolean", inList: true },
+    // 쿠폰 적용 제외 (영카트 ca_nocoupon) — 판정은 coupon-exclusion.ts
+    { name: "no_coupon", label: "쿠폰 적용 제외", type: "boolean",
+      help: "이 분류와 아래 분류의 상품에는 어느 쿠폰도 쓰지 않습니다." },
   ],
 };
 

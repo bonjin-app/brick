@@ -616,5 +616,8 @@
   "issue.maxQty": "최대 {n}개까지 주문할 수 있습니다",
   "detail.buyQty": "구매 수량",
   "detail.minQty": "최소 {n}개",
-  "detail.maxQty": "최대 {n}개"
+  "detail.maxQty": "최대 {n}개",
+  "detail.coupon": "쿠폰",
+  "detail.noCoupon": "쿠폰 적용 제외 상품",
+  "cart.noCoupon": "쿠폰 적용 제외 상품"
 }

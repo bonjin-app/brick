@@ -565,6 +565,55 @@ curl -s -b "$CK" -X POST "$SHOP/admin/coupons/$(psql_q "SELECT id FROM shop_coup
 contains "쿠폰함에 대상을 알린다" "$(curl -s -b "$C2" "$SHOP/me/coupons")" '"target":"냄비 상품에만"'
 contains "쿠폰존에도" "$(curl -s "$SHOP/coupon-zone")" '"target":"냄비 상품에만"'
 
+echo "══ 쿠폰 적용 제외 (영카트 it_nocoupon · ca_nocoupon) ══"
+# 상품권 50,000(제외) · 상품권 분류(제외) > 모바일 상품권 분류 의 문화상품권 10,000 · 주방 > 냄비류 의 냄비 받침 30,000(제외)
+printf '{"slug":"nc-gift","name":"상품권","price":50000,"stock":99,"status":"selling","no_coupon":true}' > "$TMP/nc1.json"
+NCG="$(curl -s -b "$CK" -X POST "$SHOP/admin/products" -H 'content-type: application/json' --data-binary "@$TMP/nc1.json" | jq_get "['id']")"
+check "상품에 쿠폰 적용 제외를 저장하고 관리 폼에 다시 보인다" "$(curl -s -b "$CK" "$SHOP/admin/products/$NCG" | jq_get "['no_coupon']")" "True"
+NCCAT="$(curl -s -b "$CK" -X POST "$SHOP/admin/categories" -H 'content-type: application/json' -d '{"slug":"nc-cat","name":"상품권류","no_coupon":true}' | jq_get "['id']")"
+check "  분류에도 — 목록이 수정 폼을 채우니 목록에 다시 보인다" "$(python3 -c "import sys,json;print([c.get('no_coupon') for c in json.loads(sys.argv[1])['items'] if c['slug']=='nc-cat'])" "$(curl -s -b "$CK" "$SHOP/admin/categories")")" "[True]"
+printf '{"slug":"nc-sub","name":"모바일 상품권","parent_id":"%s"}' "$NCCAT" > "$TMP/nc2.json"
+NCSUB="$(curl -s -b "$CK" -X POST "$SHOP/admin/categories" -H 'content-type: application/json' --data-binary "@$TMP/nc2.json" | jq_get "['id']")"
+printf '{"slug":"nc-culture","name":"문화상품권","price":10000,"stock":99,"status":"selling","category_id":"%s"}' "$NCSUB" > "$TMP/nc3.json"
+NCS="$(curl -s -b "$CK" -X POST "$SHOP/admin/products" -H 'content-type: application/json' --data-binary "@$TMP/nc3.json" | jq_get "['id']")"
+printf '{"slug":"nc-trivet","name":"냄비 받침","price":30000,"stock":99,"status":"selling","category_id":"%s","no_coupon":true}' "$TSUB" > "$TMP/nc4.json"
+NCK="$(curl -s -b "$CK" -X POST "$SHOP/admin/products" -H 'content-type: application/json' --data-binary "@$TMP/nc4.json" | jq_get "['id']")"
+[[ -n "$NCG" && -n "$NCS" && -n "$NCK" ]] && ok "제외 상품 준비" || bad "제외 상품 준비"
+curl -s -b "$CK" -X POST "$SHOP/admin/coupons" -H 'content-type: application/json' -d '{"code":"NC10","name":"전체 10%","discount_type":"percent","discount_value":10}' >/dev/null
+curl -s -b "$CK" -X POST "$SHOP/admin/coupons" -H 'content-type: application/json' -d '{"code":"NCMIN","name":"3만 원 이상","discount_type":"fixed","discount_value":2000,"min_amount":30000}' >/dev/null
+ncquote() { # ncquote <쿠폰> <상품id:수량>... → 견적 JSON
+  local code="$1"; shift
+  python3 -c "import sys,json;print(json.dumps({'items':[{'productId':a.split(':')[0],'quantity':int(a.split(':')[1])} for a in sys.argv[2:]],'couponCode':sys.argv[1],'postcode':'06236'}))" "$code" "$@" > "$TMP/ncq.json"
+  curl -s -X POST "$SHOP/quote" -H 'content-type: application/json' --data-binary "@$TMP/ncq.json"
+}
+NQ="$(ncquote NC10 "$NCG:1" "$PB:1")"
+# 예전: (50,000 + 10,000) × 10% = 6,000 — 상품권까지 깎았다
+check "주문 전체 쿠폰도 제외 상품은 깎지 않는다 (컵 10,000 의 10% = 1,000)" "$(echo "$NQ" | jq_get "['couponDiscount']")" "1000"
+check "  할인은 남은 항목에 적힌다 (상품권 0 · 컵 1000 · 합 1000)" "$(python3 -c "import sys,json;d=json.loads(sys.argv[1]);print([l.get('couponDiscount',0) for l in d['lines']], d['itemCouponDiscount'])" "$NQ")" "[0, 1000] 1000"
+check "  견적이 어느 항목이 제외인지 알린다 (장바구니가 표시한다)" "$(python3 -c "import sys,json;print([l['couponExcluded'] for l in json.loads(sys.argv[1])['lines']])" "$NQ")" "[True, False]"
+contains "최소 주문 금액도 남은 금액으로 본다 (컵 10,000 < 30,000 — 주문은 60,000 이어도)" "$(ncquote NCMIN "$NCG:1" "$PB:1")" "30,000"
+check "  남은 금액이 넘으면 쓴다 (컵 3개 30,000)" "$(ncquote NCMIN "$NCG:1" "$PB:3" | jq_get "['couponDiscount']")" "2000"
+check "위 분류에 표시하면 아래 분류의 상품도 빠진다 (문화상품권 · 컵 → 1,000)" "$(ncquote NC10 "$NCS:1" "$PB:1" | jq_get "['couponDiscount']")" "1000"
+contains "제외 상품만 담으면 쓸 수 없다" "$(ncquote NC10 "$NCG:1" "$NCS:2")" "쿠폰 적용 제외 상품에는 쓸 수 없는 쿠폰"
+check "분류 쿠폰도 그 분류의 제외 상품은 깎지 않는다 (주방 10% — 냄비 20,000 만 → 2,000)" "$(ncquote CAT10 "$PA:1" "$NCK:1" | jq_get "['couponDiscount']")" "2000"
+check "제외 상품을 상품 쿠폰 대상으로 고르면 400" "$(tcoupon NCITEM ",\"target_type\":\"product\",\"target_product_id\":\"$NCG\"")" "400"
+check "  제외 분류의 아래 분류를 분류 쿠폰 대상으로 골라도 400" "$(tcoupon NCCATC ",\"target_type\":\"category\",\"target_category_id\":\"$NCSUB\"")" "400"
+check "  할인 대상이 주문 전체면 남은 상품 칸은 보지 않는다 (저장된다)" "$(tcoupon NCORDER ",\"target_type\":\"order\",\"target_product_id\":\"$NCG\"")" "200"
+NCLATE="$(curl -s -b "$CK" -X POST "$SHOP/admin/products" -H 'content-type: application/json' -d '{"slug":"nc-late","name":"나중에 뺄 상품","price":8000,"stock":99,"status":"selling"}' | jq_get "['id']")"
+tcoupon NCLATE3000 ",\"target_type\":\"product\",\"target_product_id\":\"$NCLATE\"" >/dev/null
+psql_q "UPDATE shop_products SET no_coupon = true WHERE id = '$NCLATE'" >/dev/null
+contains "상품 쿠폰을 만든 뒤 그 상품을 빼면 쓸 수 없다" "$(ncquote NCLATE3000 "$NCLATE:1")" "쿠폰 적용 제외 상품에는 쓸 수 없는 쿠폰"
+echo "── 부분 취소: 제외 상품은 쿠폰 할인을 지지 않는다"
+printf '{"items":[{"productId":"%s","quantity":1},{"productId":"%s","quantity":1}],"couponCode":"NC10","orderer":{"ordererName":"손님","ordererPhone":"010-1111-2222","postcode":"06236","address1":"서울"}}' "$NCG" "$PB" > "$TMP/nco.json"
+NCNO="$(curl -s -b "$C1" -X POST "$SHOP/orders" -H 'content-type: application/json' --data-binary "@$TMP/nco.json" | jq_get "['orderNo']")"
+check "주문에 적힌다 — 상품권 0 · 컵 1000 · 주문 1000" "$(psql_q "SELECT string_agg(i.product_name || '=' || i.coupon_discount, ',' ORDER BY i.product_name) || '|' || max(o.item_coupon_discount) || '|' || max(o.discount) AS x FROM shop_order_items i JOIN shop_orders o ON o.id = i.order_id WHERE o.order_no = '$NCNO'")" "상품권=0,컵=1000|1000|1000"
+printf '{"kind":"cancel","reasonCode":"change_of_mind","items":[{"orderItemId":"%s","quantity":1}]}' "$(psql_q "SELECT i.id FROM shop_order_items i JOIN shop_orders o ON o.id = i.order_id WHERE o.order_no = '$NCNO' AND i.product_name = '상품권'")" > "$TMP/ncr.json"
+# 할인을 금액 비율로 나누면 50,000 − 1,000 × 50,000/60,000 = 49,167 — 깎이지 않은 상품권이 할인을 졌다
+contains "상품권을 취소하면 50,000 전부" "$(curl -s -b "$C1" -X POST "$SHOP/orders/$NCNO/returns" -H 'content-type: application/json' --data-binary "@$TMP/ncr.json")" '"refundAmount":50000'
+contains "상품 화면이 쿠폰 적용 제외를 알린다" "$(curl -s "$API/api/render/page?path=shop/nc-gift&_=$RANDOM")" "쿠폰 적용 제외 상품"
+absent "  제외가 아닌 상품에는 없다" "$(curl -s "$API/api/render/page?path=shop/tg-cup&_=$RANDOM")" "brick-detail-nocoupon"
+contains "  위 분류에서 빠진 상품에도" "$(curl -s "$API/api/render/page?path=shop/nc-culture&_=$RANDOM")" "brick-detail-nocoupon"
+
 echo "결과: ${PASS}개 통과, ${FAIL}개 실패"
 # 실측을 남긴다(설정됐을 때만) — README 의 표가 실제와 같은지 CI 가 대조한다.
 # 표의 숫자는 조용히 썩는다: 단언을 더해도 아무도 그 줄을 고치지 않는다.
