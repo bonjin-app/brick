@@ -286,7 +286,7 @@ const checkoutScript = (t: (k: string) => string) => `
       }
       var rows = d.items.map(function(it){
         return '<tr><td><span class="brick-co-item">' + thumb(it.imageUrl) + '<span>' + esc(it.productName) +
-               '<small>' + (it.optionName ? esc(it.optionName) + ' · ' : '') + ${JSON.stringify(t("checkout.qtyN"))}.replace('{n}', it.quantity) + '</small></span></span></td>' +
+               '<small>' + (it.supply ? ${JSON.stringify(t("cart.supply"))} + ' · ' : '') + (it.optionName ? esc(it.optionName) + ' · ' : '') + ${JSON.stringify(t("checkout.qtyN"))}.replace('{n}', it.quantity) + '</small></span></span></td>' +
                '<td>' + fmt(it.lineTotal) + '</td></tr>';
       }).join('');
       itemsBox.innerHTML = '<table><tbody>' + rows + '</tbody></table>' + totalsHtml(d);

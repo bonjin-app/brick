@@ -128,7 +128,12 @@ export const DETAIL_EXTRAS_SCRIPT = () => `
       var n = clamp(qty.value);
       var unit = Number(form.dataset.price || 0);
       if (opt && opt.selectedOptions[0]) unit += Number(opt.selectedOptions[0].dataset.extra || 0);
-      if (total) total.textContent = fmt(unit * n);
+      // 추가옵션(쇼핑백)은 상품 수량과 따로 — 그 금액 × 그 칸의 수량
+      var supply = 0;
+      form.querySelectorAll('[data-supply]').forEach(function(el){
+        if (!el.disabled) supply += Math.max(0, Math.floor(Number(el.value) || 0)) * Number(el.dataset.price || 0);
+      });
+      if (total) total.textContent = fmt(unit * n + supply);
       var cnt = form.querySelector('[data-total-qty]');
       if (cnt) cnt.textContent = ${JSON.stringify(t("buy.totalQty"))}.replace('{n}', n);
       form.querySelectorAll('[data-step="-1"]').forEach(function(b){ b.disabled = n <= min; });
@@ -140,6 +145,7 @@ export const DETAIL_EXTRAS_SCRIPT = () => `
     qty.addEventListener('input', refresh);
     qty.addEventListener('change', function(){ qty.value = clamp(qty.value); refresh(); });
     if (opt) opt.addEventListener('change', refresh);
+    form.querySelectorAll('[data-supply]').forEach(function(el){ el.addEventListener('input', refresh); });
     refresh();
   }
   // 섹션 이동 막대의 후기·문의 — 아래 탭도 그쪽으로 바꾼다

@@ -49,6 +49,8 @@ export interface ShippingLine extends ProductShipping {
   productId: string;
   lineTotal: number;
   quantity: number;
+  /** 추가옵션 항목 — 금액(조건부 무료 기준)에는 넣고 수량별 배송비의 수량에는 넣지 않는다(쇼핑백은 상자를 늘리지 않는다) */
+  supply?: boolean;
 }
 
 export interface ShippingResult {
@@ -78,7 +80,7 @@ export function orderShipping(
     if (hasOwnShipping(l)) {
       const g = own.get(l.productId) ?? { p: l, amount: 0, qty: 0 };
       g.amount += l.lineTotal;
-      g.qty += l.quantity;
+      if (!l.supply) g.qty += l.quantity;
       own.set(l.productId, g);
       ownSubtotal += l.lineTotal;
     } else if (!l.freeShipping) {

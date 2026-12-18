@@ -1343,5 +1343,12 @@
   "이 분류와 아래 분류의 상품에는 어느 쿠폰도 쓰지 않습니다.": "No coupon applies to items in this category or its subcategories.",
   "쿠폰 적용 제외 상품은 할인 대상으로 고를 수 없습니다.": "An item excluded from coupons cannot be a coupon target.",
   "쿠폰 적용 제외 분류는 할인 대상으로 고를 수 없습니다.": "A category excluded from coupons cannot be a coupon target.",
-  "쿠폰 적용 제외 상품에는 쓸 수 없는 쿠폰입니다.": "This coupon cannot be used on items excluded from coupons."
+  "쿠폰 적용 제외 상품에는 쓸 수 없는 쿠폰입니다.": "This coupon cannot be used on items excluded from coupons.",
+  "detail.supply": "Add-ons",
+  "cart.supply": "Add-on",
+  "issue.supplyAlone": "can only be ordered together with the item",
+  "err.supplyPriceNegative": "Add-on {n} \"{name}\": the price must be 0 or more.",
+  "추가옵션": "Add-ons",
+  "쇼핑백 · 선물 포장처럼 상품과 함께 덧붙여 사는 것. 한 줄에 하나: 이름|가격|재고 (예: 쇼핑백|1000). 가격은 상품가에 더하지 않고 그 금액만 받고, 상품을 함께 살 때만 고를 수 있습니다.": "Extras bought along with the item, such as a shopping bag or gift wrap. One per line: name|price|stock (e.g. Shopping bag|1000). The price is charged on its own, not added to the item price, and can only be chosen together with the item.",
+  "추가옵션은 상품을 먼저 담은 뒤 고를 수 있습니다.": "Add the item to the cart before choosing its add-ons."
 }

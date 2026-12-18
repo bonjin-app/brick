@@ -26,7 +26,7 @@ import {
   createInquiry, createReview, deleteInquiry, deleteReview, findPurchase,
   listInquiries, listReviews, replyToInquiry, replyToReview, REVIEW_SORTS, setReviewVisible, updateReview,
 } from "./reviews.js";
-import { formatOptions, parseImages, parseOptions, syncOptions } from "./options.js";
+import { formatOptions, optionKind, parseImages, parseOptions, syncOptions } from "./options.js";
 import {
   KIND_LABEL, REASON_CODES, RETURN_KINDS, RETURN_STATUS, RETURN_STATUS_LABEL,
   cancelRequest, getReturn, getReturnable, listAllReturns, listMyReturns,
@@ -242,11 +242,14 @@ export default definePlugin(async (ctx) => {
     `);
     const product = rows[0];
     if (!product) throw new ShopError(404, "상품을 찾을 수 없습니다.");
-    const { rows: options } = await db.execute(sql`
-      SELECT id, name, extra_price, stock FROM shop_product_options
+    const { rows: allOptions } = await db.execute(sql`
+      SELECT id, name, extra_price, stock, kind FROM shop_product_options
       WHERE product_id = ${String(product.id)}::uuid AND is_active = true
       ORDER BY sort_order, name
     `);
+    // 추가옵션은 따로 — 섞어 주면 앱이 쇼핑백을 색상처럼 고르게 한다
+    const options = allOptions.filter((o) => optionKind(o.kind) === "choice").map(({ kind: _k, ...o }) => o);
+    const supplyOptions = allOptions.filter((o) => optionKind(o.kind) === "supply").map(({ kind: _k, ...o }) => o);
     // 관련 상품. 실패해도 상세는 응답해야 한다 (추천은 부가 기능이다)
     const related = await listRelated(db, String(product.id), RELATED_LIMIT).catch(() => []);
     // 최근 본 상품에 기록한다. 실패해도 상세 화면은 떠야 하므로 예외를 삼킨다 —
@@ -274,6 +277,7 @@ export default definePlugin(async (ctx) => {
             : 0,
       },
       options,
+      supplyOptions,
       related,
     };
   });
@@ -863,9 +867,15 @@ export default definePlugin(async (ctx) => {
              coalesce(
                (SELECT json_agg(json_build_object('name', o.name, 'extra_price', o.extra_price, 'stock', o.stock)
                                 ORDER BY o.sort_order, o.name)
-                FROM shop_product_options o WHERE o.product_id = p.id),
+                FROM shop_product_options o WHERE o.product_id = p.id AND o.kind = 'choice'),
                '[]'
              ) AS options,
+             coalesce(
+               (SELECT json_agg(json_build_object('name', o.name, 'extra_price', o.extra_price, 'stock', o.stock)
+                                ORDER BY o.sort_order, o.name)
+                FROM shop_product_options o WHERE o.product_id = p.id AND o.kind = 'supply'),
+               '[]'
+             ) AS supply_options,
              coalesce(
                (SELECT string_agg(rp.slug, E'\n' ORDER BY r.sort_order, rp.name)
                 FROM shop_related_products r
@@ -884,6 +894,9 @@ export default definePlugin(async (ctx) => {
       options_text: formatOptions(
         (r.options ?? []) as Array<{ name: unknown; extra_price: unknown; stock: unknown }>,
       ),
+      supply_options_text: formatOptions(
+        (r.supply_options ?? []) as Array<{ name: unknown; extra_price: unknown; stock: unknown }>,
+      ),
       rating_avg:
         Number(r.review_count) > 0
           ? Math.round((Number(r.rating_sum) / Number(r.review_count)) * 10) / 10
@@ -893,6 +906,7 @@ export default definePlugin(async (ctx) => {
       info_text: formatInfoNotice(r.info_notice),
       images: undefined,
       options: undefined,
+      supply_options: undefined,
       info_notice: undefined,
     };
   });
@@ -915,6 +929,7 @@ export default definePlugin(async (ctx) => {
     const p = validateProduct(body);
     const images = parseImages(String(body.images_text ?? ""));
     const options = parseOptions(String(body.options_text ?? ""));
+    const supplyOptions = parseOptions(String(body.supply_options_text ?? ""), "supply");
     const notice = parseInfoNotice(body.info_type, body.info_text);
     const mainImage = p.imageUrl ?? images[0] ?? null;
     const id = uuidv7();
@@ -936,6 +951,7 @@ export default definePlugin(async (ctx) => {
       throw slugConflict(err, "상품");
     }
     if (options.length) await syncOptions(db, id, options);
+    if (supplyOptions.length) await syncOptions(db, id, supplyOptions, "supply");
     // 관련 상품은 상품이 만들어진 뒤에 붙인다 (FK 때문에 순서가 중요하다)
     await syncRelated(db, id, String(body.related_text ?? ""));
     await ctx.cache.invalidateTag("pages");
@@ -948,6 +964,7 @@ export default definePlugin(async (ctx) => {
     const p = validateProduct(body);
     const images = parseImages(String(body.images_text ?? ""));
     const options = parseOptions(String(body.options_text ?? ""));
+    const supplyOptions = parseOptions(String(body.supply_options_text ?? ""), "supply");
     const notice = parseInfoNotice(body.info_type, body.info_text);
     const mainImage = p.imageUrl ?? images[0] ?? null;
     try {
@@ -972,6 +989,7 @@ export default definePlugin(async (ctx) => {
     }
     // 옵션은 이름으로 짝지어 갱신한다 — 전부 지우면 장바구니의 옵션이 사라진다
     await syncOptions(db, req.params.id, options);
+    await syncOptions(db, req.params.id, supplyOptions, "supply");
     await syncRelated(db, req.params.id, String(body.related_text ?? ""));
     await ctx.cache.invalidateTag("pages");
     return { ok: true };

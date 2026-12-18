@@ -8,6 +8,7 @@ import { t, localeTag, label, withJosa } from "./i18n.js";
 import { isKnownPaymentMethod } from "./gateway-registry.js";
 import { lineEarn } from "./product-point.js";
 import { itemDiscountShare } from "./refunds.js";
+import { restoreItemStock } from "./stock.js";
 
 /**
  * 포인트 서비스의 최소 계약 — brick-point가 공개하는 것 중 쇼핑몰이 쓰는 부분만.
@@ -177,9 +178,10 @@ export async function createOrder(
 
     // ── 1. 재고 차감 (원자적) ──────────────────────────
     for (const line of q.lines) {
-      if (line.stock === null) continue; // 무한 재고
+      if (line.stock === null || line.stockFrom === null) continue; // 무한 재고
 
-      const target = line.optionId
+      // 견적이 본 재고에서 깎는다 — 옵션 재고를 비운 옵션은 상품 재고다(pricing.ts stockFrom)
+      const target = line.stockFrom === "option"
         ? sql`UPDATE shop_product_options SET stock = stock - ${line.quantity}
               WHERE id = ${line.optionId}::uuid AND stock IS NOT NULL AND stock >= ${line.quantity}
               RETURNING id`
@@ -302,11 +304,11 @@ export async function createOrder(
       await tx.execute(sql`
         INSERT INTO shop_order_items
           (id, order_id, product_id, option_id, product_name, option_name, unit_price,
-           quantity, line_total, tax_free, coupon_discount, point_earn)
+           quantity, line_total, tax_free, coupon_discount, is_supply, point_earn)
         VALUES
           (${uuidv7()}, ${orderId}, ${line.productId}::uuid, ${line.optionId}::uuid,
            ${line.productName}, ${line.optionName}, ${line.unitPrice}, ${line.quantity},
-           ${line.lineTotal}, ${line.taxFree}, ${line.couponDiscount ?? 0},
+           ${line.lineTotal}, ${line.taxFree}, ${line.couponDiscount ?? 0}, ${line.supply},
            ${
              /*
               * 상품별 구매 적립을 주문할 때 정해 둔다 — 비율이면 그 항목을 실제로 낸 금액(할인 · 포인트 사용 몫을 뺀,
@@ -320,9 +322,12 @@ export async function createOrder(
                ))
            })
       `);
-      await tx.execute(sql`
-        UPDATE shop_products SET sold_count = sold_count + ${line.quantity} WHERE id = ${line.productId}::uuid
-      `);
+      // 판매수량은 상품을 센다 — 쇼핑백 두 장이 "2개 팔림" 으로 인기순을 올리면 안 된다
+      if (!line.supply) {
+        await tx.execute(sql`
+          UPDATE shop_products SET sold_count = sold_count + ${line.quantity} WHERE id = ${line.productId}::uuid
+        `);
+      }
     }
 
     await tx.execute(sql`
@@ -475,26 +480,13 @@ export async function changeOrderStatus(
     // 주문 전체를 취소하면 네 개가 복원된다.
     if (STOCK_RESTORING.includes(to)) {
       const { rows: items } = await tx.execute(sql`
-        SELECT id, product_id, option_id, quantity - cancelled_qty AS live
+        SELECT id, product_id, option_id, is_supply, quantity - cancelled_qty AS live
         FROM shop_order_items WHERE order_id = ${orderId}::uuid
       `);
       for (const it of items) {
         const live = Number(it.live);
         if (live <= 0) continue;
-        if (it.option_id) {
-          await tx.execute(sql`
-            UPDATE shop_product_options SET stock = stock + ${live}
-            WHERE id = ${String(it.option_id)}::uuid AND stock IS NOT NULL
-          `);
-        }
-        if (it.product_id) {
-          await tx.execute(sql`
-            UPDATE shop_products
-            SET stock = CASE WHEN stock IS NULL THEN NULL ELSE stock + ${live} END,
-                sold_count = greatest(0, sold_count - ${live})
-            WHERE id = ${String(it.product_id)}::uuid
-          `);
-        }
+        await restoreItemStock(tx, it, live);
         // 취소 수량을 채워 "이 항목은 더 이상 살아 있지 않다"를 기록한다.
         // 이후의 반품 신청이 이 수량을 다시 요청하지 못하게 막는다.
         await tx.execute(sql`

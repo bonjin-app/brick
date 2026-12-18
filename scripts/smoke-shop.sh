@@ -1602,6 +1602,97 @@ contains "  구매 수량을 적는다" "$QPAGE" "최소 2개 · 최대 5개"
 check "최소가 최대보다 크면 저장하지 않는다" "$(code -b "$CK" -X POST "$SHOP/admin/products" -H 'content-type: application/json' -d '{"slug":"qty-bad","name":"x","price":100,"status":"selling","buy_min_qty":6,"buy_max_qty":5}')" "400"
 check "기존 상품은 제한이 없다 (0/0)" "$(psql_q "SELECT buy_min_qty || '/' || buy_max_qty AS x FROM shop_products WHERE slug = 'smoke-item'")" "0/0"
 
+echo "── 추가옵션 (영카트 io_type 1 — 쇼핑백 · 선물 포장)"
+# 상품가 20,000 · 재고 10 · 최대 3개 · 2개마다 배송비 3,000 · 1개마다 500점 — 추가옵션은 이 어느 것에도 세지 않는다
+printf '{"slug":"sup-shirt","name":"선물 셔츠","price":20000,"stock":10,"status":"selling","buy_max_qty":3,"shipping_fee":3000,"shipping_per_qty":2,"point_mode":"fixed","point_value":500,"options_text":"S|0|\\nM|0|4","supply_options_text":"쇼핑백|1000|5\\n선물 포장|2000|"}' > "$TMP/sup.json"
+SUP="$(curl -s -b "$CK" -X POST "$SHOP/admin/products" -H 'content-type: application/json' --data-binary "@$TMP/sup.json" | jq_get "['id']")"
+check "관리 화면: 선택옵션 · 추가옵션 칸을 따로 읽는다" "$(curl -s -b "$CK" "$SHOP/admin/products/$SUP" | python3 -c "import sys,json;d=json.load(sys.stdin);print(repr(d['options_text'])+'|'+repr(d['supply_options_text']))")" "'S\nM|0|4'|'쇼핑백|1000|5\n선물 포장|2000|'"
+check "  추가옵션 가격이 음수면 저장하지 않는다" "$(code -b "$CK" -X POST "$SHOP/admin/products" -H 'content-type: application/json' -d '{"slug":"sup-bad","name":"x","price":100,"status":"selling","supply_options_text":"쇼핑백|-500|"}')" "400"
+read -r SUP_S SUP_M SUP_BAG SUP_WRAP <<< "$(curl -s "$SHOP/products/sup-shirt" | python3 -c "
+import sys,json;d=json.load(sys.stdin)
+print(' '.join([o['id'] for o in d['options']] + [o['id'] for o in d['supplyOptions']]))")"
+check "상품 API: 선택옵션과 추가옵션을 나눠 준다" "$(curl -s "$SHOP/products/sup-shirt" | python3 -c "
+import sys,json;d=json.load(sys.stdin)
+print(','.join(o['name'] for o in d['options'])+'|'+','.join(o['name'] for o in d['supplyOptions']))")" "S,M|쇼핑백,선물 포장"
+supq() { # 옵션ID:수량 ... → 견적 JSON (상품은 선물 셔츠)
+  /usr/bin/python3 -c "
+import json,sys
+print(json.dumps({'items':[{'productId':sys.argv[1],'optionId':a.split(':')[0],'quantity':int(a.split(':')[1])} for a in sys.argv[2:]]}))" "$SUP" "$@" > "$TMP/supq.json"
+  curl -s -X POST "$SHOP/quote" -H 'content-type: application/json' --data-binary "@$TMP/supq.json"
+}
+check "추가옵션은 그 금액만 (셔츠 20,000 + 쇼핑백 1,000 × 2 = 22,000 — 상품가에 더하면 62,000)" "$(supq "$SUP_S:1" "$SUP_BAG:2" | python3 -c "
+import sys,json;d=json.load(sys.stdin);b=[l for l in d['lines'] if l['optionId']=='$SUP_BAG'][0]
+print(str(b['unitPrice'])+'|'+str(b['supply'])+'|'+str(d['subtotal']))")" "1000|True|22000"
+SUPERR="$(supq "$SUP_BAG:1")"
+contains "추가옵션만으로는 주문할 수 없다" "$SUPERR" "추가옵션은 상품과 함께 주문할 수 있습니다"
+check "  상품과 함께면 된다" "$(supq "$SUP_M:1" "$SUP_WRAP:1" | jq_get "['subtotal']")" "22000"
+check "최대 구매수량은 상품만 센다 (셔츠 3 + 쇼핑백 2 — 더하면 5개로 3개를 넘는다)" "$(supq "$SUP_S:3" "$SUP_BAG:2" | jq_get "['subtotal']")" "62000"
+check "수량별 배송비도 상품만 센다 (셔츠 2 + 쇼핑백 2 → 3,000 한 번 — 더하면 6,000)" "$(shipq "$SUP:2:$SUP_S" "$SUP:2:$SUP_BAG")" "3000|0"
+check "상품별 적립(1개마다 500점)은 상품에만 — 쇼핑백은 쇼핑몰 적립률을 따른다" "$(supq "$SUP_S:1" "$SUP_BAG:1" | python3 -c "
+import sys,json;d=json.load(sys.stdin);print(','.join(l['pointMode'] for l in d['lines']))")" "fixed,default"
+echo "── 추가옵션: 장바구니"
+printf '{"productId":"%s","optionId":"%s","quantity":1}' "$SUP" "$SUP_BAG" > "$TMP/supc-bag.json"
+contains "상품 없이 추가옵션만 담지 못한다" "$(curl -s -X POST "$SHOP/cart" -H 'content-type: application/json' --data-binary "@$TMP/supc-bag.json")" "추가옵션은 상품을 먼저 담은 뒤 고를 수 있습니다"
+printf '{"productId":"%s","optionId":"%s","quantity":1}' "$SUP" "$SUP_S" > "$TMP/supc-s.json"
+SGT="$(curl -s -X POST "$SHOP/cart" -H 'content-type: application/json' --data-binary "@$TMP/supc-s.json" | jq_get "['guestToken']")"
+printf '{"productId":"%s","optionId":"%s","quantity":2,"guestToken":"%s"}' "$SUP" "$SUP_BAG" "$SGT" > "$TMP/supc-bag2.json"
+check "  상품을 담은 뒤에는 담긴다" "$(code -X POST "$SHOP/cart" -H 'content-type: application/json' --data-binary "@$TMP/supc-bag2.json")" "200"
+check "  장바구니: 쇼핑백 줄은 추가옵션 · 1,000원 · 합계 22,000" "$(curl -s "$SHOP/cart?guest=$SGT" | python3 -c "
+import sys,json;d=json.load(sys.stdin);b=[i for i in d['items'] if i['supply']][0];print(b['optionName'],b['unitPrice'],d['subtotal'])")" "쇼핑백 1000 22000"
+SMAIN="$(curl -s "$SHOP/cart?guest=$SGT" | python3 -c "import sys,json;print([i['id'] for i in json.load(sys.stdin)['items'] if not i['supply']][0])")"
+curl -s -X DELETE "$SHOP/cart/$SMAIN?guest=$SGT" -o /dev/null
+check "상품을 지우면 딸린 추가옵션도 지운다 (쇼핑백만 남지 않는다)" "$(curl -s "$SHOP/cart?guest=$SGT" | python3 -c "import sys,json;print(len(json.load(sys.stdin)['items']))")" "0"
+echo "── 추가옵션: 주문 · 취소"
+printf '{"items":[{"productId":"%s","optionId":"%s","quantity":1},{"productId":"%s","optionId":"%s","quantity":2}],"orderer":{"ordererName":"구매자","ordererPhone":"010-2222-3333","postcode":"06236","address1":"서울"}}' "$SUP" "$SUP_S" "$SUP" "$SUP_BAG" > "$TMP/suporder.json"
+SUP_NO="$(curl -s -b "$BCK" -X POST "$SHOP/orders" -H 'content-type: application/json' --data-binary "@$TMP/suporder.json" | jq_get "['orderNo']")"
+check "주문 금액 (22,000 + 배송비 3,000)" "$(psql_q "SELECT subtotal || '|' || total AS x FROM shop_orders WHERE order_no = '$SUP_NO'")" "22000|25000"
+check "  주문 항목에 추가옵션을 적는다" "$(psql_q "SELECT string_agg(coalesce(option_name, '-') || ':' || unit_price || ':' || is_supply, ',' ORDER BY is_supply) AS x FROM shop_order_items oi JOIN shop_orders o ON o.id = oi.order_id WHERE o.order_no = '$SUP_NO'")" "S:20000:false,쇼핑백:1000:true"
+# S 는 옵션 재고를 비웠다 — 상품 재고로 판다. 예전에는 견적은 상품 재고로 보고 주문은 옵션에서 깎으려다 "재고 부족" 으로 막혔다
+check "  재고: 셔츠 10 → 9 (S 는 상품 재고 · 쇼핑백이 상품 재고를 깎지 않는다) · 쇼핑백 5 → 3 · 판매수량 1" "$(psql_q "SELECT p.stock || '|' || o.stock || '|' || p.sold_count AS x FROM shop_products p JOIN shop_product_options o ON o.product_id = p.id WHERE o.id = '$SUP_BAG'")" "9|3|1"
+SUP_OID="$(psql_q "SELECT id FROM shop_orders WHERE order_no = '$SUP_NO'")"
+curl -s -b "$CK" -X PUT "$SHOP/admin/orders/$SUP_OID" -H 'content-type: application/json' -d '{"status":"cancelled","note":"추가옵션 취소"}' -o /dev/null
+check "취소하면 되돌린다: 셔츠 10 · 쇼핑백 5 · 판매수량 0 (쇼핑백 2개가 상품 재고에 더해지지 않는다)" "$(psql_q "SELECT p.stock || '|' || o.stock || '|' || p.sold_count AS x FROM shop_products p JOIN shop_product_options o ON o.product_id = p.id WHERE o.id = '$SUP_BAG'")" "10|5|0"
+# 옵션 재고가 있는 옵션은 옵션에서만 깎고 옵션으로만 되돌린다 — 예전에는 취소하면 깎은 적 없는 상품 재고까지 늘었다
+printf '{"items":[{"productId":"%s","optionId":"%s","quantity":1}],"orderer":{"ordererName":"구매자","ordererPhone":"010-2222-3333","postcode":"06236","address1":"서울"}}' "$SUP" "$SUP_M" > "$TMP/supm.json"
+SUP_NOM="$(curl -s -b "$BCK" -X POST "$SHOP/orders" -H 'content-type: application/json' --data-binary "@$TMP/supm.json" | jq_get "['orderNo']")"
+check "옵션 재고가 있는 M 은 옵션에서 깎는다 (M 4 → 3 · 셔츠 10 그대로)" "$(psql_q "SELECT o.stock || '|' || p.stock AS x FROM shop_product_options o JOIN shop_products p ON p.id = o.product_id WHERE o.id = '$SUP_M'")" "3|10"
+curl -s -b "$CK" -X PUT "$SHOP/admin/orders/$(psql_q "SELECT id FROM shop_orders WHERE order_no = '$SUP_NOM'")" -H 'content-type: application/json' -d '{"status":"cancelled"}' -o /dev/null
+check "  취소하면 옵션으로만 되돌린다 (M 4 · 셔츠 10 — 11 이 아니다)" "$(psql_q "SELECT o.stock || '|' || p.stock AS x FROM shop_product_options o JOIN shop_products p ON p.id = o.product_id WHERE o.id = '$SUP_M'")" "4|10"
+# 재고를 비운(무한) 추가옵션도 상품 재고로 되돌리지 않는다 — 쇼핑백은 제 재고가 있어 옵션 쪽으로 가므로 이것으로 본다
+printf '{"items":[{"productId":"%s","optionId":"%s","quantity":1},{"productId":"%s","optionId":"%s","quantity":2}],"orderer":{"ordererName":"구매자","ordererPhone":"010-2222-3333","postcode":"06236","address1":"서울"}}' "$SUP" "$SUP_S" "$SUP" "$SUP_WRAP" > "$TMP/supw.json"
+SUP_NOW="$(curl -s -b "$BCK" -X POST "$SHOP/orders" -H 'content-type: application/json' --data-binary "@$TMP/supw.json" | jq_get "['orderNo']")"
+curl -s -b "$CK" -X PUT "$SHOP/admin/orders/$(psql_q "SELECT id FROM shop_orders WHERE order_no = '$SUP_NOW'")" -H 'content-type: application/json' -d '{"status":"cancelled"}' -o /dev/null
+check "선물 포장(재고 무한) 주문을 취소해도 셔츠 재고는 10 (12 가 아니다)" "$(psql_q "SELECT stock FROM shop_products WHERE id = '$SUP'")" "10"
+# 교환은 같은 종류로만 — 셔츠를 쇼핑백으로 바꾸면 20,000원짜리를 1,000원짜리로 받는다
+SUP_NO2="$(curl -s -b "$BCK" -X POST "$SHOP/orders" -H 'content-type: application/json' --data-binary "@$TMP/suporder.json" | jq_get "['orderNo']")"
+SUP_OID2="$(psql_q "SELECT id FROM shop_orders WHERE order_no = '$SUP_NO2'")"
+for st in paid preparing shipped delivered; do
+  curl -s -b "$CK" -X PUT "$SHOP/admin/orders/$SUP_OID2" -H 'content-type: application/json' -d "{\"status\":\"$st\"}" -o /dev/null
+done
+SUP_ITEM="$(psql_q "SELECT oi.id FROM shop_order_items oi WHERE oi.order_id = '$SUP_OID2' AND NOT oi.is_supply")"
+printf '{"kind":"exchange","reasonCode":"size_or_color","items":[{"orderItemId":"%s","quantity":1,"exchangeOptionId":"%s"}]}' "$SUP_ITEM" "$SUP_WRAP" > "$TMP/supex.json"
+check "교환: 상품을 추가옵션으로 바꾸지 못한다" "$(code -b "$BCK" -X POST "$SHOP/orders/$SUP_NO2/returns" -H 'content-type: application/json' --data-binary "@$TMP/supex.json")" "400"
+printf '{"kind":"exchange","reasonCode":"size_or_color","items":[{"orderItemId":"%s","quantity":1,"exchangeOptionId":"%s"}]}' "$SUP_ITEM" "$SUP_M" > "$TMP/supex2.json"
+check "  같은 종류(S → M)는 된다" "$(code -b "$BCK" -X POST "$SHOP/orders/$SUP_NO2/returns" -H 'content-type: application/json' --data-binary "@$TMP/supex2.json")" "200"
+echo "── 추가옵션: 상품 화면"
+SPAGE="$(page_html shop/sup-shirt)"
+contains "추가옵션은 수량 칸으로 (그 금액)" "$SPAGE" "data-supply=\"$SUP_BAG\" data-price=\"1000\""
+absent "  선택옵션 고르는 칸에 넣지 않는다" "$SPAGE" "<option value=\"$SUP_BAG\""
+contains "  선택옵션은 그대로 고르는 칸에" "$SPAGE" "<option value=\"$SUP_S\""
+check "상품별 매출의 수량은 상품만 (배송완료 주문: S 1 + 쇼핑백 2 → 1)" "$(curl -s -b "$CK" "$SHOP/admin/reports/products?from=$(psql_q "SELECT to_char(now() AT TIME ZONE 'Asia/Seoul', 'YYYY-MM-DD')")&to=$(psql_q "SELECT to_char(now() AT TIME ZONE 'Asia/Seoul', 'YYYY-MM-DD')")&limit=500" | python3 -c "
+import sys,json;print([p['qty'] for p in json.load(sys.stdin)['products'] if p['productName']=='선물 셔츠'][0])")" "1"
+# 선택옵션이 모두 품절이면 쇼핑백이 남아도 팔 수 없다 — EP 에 올리지 않고 재입고 알림은 상품 단위로 받는다
+SUPOUT="$(mkprod sup-out '품절 셔츠' 20000 ',"options_text":"S|0|0","supply_options_text":"쇼핑백|1000|"')"
+# 위에서 EP 를 껐다 — 켜지 않고 보면 404 라 "없음" 이 저절로 맞는다(역검증이 잡았다). 올라가는 상품을 함께 본다
+curl -s -b "$CK" "$SHOP/admin/settings" | /usr/bin/python3 -c "import json,sys;d=json.load(sys.stdin);d['naverEp']=True;print(json.dumps(d))" > "$TMP/ep-on2.json"
+curl -s -b "$CK" -X PUT "$SHOP/admin/settings" -H 'content-type: application/json' --data-binary "@$TMP/ep-on2.json" -o /dev/null
+SUPIN="$(mkprod sup-in '재고 셔츠' 20000 ',"options_text":"S|0|3","supply_options_text":"쇼핑백|1000|"')"
+SUPEP="$(curl -s "$SHOP/ep/naver")"
+check "EP: 선택옵션이 남으면 올리고, 모두 품절이면 추가옵션이 남아도 올리지 않는다" "$(ep_row "$SUPEP" "$SUPIN" "r['title']")|$(ep_row "$SUPEP" "$SUPOUT" "r['title']")" "재고 셔츠|없음"
+mkprod sup-only '쇼핑백만 있는 상품' 20000 ',"stock":0,"supply_options_text":"쇼핑백|1000|"' >/dev/null
+contains "재입고 알림: 추가옵션만 있는 품절 상품은 상품 단위로 받는다 (옵션을 고르라고 하지 않는다)" "$(curl -s -X POST "$SHOP/products/sup-only/restock-alert" -H 'content-type: application/json' -d '{"email":"sup@x.test"}')" '"productName":"쇼핑백만 있는 상품","optionName":null'
+check "추가옵션 없는 상품의 옵션은 그대로 선택옵션 (기존 데이터)" "$(psql_q "SELECT count(*) FROM shop_product_options WHERE kind = 'supply' AND product_id NOT IN (SELECT id FROM shop_products WHERE slug LIKE 'sup-%')")" "0"
+
 echo "결과: ${PASS}개 통과, ${FAIL}개 실패"
 # 실측을 남긴다(설정됐을 때만) — README 의 표가 실제와 같은지 CI 가 대조한다.
 # 표의 숫자는 조용히 썩는다: 단언을 더해도 아무도 그 줄을 고치지 않는다.

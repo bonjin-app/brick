@@ -64,7 +64,7 @@ export async function requestRestockAlert(
   if (params.optionId) {
     const { rows: opts } = await db.execute(sql`
       SELECT id, name, stock, is_active FROM shop_product_options
-      WHERE id = ${params.optionId}::uuid AND product_id = ${productId}::uuid LIMIT 1
+      WHERE id = ${params.optionId}::uuid AND product_id = ${productId}::uuid AND kind = 'choice' LIMIT 1
     `);
     const opt = opts[0];
     if (!opt) throw new ShopError(404, "옵션을 찾을 수 없습니다.");
@@ -76,8 +76,9 @@ export async function requestRestockAlert(
   } else {
     const { rows: anyOpt } = await db.execute(sql`
       SELECT count(*) AS n FROM shop_product_options
-      WHERE product_id = ${productId}::uuid AND is_active = true
+      WHERE product_id = ${productId}::uuid AND is_active = true AND kind = 'choice'
     `);
+    // 추가옵션(쇼핑백)만 있는 상품은 상품 단위로 받는다 — 추가옵션은 재입고 알림 대상이 아니다
     // 옵션이 있는 상품은 옵션을 골라야 한다 — "M 사이즈만 품절"인 경우가
     // 대부분이고, 상품 단위로 받으면 L 이 들어왔을 때 잘못된 알림이 간다
     if (Number(anyOpt[0]?.n ?? 0) > 0) {

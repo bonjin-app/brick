@@ -81,8 +81,9 @@ const SELLABLE = sql`(
   AND coalesce(nullif(p.image_url, ''), nullif(p.thumb_url, '')) IS NOT NULL
   AND (p.stock IS NULL OR p.stock > 0)
   AND (
-    NOT EXISTS (SELECT 1 FROM shop_product_options o WHERE o.product_id = p.id AND o.is_active)
-    OR EXISTS (SELECT 1 FROM shop_product_options o WHERE o.product_id = p.id AND o.is_active AND (o.stock IS NULL OR o.stock > 0))
+    -- 선택옵션만 본다 — 쇼핑백(추가옵션)이 남았다고 사이즈가 모두 품절인 상품을 올리지 않는다
+    NOT EXISTS (SELECT 1 FROM shop_product_options o WHERE o.product_id = p.id AND o.is_active AND o.kind = 'choice')
+    OR EXISTS (SELECT 1 FROM shop_product_options o WHERE o.product_id = p.id AND o.is_active AND o.kind = 'choice' AND (o.stock IS NULL OR o.stock > 0))
   )
 )`;
 

@@ -411,10 +411,13 @@ export function registerStorefrontBlocks(
         relatedHtml = "";
       }
 
-      const { rows: options } = await db.execute(sql`
-        SELECT id, name, extra_price, stock FROM shop_product_options
+      const { rows: allOptions } = await db.execute(sql`
+        SELECT id, name, extra_price, stock, kind FROM shop_product_options
         WHERE product_id = ${String(p.id)}::uuid AND is_active = true ORDER BY sort_order, name
       `);
+      // 선택옵션(색상 · 사이즈)은 고르는 칸, 추가옵션(쇼핑백)은 수량 칸 — 섞으면 쇼핑백이 사이즈처럼 상품을 바꾼다
+      const options = allOptions.filter((o) => o.kind !== "supply");
+      const supplyOptions = allOptions.filter((o) => o.kind === "supply");
       const s = await settings();
       const soldout = p.status === "soldout" || (p.stock !== null && Number(p.stock) <= 0);
       // 경로는 부가 정보다 — 분류를 못 읽어도 상품은 떠야 한다
@@ -446,6 +449,24 @@ export function registerStorefrontBlocks(
       }).join("")}
     </select>
   </label>`
+        : "";
+
+      /*
+       * 추가옵션 (영카트 io_type 1) — 고르지 않아도 된다(0개). 값은 상품가에 더하지 않고 그 금액만이다.
+       * 담기는 상품을 먼저 담고 0 보다 큰 줄을 잇달아 담는다(buyScript) — 서버가 상품 없는 추가옵션을 막는다.
+       */
+      const supplyFieldset = supplyOptions.length
+        ? `<fieldset class="brick-supply">
+    <legend>${escapeHtml(t("detail.supply"))}</legend>
+    ${supplyOptions.map((o, i) => {
+      const oSoldout = o.stock !== null && Number(o.stock) <= 0;
+      const max = o.stock === null ? 999 : Math.max(0, Math.min(999, Number(o.stock)));
+      return `<div class="brick-supply-row">
+      <label for="brick-sup-${i}">${escapeHtml(o.name)} <span class="brick-supply-price">${won(Number(o.extra_price) || 0)}</span>${oSoldout ? escapeHtml(t("detail.optionSoldout")) : ""}</label>
+      <input id="brick-sup-${i}" type="number" inputmode="numeric" min="0" max="${max}" value="0" data-supply="${escapeHtml(o.id)}" data-price="${Number(o.extra_price) || 0}"${oSoldout ? " disabled" : ""} />
+    </div>`;
+    }).join("")}
+  </fieldset>`
         : "";
 
       /*
@@ -534,6 +555,7 @@ ${breadcrumbHtml(shopBase, trail, String(p.name ?? ""))}
     </div>` : `
     <form class="brick-buy-form" data-product="${escapeHtml(p.id)}" data-price="${Number(p.price) || 0}">
       ${optionSelect}
+      ${supplyFieldset}
       ${/*
          수량 −/+ — 폰에서 숫자 칸 하나로는 키보드를 띄워야 두 개를 산다. 상한은 재고(없으면 999).
          칸은 그대로 둔다(직접 쳐도 된다). 단추가 칸의 값을 바꾸면 구매 스크립트가 그 값을 읽는다.
@@ -1265,6 +1287,13 @@ p.brick-restock-msg.is-error{color:var(--color-danger,#c9342f)}
 .brick-detail-meta dd{margin:0;padding:9px 0;border-bottom:1px solid var(--color-line, #e4e4ea)}
 @media(max-width:480px){.brick-detail-meta{grid-template-columns:84px 1fr;font-size:14.5px}}
 .brick-field{display:block;margin-bottom:12px;font-size:14px}
+/* 추가옵션 — 이름 · 값 줄마다 수량 칸 (고르지 않아도 된다) */
+.brick-supply{border:1px solid var(--color-line, #e4e4ea);border-radius:var(--radius, 10px);padding:10px 14px;margin:0 0 12px;font-size:14px}
+.brick-supply legend{padding:0 4px;font-weight:600}
+.brick-supply-row{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px}
+.brick-supply-row + .brick-supply-row{border-top:1px solid var(--color-line, #e4e4ea)}
+.brick-supply-price{color:var(--color-muted, #6c6c7a);margin-left:4px}
+.brick-supply-row input{width:72px;min-height:36px;text-align:right}
 .brick-field select,.brick-field input{display:block;width:100%;max-width:280px;padding:9px;margin-top:4px;border:1px solid var(--color-line, #e4e4ea);border-radius:var(--radius, 6px);box-sizing:border-box}
 /* 정기배송 — 한 번의 구매와 섞이지 않게 선 아래에 따로 선다 */
 .brick-sub-cta{display:flex;flex-direction:column;gap:2px;margin-top:12px;padding:13px 16px;border:1px solid var(--color-line, #e4e4ea);border-radius:var(--radius, 8px);text-decoration:none;text-align:center}
@@ -1634,6 +1663,26 @@ const buyScript = (cartPath: string) => `
       guestToken: localStorage.getItem('brick_shop_guest')
     };
   }
+  /*
+   * 추가옵션 — 상품을 담은 **뒤에** 0 보다 큰 줄을 하나씩 담는다(서버가 상품 없는 추가옵션을 막는다).
+   * 담은 뒤 칸을 0 으로 되돌린다 — 한 번 더 누르면 쇼핑백이 두 번 담긴다.
+   */
+  function addSupplies(i){
+    var rows = Array.prototype.filter.call(form.querySelectorAll('[data-supply]'), function(el){ return !el.disabled && Number(el.value) > 0; });
+    if (i >= rows.length) return Promise.resolve({ ok: true, d: {} });
+    var el = rows[i];
+    return fetch('/api/plugins/brick-shop/cart', {
+      method: 'POST', headers: {'content-type':'application/json'},
+      body: JSON.stringify({ productId: form.dataset.product, optionId: el.dataset.supply,
+        quantity: Math.min(999, Math.floor(Number(el.value))), guestToken: localStorage.getItem('brick_shop_guest') })
+    }).then(function(r){ return r.json().then(function(d){ return {ok:r.ok, d:d}; }); })
+      .then(function(res){
+        if (!res.ok) return res;
+        el.value = 0;
+        el.dispatchEvent(new Event('input'));
+        return addSupplies(i);
+      });
+  }
   form.querySelectorAll('button[data-act]').forEach(function(btn){
     btn.addEventListener('click', function(){
       say(${JSON.stringify(t("buy.processing"))});
@@ -1641,8 +1690,12 @@ const buyScript = (cartPath: string) => `
         method: 'POST', headers: {'content-type':'application/json'}, body: JSON.stringify(payload())
       }).then(function(r){ return r.json().then(function(d){ return {ok:r.ok, d:d}; }); })
         .then(function(res){
-          if (!res.ok) { say(res.d.message || ${JSON.stringify(t("buy.addFail"))}); return; }
+          if (!res.ok) return res;
           if (res.d.guestToken) localStorage.setItem('brick_shop_guest', res.d.guestToken);
+          return addSupplies(0);
+        })
+        .then(function(res){
+          if (!res.ok) { say(res.d.message || ${JSON.stringify(t("buy.addFail"))}); return; }
           if (btn.dataset.act === 'buy') { location.href = ${JSON.stringify(cartPath)}; return; }
           say(${JSON.stringify(t("buy.added"))});
           // 머리의 개수 배지를 다시 세게 한다(테마가 듣는다)
@@ -1729,11 +1782,12 @@ const cartScript = (shopBase: string) => `
     }
     var rows = d.items.map(function(it){
       var max = it.stock == null ? 999 : Math.max(1, Math.min(999, Number(it.stock)));
-      if (Number(it.maxQty) > 0) max = Math.min(max, Number(it.maxQty));
+      // 구매수량 제한은 상품(본 항목)에 — 추가옵션 줄은 제 재고만 본다
+      if (!it.supply && Number(it.maxQty) > 0) max = Math.min(max, Number(it.maxQty));
       var q = Number(it.quantity);
       return '<tr data-item="' + esc(it.id) + '">' +
         '<td class="brick-cart-cell-prod" data-label="' + COL_PRODUCT + '"><a class="brick-cart-prod" href="' + ${JSON.stringify(shopBase)} + '/' + encodeURIComponent(it.slug || '') + '">' + thumb(it.imageUrl) +
-          '<span>' + esc(it.productName) + (it.optionName ? ' <small>' + esc(it.optionName) + '</small>' : '') + '</span></a>' +
+          '<span>' + esc(it.productName) + (it.optionName ? ' <small>' + (it.supply ? ${JSON.stringify(t("cart.supply"))} + ' · ' : '') + esc(it.optionName) + '</small>' : '') + '</span></a>' +
           (it.issue ? '<p class="brick-cart-issue" role="alert">' + esc(it.issue) + '</p>' : '') +
           (it.couponExcluded ? '<p class="brick-cart-nocoupon">' + ${JSON.stringify(t("cart.noCoupon"))} + '</p>' : '') + '</td>' +
         '<td data-label="' + COL_UNIT + '">' + fmt(it.unitPrice) + '</td>' +

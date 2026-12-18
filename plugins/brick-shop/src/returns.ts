@@ -8,6 +8,7 @@ import { restoreOrderPoints, type PointsPort } from "./orders.js";
 import { t, label, withJosa } from "./i18n.js";
 import { parseRefundAccount } from "./order-mail.js";
 import { itemDiscountShare } from "./refunds.js";
+import { restoreItemStock } from "./stock.js";
 
 /**
  * 주문 취소 · 반품 · 교환.
@@ -362,6 +363,8 @@ export async function requestReturn(
         WHERE o.id = ${String(line.exchangeOptionId)}::uuid
           AND i.id = ${item.orderItemId}::uuid
           AND o.is_active = true
+          -- 같은 종류로만 — 셔츠를 쇼핑백으로 바꾸면 값이 다르다(추가옵션은 그 금액만이다)
+          AND (o.kind = 'supply') = i.is_supply
         LIMIT 1
       `);
       if (!rows[0]) {
@@ -556,7 +559,7 @@ export async function updateReturnStatus(
     const { rows: items } = await tx.execute(sql`
       SELECT ri.order_item_id, ri.quantity, ri.refund_amount,
              ri.exchange_option_id, ri.exchange_option_name,
-             oi.product_id, oi.option_id
+             oi.product_id, oi.option_id, oi.is_supply
       FROM shop_return_items ri
       JOIN shop_order_items oi ON oi.id = ri.order_item_id
       WHERE ri.return_id = ${params.returnId}::uuid
@@ -602,20 +605,8 @@ export async function updateReturnStatus(
           refunded_amount = refunded_amount + ${Number(item.refund_amount)}
         WHERE id = ${String(item.order_item_id)}::uuid
       `);
-      if (item.product_id) {
-        await tx.execute(sql`
-          UPDATE shop_products SET
-            stock = CASE WHEN stock IS NULL THEN NULL ELSE stock + ${qty} END,
-            sold_count = greatest(0, sold_count - ${qty})
-          WHERE id = ${String(item.product_id)}::uuid
-        `);
-      }
-      if (item.option_id) {
-        await tx.execute(sql`
-          UPDATE shop_product_options SET stock = stock + ${qty}
-          WHERE id = ${String(item.option_id)}::uuid AND stock IS NOT NULL
-        `);
-      }
+      // 깎은 곳으로 되돌린다 (옵션 재고 또는 상품 재고, 추가옵션은 제 재고만) — stock.ts
+      await restoreItemStock(tx, item, qty);
       stockRestored += qty;
     }
 

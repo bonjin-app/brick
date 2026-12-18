@@ -129,6 +129,8 @@ export interface YcOption {
   name: string;
   extraPrice: number;
   stock: number | null;
+  /** io_type 1 = 추가옵션(쇼핑백 · 선물 포장) — 상품가에 더하지 않는다. 0 = 선택옵션 */
+  kind: "choice" | "supply";
 }
 
 export function parseItemOption(row: {
@@ -136,6 +138,7 @@ export function parseItemOption(row: {
   io_price?: string | null;
   io_stock_qty?: string | null;
   io_use?: string | null;
+  io_type?: string | null;
 }): YcOption | null {
   const name = String(row.io_id ?? "").trim();
   if (!name) return null;
@@ -146,7 +149,9 @@ export function parseItemOption(row: {
     stockRaw === null || stockRaw === undefined || String(stockRaw).trim() === ""
       ? null
       : Math.max(0, Math.floor(Number(stockRaw)) || 0);
-  return { name: name.slice(0, 200), extraPrice, stock };
+  const kind = String(row.io_type ?? "0").trim() === "1" ? "supply" : "choice";
+  // 추가옵션의 값은 그 자체가 가격이다 — 음수는 0 으로(Brick 은 음수 추가옵션을 받지 않는다)
+  return { name: name.slice(0, 200), extraPrice: kind === "supply" ? Math.max(0, extraPrice) : extraPrice, stock, kind };
 }
 
 /**

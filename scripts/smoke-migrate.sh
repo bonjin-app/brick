@@ -480,15 +480,15 @@ echo "── 리허설이 쇼핑몰을 보고한다"
 contains "분류 5개" "$AN" '"categories":5'
 contains "상품 4개" "$AN" '"products":4'
 contains "판매중 2 · 품절 1 · 숨김 1" "$AN" '"productStatus":{"selling":2,"soldout":1,"hidden":1}'
-contains "사용 중인 옵션 3개 (io_use=0 제외)" "$AN" '"options":3'
+contains "사용 중인 옵션 4개 (io_use=0 제외, 추가옵션 포함)" "$AN" '"options":4'
 contains "주문 5건" "$AN" '"orders":5'
-contains "주문 항목 5개 (장바구니 1건 제외)" "$AN" '"orderItems":5'
+contains "주문 항목 6개 (장바구니 1건 제외)" "$AN" '"orderItems":6'
 contains "완료 → delivered" "$AN" '{"from":"완료","to":"delivered","count":1}'
 contains "입금 → paid" "$AN" '{"from":"입금","to":"paid","count":1}'
 contains "취소 → cancelled" "$AN" '{"from":"취소","to":"cancelled","count":1}'
 contains "알 수 없는 상태는 pending" "$AN" '{"from":"이상한상태","to":"pending","count":1}'
 contains "알 수 없는 상태 경고" "$AN" "알 수 없는 주문 상태"
-contains "매출은 취소·반품 제외 (22000+44000+85000+22000)" "$AN" '"revenue":173000'
+contains "매출은 취소·반품 제외 (22000+44000+85000+23000 — 넷째는 쇼핑백 1,000 을 더한 주문)" "$AN" '"revenue":174000'
 contains "이미지 파일 안내" "$AN" "data/item/"
 # 상품 후기 · 문의 — 예전에는 "구매 검증을 다시 할 수 없다" 며 버려서 이전한 날 후기가 0건이 됐다
 contains "상품 후기 7건을 센다" "$AN" '"reviews":7'
@@ -549,7 +549,11 @@ OPTS="$(psql_q "SELECT name, extra_price, stock FROM shop_product_options ORDER 
 contains "조합 옵션 그대로" "$OPTS" "흰색,M|0|15"
 contains "추가금 있는 옵션" "$OPTS" "검정,L|1000|5"
 OPT_N="$(psql_q "SELECT count(*) FROM shop_product_options")"
-check "io_use=0 은 제외 (3개)" "$OPT_N" "3"
+check "io_use=0 은 제외 (4개)" "$OPT_N" "4"
+echo "── 추가옵션 (io_type 1) 은 추가옵션으로 — 선택옵션으로 옮기면 쇼핑백이 상품가 + 1,000원짜리 변형이 된다"
+check "  쇼핑백은 추가옵션, 값 그대로" "$(psql_q "SELECT kind || '|' || extra_price || '|' || stock AS x FROM shop_product_options WHERE name = '쇼핑백'")" "supply|1000|100"
+check "  선택옵션은 그대로 choice" "$(psql_q "SELECT string_agg(DISTINCT kind, ',') AS x FROM shop_product_options WHERE name <> '쇼핑백'")" "choice"
+contains "  추가옵션 경고" "$RUN" "추가옵션 1개를 옮겼습니다"
 
 echo "── 주문"
 ORDERS="$(psql_q "SELECT order_no, status, payment_status, subtotal, discount, shipping_fee, total FROM shop_orders ORDER BY order_no")"
@@ -604,7 +608,9 @@ check "배송 메모" "$MEMO" "부재시 경비실"
 
 echo "── 주문 항목"
 ITEMS="$(psql_q "SELECT count(*) FROM shop_order_items")"
-check "주문 항목 5개 (장바구니 제외)" "$ITEMS" "5"
+check "주문 항목 6개 (장바구니 제외)" "$ITEMS" "6"
+check "추가옵션 항목은 io_price 만이 단가 (19000+1000 이 아니다) · 추가옵션 표시" "$(psql_q "SELECT unit_price || '|' || line_total || '|' || is_supply AS x FROM shop_order_items WHERE option_name = '쇼핑백'")" "1000|1000|true"
+check "선택옵션 항목은 추가옵션이 아님" "$(psql_q "SELECT count(*) FROM shop_order_items WHERE is_supply AND option_name <> '쇼핑백'")" "0"
 ITEM="$(psql_q "SELECT product_name, option_name, unit_price, quantity, line_total FROM shop_order_items oi JOIN shop_orders o ON o.id=oi.order_id WHERE o.order_no='20210601-0000001'")"
 check "항목 내용" "$ITEM" "기본 티셔츠|흰색,M|19000|1|19000"
 OPT_PRICE="$(psql_q "SELECT unit_price FROM shop_order_items oi JOIN shop_orders o ON o.id=oi.order_id WHERE o.order_no='20210604-0000004'")"
@@ -616,7 +622,7 @@ check "주문되지 않은 장바구니는 옮기지 않음" "$CART_ONLY" "0"
 
 echo "── 판매수량은 취소·반품을 제외하고 다시 센다"
 SOLD="$(psql_q "SELECT sold_count FROM shop_products WHERE name = '기본 티셔츠'")"
-check "티셔츠 판매 2개 (완료1 + 이상한상태1, 취소 제외)" "$SOLD" "2"
+check "티셔츠 판매 2개 (완료1 + 이상한상태1, 취소 · 쇼핑백 제외)" "$SOLD" "2"
 SOLD_JEANS="$(psql_q "SELECT sold_count FROM shop_products WHERE name = '청바지'")"
 check "청바지 판매 1개" "$SOLD_JEANS" "1"
 
@@ -720,7 +726,7 @@ check "상품 중복 없음" "$DUP_PRODUCTS" "1"
 DUP_ORDERS="$(psql_q "SELECT count(*) FROM shop_orders WHERE order_no = '20210601-0000001'")"
 check "주문 중복 없음" "$DUP_ORDERS" "1"
 DUP_ITEMS="$(psql_q "SELECT count(*) FROM shop_order_items")"
-check "주문 항목 중복 없음" "$DUP_ITEMS" "5"
+check "주문 항목 중복 없음" "$DUP_ITEMS" "6"
 contains "FAQ 도 건너뜀 (이미 옮긴 분류의 질문은 다시 넣지 않는다)" "$RUN2" '"faqs":{"categories":0,"created":0}'
 contains "1:1 문의도 건너뜀" "$RUN2" '"tickets":{"created":0,"replies":0}'
 contains "상품 후기 · 문의도 건너뜀 (비회원 글도 원래 번호로 알아본다)" "$RUN2" '"itemReviews":{"created":0,"verified":0},"itemInquiries":{"created":0}'

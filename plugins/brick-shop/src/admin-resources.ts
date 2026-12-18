@@ -58,6 +58,9 @@ export const PRODUCT_RESOURCE: AdminResource = {
       help: "상세 화면에서 갤러리로 보여집니다. 대표 이미지를 비우면 첫 장이 대표가 됩니다." },
     { name: "options_text", label: "옵션", type: "textarea",
       help: "한 줄에 하나: 이름|추가금|재고 (예: 색상: 빨강|1000|10). 추가금·재고는 생략 가능하고, 재고를 비우면 무한입니다. 이름을 그대로 두면 장바구니에 담긴 옵션이 유지됩니다." },
+    // 영카트 추가옵션(io_type 1) — 상품가에 더하지 않고 그 금액만 받는다
+    { name: "supply_options_text", label: "추가옵션", type: "textarea",
+      help: "쇼핑백 · 선물 포장처럼 상품과 함께 덧붙여 사는 것. 한 줄에 하나: 이름|가격|재고 (예: 쇼핑백|1000). 가격은 상품가에 더하지 않고 그 금액만 받고, 상품을 함께 살 때만 고를 수 있습니다." },
     // slug 로 지정한다 — uuid 는 운영자가 쓸 수 없고, 상품명은 중복될 수 있다
     { name: "related_text", label: "관련 상품", type: "textarea",
       help: "상품 주소(slug)를 한 줄에 하나씩. 비우면 함께 구매한 상품이 자동으로 표시됩니다." },

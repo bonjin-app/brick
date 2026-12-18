@@ -225,8 +225,9 @@ export async function salesByProduct(
       (array_agg(oi.product_name ORDER BY o.paid_at DESC))[1] AS product_name,
       p.slug,
       c.name AS category_name,
-      sum(oi.quantity - oi.cancelled_qty)                    AS qty,
-      sum(oi.cancelled_qty)                                  AS cancelled_qty,
+      -- 수량은 상품만 센다 — 추가옵션(쇼핑백)은 금액에는 들고 개수에는 들지 않는다(sold_count 와 같이)
+      sum(CASE WHEN oi.is_supply THEN 0 ELSE oi.quantity - oi.cancelled_qty END) AS qty,
+      sum(CASE WHEN oi.is_supply THEN 0 ELSE oi.cancelled_qty END)               AS cancelled_qty,
       count(DISTINCT o.id)                                   AS orders,
       sum(oi.line_total)                                     AS gross,
       -- 통째로 취소·환불된 주문: 수량은 상태 전이가 cancelled_qty 로 이미 뺐지만 항목 환불액은 채우지 않는다 — 금액은 여기서 뺀다
@@ -298,7 +299,7 @@ export async function salesByCategory(
     SELECT
       ${rollup ? sql`coalesce(t.root_id::text, 'none')` : sql`coalesce(c.id::text, 'none')`} AS category_id,
       ${rollup ? sql`coalesce(t.root_name, '(분류 없음)')` : sql`coalesce(c.name, '(분류 없음)')`} AS category_name,
-      sum(oi.quantity - oi.cancelled_qty) AS qty,
+      sum(CASE WHEN oi.is_supply THEN 0 ELSE oi.quantity - oi.cancelled_qty END) AS qty,
       count(DISTINCT o.id)                AS orders,
       sum(oi.line_total)                  AS gross,
       sum(CASE WHEN ${fullyReversedSql} THEN oi.line_total ELSE oi.refunded_amount END) AS refunded,

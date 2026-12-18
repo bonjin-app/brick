@@ -15,6 +15,12 @@ export interface PricedLine {
   optionId: string | null;
   productName: string;
   optionName: string | null;
+  /**
+   * 추가옵션 항목 (영카트 io_type 1 — 쇼핑백 · 선물 포장). 단가는 그 옵션의 금액만이고,
+   * 같은 상품의 본 항목(추가옵션이 아닌 줄)과 함께일 때만 살 수 있다. 구매수량 제한 · 수량별 배송비 ·
+   * 상품별 적립은 본 항목만 센다.
+   */
+  supply: boolean;
   slug: string;
   imageUrl: string | null;
   unitPrice: number;
@@ -44,6 +50,11 @@ export interface PricedLine {
   couponExcluded: boolean;
   /** 현재 남은 재고 (null이면 무한) */
   stock: number | null;
+  /**
+   * 그 재고가 어디의 것인가 — 주문이 **같은 곳에서** 깎는다(orders.ts). 옵션 재고를 비운 옵션은 상품 재고로 판다.
+   * 예전에는 견적이 상품 재고로 보고 주문은 옵션에서 깎으려다 "재고 부족" 으로 그 옵션을 아예 팔지 못했다.
+   */
+  stockFrom: "option" | "product" | null;
   /** 지금 이 수량으로 주문 가능한가 */
   available: boolean;
   /** 주문할 수 없는 이유 (available=false일 때) */
@@ -187,7 +198,8 @@ export async function quote(
              p.shipping_fee, p.shipping_free_over, p.shipping_per_qty, p.buy_min_qty, p.buy_max_qty,
              p.point_mode, p.point_value, p.adult_only, coalesce(p.thumb_url, p.image_url) AS image_url,
              ${couponExcludedSql} AS coupon_excluded,
-             o.id AS option_id, o.name AS option_name, o.extra_price, o.stock AS option_stock, o.is_active
+             o.id AS option_id, o.name AS option_name, o.extra_price, o.stock AS option_stock, o.is_active,
+             o.kind AS option_kind
       FROM shop_products p
       LEFT JOIN shop_product_options o
         ON o.id = ${optionId}::uuid AND o.product_id = p.id
@@ -200,15 +212,21 @@ export async function quote(
       continue; // 삭제된 상품은 장바구니에서 조용히 제외
     }
 
-    // 옵션 재고가 지정되어 있으면 그것이, 없으면 상품 재고가 기준이다
+    const supply = Boolean(row.option_id) && row.option_kind === "supply";
+    // 옵션 재고가 지정되어 있으면 그것이, 없으면 상품 재고가 기준이다.
+    // 추가옵션은 제 재고만 — 비우면 무한이다(쇼핑백이 상품 재고를 깎으면 안 된다)
     const stock =
       row.option_id && row.option_stock !== null
         ? Number(row.option_stock)
-        : row.stock === null
+        : supply || row.stock === null
           ? null
           : Number(row.stock);
 
-    const unitPrice = Number(row.price) + Number(row.extra_price ?? 0);
+    const stockFrom: PricedLine["stockFrom"] =
+      row.option_id && row.option_stock !== null ? "option" : stock === null ? null : "product";
+
+    // 추가옵션은 그 금액만 — 상품가에 더하면 쇼핑백 하나가 상품 한 개 값이 된다
+    const unitPrice = supply ? Number(row.extra_price ?? 0) : Number(row.price) + Number(row.extra_price ?? 0);
     let issue: string | undefined;
 
     if (row.status !== "selling") issue = "판매중이 아닙니다";
@@ -240,6 +258,7 @@ export async function quote(
       optionId: row.option_id ? String(row.option_id) : null,
       productName: String(row.name),
       optionName: row.option_name ? String(row.option_name) : null,
+      supply,
       slug: String(row.slug),
       // 확인되지 않은 손님의 장바구니에는 성인 상품 사진을 싣지 않는다 — 목록과 같은 규칙
       imageUrl: row.image_url && !adultBlocked ? String(row.image_url) : null,
@@ -247,7 +266,8 @@ export async function quote(
       quantity: qty,
       lineTotal: unitPrice * qty,
       ...productShipping(row),
-      pointMode: pointMode(row.point_mode),
+      // 상품별 적립(1개마다 N점)은 상품에 — 쇼핑백 한 장마다 쌓이지 않게 추가옵션은 쇼핑몰 적립률을 따른다
+      pointMode: supply ? "default" : pointMode(row.point_mode),
       pointValue: Math.max(0, Number(row.point_value ?? 0) || 0),
       minQty: Math.max(0, Number(row.buy_min_qty ?? 0) || 0),
       maxQty: Math.max(0, Number(row.buy_max_qty ?? 0) || 0),
@@ -255,6 +275,7 @@ export async function quote(
       couponExcluded: row.coupon_excluded === true,
       adultOnly,
       stock,
+      stockFrom,
       available: !issue,
       ...(issue ? { issue } : {}),
     });
@@ -265,10 +286,11 @@ export async function quote(
    * 항목마다 보면 500ml 1 + 2L 1 처럼 옵션을 나눠 담아 "2개부터" 를 피하거나 "3개까지" 를 넘긴다.
    * 장바구니에서는 그 상품의 항목을 모두 살 수 없음으로 두고 까닭을 적는다(손님이 수량을 고친다).
    */
+  // 추가옵션 수량은 세지 않는다(영카트도 선택옵션만 센다) — "2개부터" 를 쇼핑백 두 장으로 채우면 안 된다
   const qtyByProduct = new Map<string, number>();
-  for (const l of lines) if (l.available) qtyByProduct.set(l.productId, (qtyByProduct.get(l.productId) ?? 0) + l.quantity);
+  for (const l of lines) if (l.available && !l.supply) qtyByProduct.set(l.productId, (qtyByProduct.get(l.productId) ?? 0) + l.quantity);
   for (const l of lines) {
-    if (!l.available) continue;
+    if (!l.available || l.supply) continue;
     const sum = qtyByProduct.get(l.productId) ?? 0;
     const qtyIssue = l.minQty > 0 && sum < l.minQty ? t("issue.minQty", { n: l.minQty })
       : l.maxQty > 0 && sum > l.maxQty ? t("issue.maxQty", { n: l.maxQty })
@@ -277,6 +299,20 @@ export async function quote(
     if (strict) throw new ShopError(400, `"${l.productName}" ${qtyIssue}.`);
     l.available = false;
     l.issue = qtyIssue;
+  }
+
+  /*
+   * 추가옵션만 사는 것은 막는다 — 같은 상품의 본 항목을 살 수 있을 때만(영카트 cartupdate 도 선택옵션 없이는 막는다).
+   * 본 항목을 지우거나 그것이 품절이면 쇼핑백만 남는다. 장바구니에서는 까닭을 적고 주문에서는 막는다.
+   * 구매수량 판정 **뒤에** 본다 — 수량이 모자라 본 항목을 못 사면 추가옵션도 못 산다.
+   */
+  const mainProducts = new Set(lines.filter((l) => l.available && !l.supply).map((l) => l.productId));
+  for (const l of lines) {
+    if (!l.available || !l.supply || mainProducts.has(l.productId)) continue;
+    const supplyIssue = t("issue.supplyAlone");
+    if (strict) throw new ShopError(400, `"${l.productName} · ${l.optionName}" ${supplyIssue}.`);
+    l.available = false;
+    l.issue = supplyIssue;
   }
 
   // 합계는 주문 가능한 항목만 (품절 상품이 금액에 섞이면 안 된다)

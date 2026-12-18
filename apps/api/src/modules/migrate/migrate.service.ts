@@ -2258,6 +2258,10 @@ export class MigrateService {
     // 조합형 옵션(색상+사이즈)은 Brick 의 단층 모델로 표현할 수 없으므로
     // 조합을 하나의 이름으로 펼친다. 영카트도 화면에서 한 줄로 보여주므로
     // 사용자가 보는 것은 같다.
+    //
+    // 추가옵션(io_type 1 — 쇼핑백 · 선물 포장)은 추가옵션으로 — 예전에는 선택옵션으로 옮겨
+    // 쇼핑백이 "상품가 + 1,000원" 짜리 상품 변형이 되었고, 쇼핑백을 고르면 상품 없이 쇼핑백 값에 상품을 팔았다.
+    let supplyOptions = 0;
     if (tables.has(`${prefix}${YC_TABLES.itemOption}`)) {
       const perItem = new Map<string, number>();
       for (const row of readRows(dump, `${prefix}${YC_TABLES.itemOption}`, tables)) {
@@ -2271,16 +2275,21 @@ export class MigrateService {
         try {
           await this.db.execute(sql`
             INSERT INTO shop_product_options
-              (id, product_id, name, extra_price, stock, sort_order, is_active)
+              (id, product_id, name, extra_price, stock, sort_order, is_active, kind)
             VALUES (${uuidv7()}, ${productId}::uuid, ${opt.name}, ${opt.extraPrice},
-                    ${opt.stock}, ${order}, true)
+                    ${opt.stock}, ${order}, true, ${opt.kind})
           `);
           result.shop.options += 1;
+          if (opt.kind === "supply") supplyOptions += 1;
         } catch (err) {
           // 같은 이름의 옵션이 두 번 있으면 건너뛴다 (영카트에서 가능하다)
           this.log.warn(`옵션 이전 실패 (${opt.name}): ${String(err)}`);
         }
       }
+    }
+
+    if (supplyOptions) {
+      warnings.push(`추가옵션 ${supplyOptions}개를 옮겼습니다 — 상품가에 더하지 않고 그 금액만 받고, 상품과 함께일 때만 고를 수 있습니다.`);
     }
 
     // ── 4. 주문 ──
@@ -2368,15 +2377,20 @@ export class MigrateService {
         if (filled.has(orderId)) continue;
 
         const qty = Math.max(1, Math.floor(Number(row.ct_qty ?? 1)) || 1);
-        const unitPrice = Math.max(0, Math.floor(Number(row.ct_price ?? 0)) || 0);
+        // 추가옵션 줄(io_type 1)은 io_price 만이 단가다 — 영카트도 SUM(IF(io_type = 1, io_price * ct_qty, …)) 로 센다.
+        // ct_price(상품가)를 더하면 쇼핑백 한 장이 상품 한 개 값으로 매출 · 환불에 잡힌다.
+        const isSupply = String(row.io_type ?? "0").trim() === "1";
+        const unitPrice = isSupply ? 0 : Math.max(0, Math.floor(Number(row.ct_price ?? 0)) || 0);
         // 옵션 추가금은 별도 컬럼(io_price)에 있다. 단가에 더해 두면
         // 나중에 "이 항목이 얼마였는가"가 맞는다.
-        const optPrice = Math.floor(Number(row.io_price ?? 0)) || 0;
+        const optPrice = isSupply
+          ? Math.max(0, Math.floor(Number(row.io_price ?? 0)) || 0)
+          : Math.floor(Number(row.io_price ?? 0)) || 0;
 
         await this.db.execute(sql`
           INSERT INTO shop_order_items
             (id, order_id, product_id, option_id, product_name, option_name,
-             unit_price, quantity, line_total, tax_free)
+             unit_price, quantity, line_total, tax_free, is_supply)
           VALUES
             (${uuidv7()}, ${orderId}::uuid,
              ${itemMap.get(String(row.it_id ?? "")) ? sql`${itemMap.get(String(row.it_id))}::uuid` : sql`NULL`},
@@ -2386,7 +2400,7 @@ export class MigrateService {
              ${unitPrice + optPrice}, ${qty}, ${(unitPrice + optPrice) * qty},
              -- 과거 주문의 면세 여부도 스냅샷으로 남긴다. 부가세 신고 자료가
              -- 이전한 주문까지 포함하므로, 없으면 과세로 잡혀 세금이 늘어난다.
-             ${String(row.io_notax ?? row.it_notax ?? "0") === "1"})
+             ${String(row.io_notax ?? row.it_notax ?? "0") === "1"}, ${isSupply})
         `);
         result.shop.orderItems += 1;
       }
@@ -2400,7 +2414,8 @@ export class MigrateService {
         SELECT oi.product_id, sum(oi.quantity) AS n
         FROM shop_order_items oi
         JOIN shop_orders o ON o.id = oi.order_id
-        WHERE o.status NOT IN ('cancelled', 'refunded') AND oi.product_id IS NOT NULL
+        -- 추가옵션(쇼핑백)은 상품 판매수량이 아니다 — 주문할 때와 같은 규칙(orders.ts)
+        WHERE o.status NOT IN ('cancelled', 'refunded') AND oi.product_id IS NOT NULL AND NOT oi.is_supply
         GROUP BY oi.product_id
       ) AS agg
       WHERE p.id = agg.product_id

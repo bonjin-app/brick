@@ -27,8 +27,19 @@ export interface ParsedOption {
   stock: number | null;
 }
 
+/**
+ * 옵션 종류 (0038).
+ *   choice  선택옵션 — 색상 · 사이즈. 단가 = 상품가 + 추가금
+ *   supply  추가옵션 — 쇼핑백 · 선물 포장(영카트 io_type 1). 단가 = 그 금액만, 상품과 함께일 때만 산다
+ */
+export type OptionKind = "choice" | "supply";
+
+export function optionKind(v: unknown): OptionKind {
+  return v === "supply" ? "supply" : "choice";
+}
+
 /** 텍스트 → 옵션 목록. 형식이 틀리면 어느 줄인지 알려준다 */
-export function parseOptions(text: string): ParsedOption[] {
+export function parseOptions(text: string, kind: OptionKind = "choice"): ParsedOption[] {
   const lines = String(text ?? "")
     .split(/\r?\n/)
     .map((l) => l.trim())
@@ -53,6 +64,10 @@ export function parseOptions(text: string): ParsedOption[] {
     const extraPrice = extraRaw === "" ? 0 : Math.floor(Number(extraRaw));
     if (!Number.isFinite(extraPrice)) {
       throw new ShopError(400, t("err.optionExtraNaN", { n: index + 1, name }));
+    }
+    // 추가옵션의 값은 그 자체가 가격이다 — 음수면 상품을 사면서 돈을 돌려받는다
+    if (kind === "supply" && extraPrice < 0) {
+      throw new ShopError(400, t("err.supplyPriceNegative", { n: index + 1, name }));
     }
 
     // 재고: 비우면 무한(null)
@@ -88,10 +103,17 @@ export function formatOptions(
  * (ON DELETE SET NULL) 고객의 장바구니가 조용히 망가진다.
  * 이름으로 짝지어 **기존 것은 갱신**하고, 사라진 것만 지운다.
  */
-export async function syncOptions(db: Db, productId: string, parsed: ParsedOption[]): Promise<void> {
+export async function syncOptions(
+  db: Db,
+  productId: string,
+  parsed: ParsedOption[],
+  kind: OptionKind = "choice",
+): Promise<void> {
   await db.transaction(async (tx) => {
+    // 종류마다 따로 짝짓는다 — 선택옵션 칸을 저장하면서 추가옵션을 지우면 안 된다.
+    // 영카트처럼 같은 이름이 두 종류에 있어도 된다("포장" 선택옵션 · "포장" 추가옵션).
     const { rows: existing } = await tx.execute(sql`
-      SELECT id, name FROM shop_product_options WHERE product_id = ${productId}::uuid
+      SELECT id, name FROM shop_product_options WHERE product_id = ${productId}::uuid AND kind = ${kind}
     `);
     const byName = new Map(existing.map((r) => [String(r.name).toLowerCase(), String(r.id)]));
     const keep = new Set<string>();
@@ -111,8 +133,8 @@ export async function syncOptions(db: Db, productId: string, parsed: ParsedOptio
         const newId = uuidv7();
         keep.add(newId);
         await tx.execute(sql`
-          INSERT INTO shop_product_options (id, product_id, name, extra_price, stock, sort_order, is_active)
-          VALUES (${newId}, ${productId}::uuid, ${opt.name}, ${opt.extraPrice}, ${opt.stock}, ${index}, true)
+          INSERT INTO shop_product_options (id, product_id, name, extra_price, stock, sort_order, is_active, kind)
+          VALUES (${newId}, ${productId}::uuid, ${opt.name}, ${opt.extraPrice}, ${opt.stock}, ${index}, true, ${kind})
         `);
       }
     }

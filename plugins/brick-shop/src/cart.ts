@@ -45,6 +45,26 @@ export async function addToCart(
   if (rows[0].status !== "selling") throw new ShopError(400, "현재 구매할 수 없는 상품입니다.");
 
   const cartId = await findOrCreateCart(db, owner);
+  /*
+   * 추가옵션(쇼핑백)은 상품을 담은 뒤에만 — 영카트도 선택옵션 없이 추가옵션만 담지 못한다.
+   * 상품 화면은 상품을 먼저 담고 고른 추가옵션을 잇달아 담는다.
+   */
+  if (input.optionId) {
+    const { rows: opt } = await db.execute(sql`
+      SELECT kind FROM shop_product_options
+      WHERE id = ${input.optionId}::uuid AND product_id = ${input.productId}::uuid LIMIT 1
+    `);
+    if (opt[0]?.kind === "supply") {
+      const { rows: main } = await db.execute(sql`
+        SELECT 1 FROM shop_cart_items i
+        LEFT JOIN shop_product_options o ON o.id = i.option_id
+        WHERE i.cart_id = ${cartId}::uuid AND i.product_id = ${input.productId}::uuid
+          AND coalesce(o.kind, 'choice') = 'choice'
+        LIMIT 1
+      `);
+      if (!main[0]) throw new ShopError(400, "추가옵션은 상품을 먼저 담은 뒤 고를 수 있습니다.");
+    }
+  }
   // 같은 상품+옵션이면 수량을 합친다 (유니크 인덱스 + ON CONFLICT)
   await db.execute(sql`
     INSERT INTO shop_cart_items (id, cart_id, product_id, option_id, quantity)
@@ -90,10 +110,28 @@ export async function updateCartItem(
     : sql`c.guest_token = ${owner.guestToken ?? ""}`;
 
   if (qty < 1) {
-    await db.execute(sql`
+    const { rows: gone } = await db.execute(sql`
       DELETE FROM shop_cart_items i USING shop_carts c
       WHERE i.cart_id = c.id AND i.id = ${itemId}::uuid AND ${where}
+      RETURNING i.cart_id, i.product_id
     `);
+    /*
+     * 상품의 마지막 본 항목을 지우면 딸린 추가옵션도 지운다 — 남겨 두면 쇼핑백만 장바구니에 남아
+     * "상품과 함께 주문할 수 있습니다" 로 막힌다(영카트도 상품 단위로 지운다).
+     */
+    if (gone[0]) {
+      await db.execute(sql`
+        DELETE FROM shop_cart_items i
+        USING shop_product_options o
+        WHERE o.id = i.option_id AND o.kind = 'supply'
+          AND i.cart_id = ${String(gone[0].cart_id)}::uuid AND i.product_id = ${String(gone[0].product_id)}::uuid
+          AND NOT EXISTS (
+            SELECT 1 FROM shop_cart_items m
+            LEFT JOIN shop_product_options mo ON mo.id = m.option_id
+            WHERE m.cart_id = i.cart_id AND m.product_id = i.product_id AND coalesce(mo.kind, 'choice') = 'choice'
+          )
+      `);
+    }
     return;
   }
   if (qty > 999) throw new ShopError(400, "수량은 999개까지 가능합니다.");

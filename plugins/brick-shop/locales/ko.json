@@ -619,5 +619,9 @@
   "detail.maxQty": "최대 {n}개",
   "detail.coupon": "쿠폰",
   "detail.noCoupon": "쿠폰 적용 제외 상품",
-  "cart.noCoupon": "쿠폰 적용 제외 상품"
+  "cart.noCoupon": "쿠폰 적용 제외 상품",
+  "detail.supply": "추가옵션",
+  "cart.supply": "추가옵션",
+  "issue.supplyAlone": "추가옵션은 상품과 함께 주문할 수 있습니다",
+  "err.supplyPriceNegative": "{n}번째 추가옵션 \"{name}\": 가격은 0원 이상이어야 합니다."
 }
