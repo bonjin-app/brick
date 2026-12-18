@@ -285,7 +285,7 @@ export async function createOrder(
         orderer_name, orderer_phone, orderer_email,
         receiver_name, receiver_phone, postcode, address1, address2, delivery_memo,
         guest_token, idempotency_key,
-        grade_discount, grade_name, item_coupon_discount
+        grade_discount, grade_name, item_coupon_discount, cod_shipping_fee
       ) VALUES (
         ${orderId}, ${orderNo}, ${params.userId ?? null}::uuid, 'pending',
         ${q.subtotal}, ${q.discount}, ${q.shippingFee}, ${q.zoneFee}, ${q.zoneName},
@@ -295,7 +295,8 @@ export async function createOrder(
         ${orderer.receiverName || orderer.ordererName}, ${orderer.receiverPhone || orderer.ordererPhone},
         ${orderer.postcode}, ${orderer.address1}, ${orderer.address2 ?? null}, ${orderer.deliveryMemo ?? null},
         ${guestToken}, ${idemKey},
-        ${q.gradeDiscount}, ${q.gradeDiscount > 0 ? q.gradeName : null}, ${q.itemCouponDiscount}
+        ${q.gradeDiscount}, ${q.gradeDiscount > 0 ? q.gradeName : null}, ${q.itemCouponDiscount},
+        ${q.codShippingFee}
       )
     `);
 

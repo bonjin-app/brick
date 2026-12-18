@@ -100,7 +100,7 @@ const CATEGORY_PATH = sql`
 async function loadRows(db: Db, where: ReturnType<typeof sql>, since: Date | null): Promise<EpRow[]> {
   const { rows } = await db.execute(sql`
     SELECT p.id::text AS id, p.slug, p.name, p.price, coalesce(nullif(p.image_url, ''), p.thumb_url) AS image_url,
-           p.free_shipping, p.shipping_fee, p.shipping_free_over, p.shipping_per_qty, p.review_count, p.info_notice,
+           p.free_shipping, p.shipping_fee, p.shipping_free_over, p.shipping_per_qty, p.shipping_cod, p.review_count, p.info_notice,
            p.point_mode, p.point_value,
            (${CATEGORY_PATH}) AS cats,
            ${SELLABLE} AS sellable,

@@ -65,6 +65,7 @@ export function purchaseGuideHtml(s: ShopSettings, product: ProductShipping | nu
         t("guide.ownFee", { fee: won(product.shippingFee ?? 0) }),
         product.shippingPerQty > 0 ? t("guide.ownPerQty", { n: product.shippingPerQty }) : "",
         product.shippingFreeOver > 0 ? t("guide.ownFreeOver", { over: won(product.shippingFreeOver) }) : "",
+        product.shippingCod ? t("guide.ownCod") : "",
       ].filter(Boolean).join(" ")
     : null;
   const shipping = product?.freeShipping

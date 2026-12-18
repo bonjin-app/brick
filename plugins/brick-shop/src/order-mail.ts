@@ -171,7 +171,7 @@ export async function sendOrderMail(
   const key = (params.kind ?? params.status) as OrderMailKey;
 
   const { rows } = await db.execute(sql`
-    SELECT o.order_no, o.total, o.status, o.tracking_no, o.guest_token, o.payment_method,
+    SELECT o.order_no, o.total, o.cod_shipping_fee, o.status, o.tracking_no, o.guest_token, o.payment_method,
            o.orderer_name, o.user_id, o.orderer_phone, o.created_at, o.cancelled_reason,
            coalesce(nullif(o.orderer_email, ''), u.email) AS email
     FROM shop_orders o
@@ -227,7 +227,12 @@ export async function sendOrderMail(
         ? `${String(it.product_name)} (${String(it.option_name)})`
         : String(it.product_name);
       return `  · ${name} × ${Number(it.quantity)} — ${won(Number(it.line_total))}`;
-    }).join("\n"),
+    })
+      // 착불 배송비는 결제금액에 없다 — 상품 목록 끝에 적어 운영자가 고친 문구에서도 빠지지 않게 한다
+      .concat(Number(order.cod_shipping_fee) > 0
+        ? [`  · ${t("cart.codShipping")} — ${t("cart.codOnDelivery", { amount: won(Number(order.cod_shipping_fee)) })}`]
+        : [])
+      .join("\n"),
     결제금액: won(Number(order.total)),
     쇼핑몰명: port.siteName,
     주문조회: lookup,

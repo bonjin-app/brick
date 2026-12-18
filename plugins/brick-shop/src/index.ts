@@ -316,6 +316,7 @@ export default definePlugin(async (ctx) => {
       subtotal: q.subtotal,
       discount: q.discount,
       shippingFee: q.shippingFee,
+      codShippingFee: q.codShippingFee,
       freeShippingRemaining: q.freeShippingRemaining,
       total: q.total,
       couponCode: q.couponCode,
@@ -860,7 +861,7 @@ export default definePlugin(async (ctx) => {
     const { rows } = await db.execute(sql`
       SELECT p.id, p.slug, p.name, p.price, p.list_price, p.stock, p.status, p.image_url,
              p.summary, p.description, p.free_shipping, p.sort_order, p.sold_count,
-             p.shipping_fee, p.shipping_free_over, p.shipping_per_qty, p.buy_min_qty, p.buy_max_qty,
+             p.shipping_fee, p.shipping_free_over, p.shipping_per_qty, p.shipping_cod, p.buy_min_qty, p.buy_max_qty,
              p.point_mode, p.point_value, p.no_coupon,
              p.category_id, p.tax_free, p.adult_only, p.sub_interval, p.images, p.review_count, p.rating_sum,
              p.info_notice,
@@ -938,13 +939,13 @@ export default definePlugin(async (ctx) => {
         INSERT INTO shop_products
           (id, slug, name, price, list_price, stock, status, image_url, thumb_url, summary, description,
            free_shipping, sort_order, images, category_id, tax_free, adult_only, sub_interval, info_notice,
-           shipping_fee, shipping_free_over, shipping_per_qty, buy_min_qty, buy_max_qty, point_mode, point_value, no_coupon)
+           shipping_fee, shipping_free_over, shipping_per_qty, shipping_cod, buy_min_qty, buy_max_qty, point_mode, point_value, no_coupon)
         VALUES
           (${id}, ${p.slug}, ${p.name}, ${p.price}, ${p.listPrice}, ${p.stock}, ${p.status},
            ${mainImage}, ${await thumbFor(mainImage)}, ${p.summary}, ${p.description},
            ${p.freeShipping}, ${p.sortOrder}, ${JSON.stringify(images)}::jsonb,
            ${p.categoryId}::uuid, ${p.taxFree}, ${p.adultOnly}, ${p.subInterval}, ${JSON.stringify(notice)}::jsonb,
-           ${p.shippingFee}, ${p.shippingFreeOver}, ${p.shippingPerQty}, ${p.buyMinQty}, ${p.buyMaxQty},
+           ${p.shippingFee}, ${p.shippingFreeOver}, ${p.shippingPerQty}, ${p.shippingCod}, ${p.buyMinQty}, ${p.buyMaxQty},
            ${p.pointMode}, ${p.pointValue}, ${p.noCoupon})
       `);
     } catch (err) {
@@ -978,6 +979,7 @@ export default definePlugin(async (ctx) => {
           tax_free = ${p.taxFree}, adult_only = ${p.adultOnly}, sub_interval = ${p.subInterval},
           info_notice = ${JSON.stringify(notice)}::jsonb,
           shipping_fee = ${p.shippingFee}, shipping_free_over = ${p.shippingFreeOver}, shipping_per_qty = ${p.shippingPerQty},
+          shipping_cod = ${p.shippingCod},
           buy_min_qty = ${p.buyMinQty}, buy_max_qty = ${p.buyMaxQty},
           point_mode = ${p.pointMode}, point_value = ${p.pointValue}, no_coupon = ${p.noCoupon},
           updated_at = now()
@@ -1154,7 +1156,7 @@ export default definePlugin(async (ctx) => {
                                   OR (${digitLike} <> '' AND regexp_replace(o.receiver_phone, '\\D', '', 'g') ILIKE ${digitLike}))))`;
     const where = sql`WHERE (${status} = '' OR o.status = ${status}) AND ${searchCond}`;
     const { rows } = await db.execute(sql`
-      SELECT o.id, o.order_no, o.status, o.total, o.created_at, o.orderer_name, o.tracking_no,
+      SELECT o.id, o.order_no, o.status, o.total, o.cod_shipping_fee, o.created_at, o.orderer_name, o.tracking_no,
              o.receiver_name, o.receiver_phone, o.delivery_memo, o.payment_method,
              o.postcode || ' ' || o.address1 || ' ' || coalesce(o.address2, '') AS address_full,
              (SELECT string_agg(i.product_name || ' x' || i.quantity, ', ')
@@ -3543,7 +3545,7 @@ function validateProduct(b: Record<string, unknown>) {
     description: String(b.description ?? ""),
     freeShipping: b.free_shipping === true,
     // 상품별 배송비 — 비우면 쇼핑몰 기본(null). 계산은 shipping.ts
-    ...((): { shippingFee: number | null; shippingFreeOver: number; shippingPerQty: number } => {
+    ...((): { shippingFee: number | null; shippingFreeOver: number; shippingPerQty: number; shippingCod: boolean } => {
       const amount = (v: unknown, empty: number | null) => {
         if (v === null || v === undefined || String(v).trim() === "") return empty;
         const n = Number(v);
@@ -3554,6 +3556,8 @@ function validateProduct(b: Record<string, unknown>) {
         shippingFee: amount(b.shipping_fee, null),
         shippingFreeOver: amount(b.shipping_free_over, 0) ?? 0,
         shippingPerQty: amount(b.shipping_per_qty, 0) ?? 0,
+        // 착불은 상품별 배송비에만 붙는다(영카트도 상품별 배송비일 때만 고른다) — 기본 배송비 상품은 주문에 한 번 받는다
+        shippingCod: (b.shipping_cod === true || b.shipping_cod === "true") && amount(b.shipping_fee, null) !== null,
       };
     })(),
     sortOrder: Math.floor(Number(b.sort_order ?? 0)) || 0,

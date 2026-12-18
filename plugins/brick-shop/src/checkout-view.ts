@@ -260,6 +260,9 @@ const checkoutScript = (t: (k: string) => string) => `
       (d.discount ? '<div><span>' + ${JSON.stringify(t("checkout.discount"))} + '</span><span>-' + fmt(d.discount) + '</span></div>' : '') +
       '<div><span>' + ${JSON.stringify(t("checkout.shippingFee"))} + '</span><span>' +
         (d.shippingFee ? fmt(d.shippingFee) : ${JSON.stringify(t("checkout.free"))}) + '</span></div>' +
+      // 착불 — 합계에 들지 않는다. 주문하기 전에 "받을 때 낸다" 를 보여야 한다(전자상거래법: 배송비를 알리고 판다)
+      (Number(d.codShippingFee) > 0 ? '<div class="brick-co-cod"><span>' + ${JSON.stringify(t("cart.codShipping"))} + '</span><span>' +
+        ${JSON.stringify(t("cart.codOnDelivery"))}.replace('{amount}', fmt(d.codShippingFee)) + '</span></div>' : '') +
       (d.zoneFee ? '<div><span>' + ${JSON.stringify(t("checkout.zoneFee"))} +
         (d.zoneName ? ' (' + esc(d.zoneName) + ')' : '') + '</span><span>' + fmt(d.zoneFee) + '</span></div>' : '') +
       '<div class="brick-grand"><span>' + ${JSON.stringify(t("checkout.total"))} + '</span><span>' + fmt(d.total) + '</span></div>' +

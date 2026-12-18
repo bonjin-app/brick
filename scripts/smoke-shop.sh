@@ -1693,6 +1693,45 @@ mkprod sup-only '쇼핑백만 있는 상품' 20000 ',"stock":0,"supply_options_t
 contains "재입고 알림: 추가옵션만 있는 품절 상품은 상품 단위로 받는다 (옵션을 고르라고 하지 않는다)" "$(curl -s -X POST "$SHOP/products/sup-only/restock-alert" -H 'content-type: application/json' -d '{"email":"sup@x.test"}')" '"productName":"쇼핑백만 있는 상품","optionName":null'
 check "추가옵션 없는 상품의 옵션은 그대로 선택옵션 (기존 데이터)" "$(psql_q "SELECT count(*) FROM shop_product_options WHERE kind = 'supply' AND product_id NOT IN (SELECT id FROM shop_products WHERE slug LIKE 'sup-%')")" "0"
 
+
+echo "── 착불 배송 (영카트 it_sc_method 1)"
+# 소파: 상품별 배송비 30,000 착불 · 의자: 10,000 착불이고 100,000 이상이면 무료 · 수건(SHD): 쇼핑몰 기본 배송비
+CODA="$(mkprod cod-sofa '착불 소파' 300000 ',"shipping_fee":30000,"shipping_cod":true')"
+CODB="$(mkprod cod-chair '착불 의자' 60000 ',"shipping_fee":10000,"shipping_free_over":100000,"shipping_cod":true')"
+check "관리 화면에서 다시 읽는다" "$(curl -s -b "$CK" "$SHOP/admin/products/$CODA" | jq_get "['shipping_cod']")" "True"
+check "  상품별 배송비가 없으면 착불을 켜지 않는다 (기본 배송비는 주문에 한 번 받는다)" "$(curl -s -b "$CK" "$SHOP/admin/products/$(mkprod cod-none '배송비 없는 착불' 1000 ',"shipping_cod":true')" | jq_get "['shipping_cod']")" "False"
+codq() { # 상품ID:수량 ... → 배송비|착불 배송비|합계
+  /usr/bin/python3 -c "
+import json,sys
+print(json.dumps({'items':[{'productId':a.split(':')[0],'quantity':int(a.split(':')[1])} for a in sys.argv[1:]]}))" "$@" > "$TMP/codq.json"
+  curl -s -X POST "$SHOP/quote" -H 'content-type: application/json' --data-binary "@$TMP/codq.json" \
+    | python3 -c "import sys,json;d=json.load(sys.stdin);print(str(d['shippingFee'])+'|'+str(d['codShippingFee'])+'|'+str(d['total']))"
+}
+check "착불 배송비는 결제에 넣지 않고 따로 알린다 (소파 300,000 · 착불 30,000)" "$(codq "$CODA:1")" "0|30000|300000"
+check "  선불 상품과 섞이면 선불만 결제에 (수건 기본 3,000 + 소파 착불 30,000)" "$(codq "$CODA:1" "$SHD:1")" "3000|30000|308000"
+check "  착불도 조건부 무료를 따른다 (의자 1개 10,000 · 2개 120,000 이상이라 0)" "$(codq "$CODB:1")/$(codq "$CODB:2")" "0|10000|60000/0|0|120000"
+printf '{"productId":"%s","quantity":1}' "$CODA" > "$TMP/codc.json"
+CGT="$(curl -s -X POST "$SHOP/cart" -H 'content-type: application/json' --data-binary "@$TMP/codc.json" | jq_get "['guestToken']")"
+check "장바구니도 착불 배송비를 준다" "$(curl -s "$SHOP/cart?guest=$CGT" | python3 -c "import sys,json;d=json.load(sys.stdin);print(d['shippingFee'],d['codShippingFee'],d['total'])")" "0 30000 300000"
+printf '{"items":[{"productId":"%s","quantity":1}],"orderer":{"ordererName":"착불손님","ordererPhone":"010-5555-6666","ordererEmail":"cod@mail.test","postcode":"06236","address1":"서울"}}' "$CODA" > "$TMP/codo.json"
+CORD="$(curl -s -X POST "$SHOP/orders" -H 'content-type: application/json' --data-binary "@$TMP/codo.json")"
+CNO2="$(echo "$CORD" | jq_get "['orderNo']")"
+check "주문에 착불 배송비를 적고 결제금액에는 넣지 않는다" "$(psql_q "SELECT shipping_fee || '|' || cod_shipping_fee || '|' || total AS x FROM shop_orders WHERE order_no = '$CNO2'")" "0|30000|300000"
+CTOK="$(psql_q "SELECT guest_token FROM shop_orders WHERE order_no = '$CNO2'")"
+check "  주문 조회가 착불 배송비를 준다" "$(curl -s "$SHOP/orders/$CNO2?token=$CTOK" | python3 -c "import sys,json;print(json.load(sys.stdin)['order']['cod_shipping_fee'])")" "30000"
+sleep 1
+contains "  접수 메일의 상품 목록에 착불 배송비를 적는다" "$(cat "$TMP/api.log")" "착불 배송비 — 30,000원 (받을 때 냅니다)"
+check "  관리자 주문 목록에도" "$(curl -s -b "$CK" "$SHOP/admin/orders?q=$CNO2" | python3 -c "import sys,json;print(json.load(sys.stdin)['items'][0]['cod_shipping_fee'])")" "30000"
+CPAGE="$(page_html shop/cod-sofa)"
+contains "상품 화면: 배송비 옆에 착불" "$CPAGE" '30,000원 <span class="brick-cod">착불</span>'
+contains "  구매 안내도 착불이라고 말한다" "$CPAGE" "배송비는 착불입니다"
+absent "  선불 상품에는 없다" "$(page_html shop/ship-sofa)" 'class="brick-cod"'
+# 고쳐 저장해도 착불을 끌 수 있다 — 의자를 선불로 바꾸면 결제에 들어간다
+curl -s -b "$CK" "$SHOP/admin/products/$CODB" | python3 -c "import sys,json;d=json.load(sys.stdin);d['shipping_cod']=False;print(json.dumps(d))" > "$TMP/codput.json"
+curl -s -b "$CK" -X PUT "$SHOP/admin/products/$CODB" -H 'content-type: application/json' --data-binary "@$TMP/codput.json" -o /dev/null
+check "  고쳐 저장해 착불을 끄면 선불로 결제에 넣는다" "$(codq "$CODB:1")" "10000|0|70000"
+check "EP: 착불 상품의 배송비는 -1 (네이버 EP 의 착불) · 선불로 바꾼 의자 · 선불 상품은 그대로" "$(EPC="$(curl -s "$SHOP/ep/naver")"; echo "$(ep_row "$EPC" "$CODA" "r['shipping']")|$(ep_row "$EPC" "$CODB" "r['shipping']")|$(ep_row "$EPC" "$SHA" "r['shipping']")")" "-1|10000|20000"
+
 echo "결과: ${PASS}개 통과, ${FAIL}개 실패"
 # 실측을 남긴다(설정됐을 때만) — README 의 표가 실제와 같은지 CI 가 대조한다.
 # 표의 숫자는 조용히 썩는다: 단언을 더해도 아무도 그 줄을 고치지 않는다.

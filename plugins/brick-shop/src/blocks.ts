@@ -362,7 +362,7 @@ export function registerStorefrontBlocks(
 
       const { rows } = await db.execute(sql`
         SELECT id, slug, name, summary, description, image_url, images, price, list_price,
-               stock, status, free_shipping, shipping_fee, shipping_free_over, shipping_per_qty, buy_min_qty, buy_max_qty,
+               stock, status, free_shipping, shipping_fee, shipping_free_over, shipping_per_qty, shipping_cod, buy_min_qty, buy_max_qty,
                point_mode, point_value,
                sub_interval, review_count, rating_sum, inquiry_count, adult_only, category_id, info_notice,
                ${couponExcludedSql} AS coupon_excluded
@@ -1809,7 +1809,8 @@ const cartScript = (shopBase: string) => `
     var shipNote = remain > 0
       ? '<div class="brick-free-ship"><p>' + ${JSON.stringify(t("cart.freeRemain"))}.replace('{amount}', '<strong>' + fmt(remain) + '</strong>') + '</p>' +
         '<span class="brick-free-bar" aria-hidden="true"><i style="width:' + Math.min(100, Math.round(after / (after + remain) * 100)) + '%"></i></span></div>'
-      : (Number(d.shippingFee) === 0 ? '<div class="brick-free-ship is-done"><p>' + ${JSON.stringify(t("cart.freeDone"))} + '</p></div>' : '');
+      // 착불 배송비가 있으면 "무료배송" 이 아니다 — 받을 때 낸다
+      : (Number(d.shippingFee) === 0 && !Number(d.codShippingFee) ? '<div class="brick-free-ship is-done"><p>' + ${JSON.stringify(t("cart.freeDone"))} + '</p></div>' : '');
 
     root.innerHTML = shipNote +
       '<table class="brick-stack-table brick-cart-table"><thead><tr><th>' + COL_PRODUCT + '</th><th>' + COL_UNIT + '</th><th>' + COL_QTY + '</th><th>' + COL_SUM + '</th><th></th></tr></thead>' +
@@ -1818,6 +1819,7 @@ const cartScript = (shopBase: string) => `
       '<dt>' + ${JSON.stringify(t("cart.subtotal"))} + '</dt><dd>' + fmt(d.subtotal) + '</dd>' +
       (d.discount ? '<dt>' + ${JSON.stringify(t("cart.discount"))} + '</dt><dd>-' + fmt(d.discount) + '</dd>' : '') +
       '<dt>' + ${JSON.stringify(t("cart.shipping"))} + '</dt><dd>' + (d.shippingFee ? fmt(d.shippingFee) : ${JSON.stringify(t("cart.free"))}) + '</dd>' +
+      (Number(d.codShippingFee) > 0 ? '<dt>' + ${JSON.stringify(t("cart.codShipping"))} + '</dt><dd class="brick-cod-fee">' + ${JSON.stringify(t("cart.codOnDelivery"))}.replace('{amount}', fmt(d.codShippingFee)) + '</dd>' : '') +
       '<dt class="brick-grand">' + ${JSON.stringify(t("cart.grand"))} + '</dt><dd class="brick-grand">' + fmt(d.total) + '</dd>' +
       '</dl><div class="brick-buy-actions brick-cart-actions">' +
       '<a class="brick-cart-continue" href="' + ${JSON.stringify(shopBase)} + '">' + ${JSON.stringify(t("cart.continue"))} + '</a>' +
@@ -1872,7 +1874,8 @@ function shippingDetailHtml(p: ProductShipping, s: ShopSettings): string {
   if (p.freeShipping) return escapeHtml(t("detail.freeShipping"));
   if (hasOwnShipping(p)) {
     return `${won(p.shippingFee ?? 0)}${p.shippingPerQty > 0 ? escapeHtml(t("detail.perQty", { n: p.shippingPerQty })) : ""}${
-      p.shippingFreeOver > 0 ? escapeHtml(t("detail.freeOver", { amount: won(p.shippingFreeOver) })) : ""}`;
+      p.shippingFreeOver > 0 ? escapeHtml(t("detail.freeOver", { amount: won(p.shippingFreeOver) })) : ""}${
+      p.shippingCod ? ` <span class="brick-cod">${escapeHtml(t("detail.cod"))}</span>` : ""}`;
   }
   return `${won(s.shippingFee)}${s.freeShippingOver > 0 ? escapeHtml(t("detail.freeOver", { amount: won(s.freeShippingOver) })) : ""}`;
 }

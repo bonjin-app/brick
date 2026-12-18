@@ -1350,5 +1350,12 @@
   "err.supplyPriceNegative": "Add-on {n} \"{name}\": the price must be 0 or more.",
   "추가옵션": "Add-ons",
   "쇼핑백 · 선물 포장처럼 상품과 함께 덧붙여 사는 것. 한 줄에 하나: 이름|가격|재고 (예: 쇼핑백|1000). 가격은 상품가에 더하지 않고 그 금액만 받고, 상품을 함께 살 때만 고를 수 있습니다.": "Extras bought along with the item, such as a shopping bag or gift wrap. One per line: name|price|stock (e.g. Shopping bag|1000). The price is charged on its own, not added to the item price, and can only be chosen together with the item.",
-  "추가옵션은 상품을 먼저 담은 뒤 고를 수 있습니다.": "Add the item to the cart before choosing its add-ons."
+  "추가옵션은 상품을 먼저 담은 뒤 고를 수 있습니다.": "Add the item to the cart before choosing its add-ons.",
+  "cart.codShipping": "Shipping due on delivery",
+  "cart.codOnDelivery": "{amount} (paid on delivery)",
+  "detail.cod": "paid on delivery",
+  "guide.ownCod": "Shipping is paid on delivery — it is not included in the payment; you pay it when you receive the item.",
+  "착불": "Shipping paid on delivery",
+  "착불 배송비": "Shipping due on delivery",
+  "상품별 배송비를 받을 때 냅니다(가구 · 가전처럼 기사에게 내는 배송비). 주문 금액에 넣지 않고 장바구니 · 주문서 · 주문 조회에 \"받을 때 N원\" 으로 알립니다. 상품별 배송비를 적었을 때만 씁니다.": "The item's own shipping fee is paid on delivery (as with furniture or appliances, paid to the driver). It is not added to the order amount; the cart, checkout and order page show it as \"N on delivery\". Only applies when the item has its own shipping fee."
 }

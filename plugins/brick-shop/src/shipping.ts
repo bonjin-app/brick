@@ -19,6 +19,8 @@ export interface ProductShipping {
   shippingFreeOver: number;
   /** 이 개수마다 한 번씩 받는다 (0 이면 수량과 관계없이 한 번) */
   shippingPerQty: number;
+  /** 착불 (영카트 it_sc_method 1) — 상품별 배송비를 받을 때 낸다. 주문 금액에 넣지 않고 따로 알린다 */
+  shippingCod: boolean;
 }
 
 /** DB 행(shop_products 의 free_shipping · shipping_*)에서 */
@@ -29,6 +31,7 @@ export function productShipping(row: Record<string, unknown>): ProductShipping {
     shippingFee: row.shipping_fee === null || row.shipping_fee === undefined ? null : n(row.shipping_fee),
     shippingFreeOver: n(row.shipping_free_over),
     shippingPerQty: n(row.shipping_per_qty),
+    shippingCod: row.shipping_cod === true,
   };
 }
 
@@ -60,6 +63,8 @@ export interface ShippingResult {
   baseFee: number;
   /** 무료배송 기준과 견주는 금액 — 상품별 배송비 상품을 뺀, 할인 뒤 금액 */
   baseAmount: number;
+  /** 착불 상품의 배송비 합 — fee 에 들지 않는다(결제하지 않고 받을 때 낸다) */
+  codFee: number;
 }
 
 /**
@@ -88,7 +93,13 @@ export function orderShipping(
     }
   }
   let ownFee = 0;
-  for (const g of own.values()) ownFee += ownShippingFee(g.p, g.amount, g.qty);
+  let codFee = 0;
+  // 착불 상품도 같은 규칙으로 센다(조건부 무료면 0) — 결제에 얹지 않고 "받을 때 N원" 으로 알린다
+  for (const g of own.values()) {
+    const f = ownShippingFee(g.p, g.amount, g.qty);
+    if (g.p.shippingCod) codFee += f;
+    else ownFee += f;
+  }
 
   // 할인은 상품 금액에 비례해 나눈다 — 상품별 배송비 상품이 없으면 subtotal - discount 그대로다
   const rest = subtotal - ownSubtotal;
@@ -96,14 +107,18 @@ export function orderShipping(
   const baseFee = needsBase && !(settings.freeShippingOver > 0 && baseAmount >= settings.freeShippingOver)
     ? Math.max(0, Math.floor(settings.shippingFee))
     : 0;
-  return { fee: ownFee + baseFee, baseFee, baseAmount };
+  return { fee: ownFee + baseFee, baseFee, baseAmount, codFee };
 }
 
-/** 상품 하나를 하나 살 때의 배송비 — 네이버쇼핑 EP (주문서의 계산과 같은 규칙, 수량 1개) */
+/**
+ * 상품 하나를 하나 살 때의 배송비 — 네이버쇼핑 EP (주문서의 계산과 같은 규칙, 수량 1개).
+ * 착불이고 받을 배송비가 있으면 -1 (네이버 EP 의 착불 표기 — 영카트 get_item_sendcost2 도 -1 을 준다).
+ */
 export function singleItemShipping(
   p: ProductShipping,
   price: number,
   settings: Pick<ShopSettings, "shippingFee" | "freeShippingOver">,
 ): number {
-  return orderShipping([{ ...p, productId: "-", lineTotal: price, quantity: 1 }], price, 0, settings).fee;
+  const r = orderShipping([{ ...p, productId: "-", lineTotal: price, quantity: 1 }], price, 0, settings);
+  return r.codFee > 0 ? -1 : r.fee;
 }

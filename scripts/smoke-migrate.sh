@@ -522,7 +522,10 @@ check "it_sc_type=1 → 무료배송 · 2(조건부 무료) → 무료가 아니
 # 상품별 배송비 — 조건부 무료(2: 3,000원, 100,000원 이상 무료) · 수량별(4: 3개마다 2,500원, 착불)
 check "  조건부 무료 · 수량별 배송비를 그대로 옮긴다 (기본 배송비 상품은 비운다)" "$(psql_q "SELECT string_agg(name || '=' || coalesce(shipping_fee::text, '-') || '/' || shipping_free_over || '/' || shipping_per_qty, ',' ORDER BY name) AS x FROM shop_products WHERE name IN ('운동화', '단종된 상품', '기본 티셔츠')")" "기본 티셔츠=-/0/0,단종된 상품=2500/0/3,운동화=3000/100000/0"
 contains "  상품별 배송비를 옮긴 상품 수를 알린다" "$RUN" "상품 2개의 상품별 배송비"
-contains "  착불은 주문할 때 받는다고 알린다 (Brick 에 착불이 없다)" "$RUN" "착불로 받던 상품 1개"
+# 착불(it_sc_method 1) 은 착불로 — 예전에는 받을 때 내던 배송비를 결제에 얹어 받았다. 사용자선택(2) 은 선불로 두고 알린다
+check "  착불은 착불로 (단종된 상품) · 사용자선택은 선불로 (운동화)" "$(psql_q "SELECT string_agg(name || '=' || shipping_cod, ',' ORDER BY name) AS x FROM shop_products WHERE name IN ('운동화', '단종된 상품', '기본 티셔츠')")" "기본 티셔츠=false,단종된 상품=true,운동화=false"
+contains "  착불로 옮겼다고 알린다" "$RUN" "착불로 받던 상품 1개를 착불로 옮겼습니다"
+contains "  사용자선택은 선불로 옮겼다고 알린다" "$RUN" "사용자선택) 1개는 선불로 옮겼습니다"
 # 최소 · 최대 구매수량 — 청바지 2~5개. 티셔츠의 최소 1 은 제한이 없는 것과 같다
 check "최소 · 최대 구매수량을 옮긴다 (영카트의 최소 1 은 제한 없음)" "$(psql_q "SELECT string_agg(name || '=' || buy_min_qty || '/' || buy_max_qty, ',' ORDER BY name) AS x FROM shop_products WHERE name IN ('청바지', '기본 티셔츠')")" "기본 티셔츠=0/0,청바지=2/5"
 contains "  옮긴 상품 수를 알린다" "$RUN" "상품 1개의 최소 · 최대 구매수량"

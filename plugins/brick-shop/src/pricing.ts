@@ -31,6 +31,8 @@ export interface PricedLine {
   shippingFee: number | null;
   shippingFreeOver: number;
   shippingPerQty: number;
+  /** 착불 — 상품별 배송비를 받을 때 낸다 (Quote.codShippingFee) */
+  shippingCod: boolean;
   /** 상품별 구매 적립 — product-point.ts (default 면 포인트 확장의 적립률) */
   pointMode: PointMode;
   pointValue: number;
@@ -84,6 +86,11 @@ export interface Quote {
   /** 포인트로 결제한 금액 (brick-point가 설치된 경우) */
   pointUsed: number;
   shippingFee: number;
+  /**
+   * 착불 배송비 — 착불 상품(shipping_cod)의 상품별 배송비 합. total 에 들지 않는다(받을 때 기사에게 낸다).
+   * 장바구니 · 주문서 · 주문 조회 · 메일이 "받을 때 N원" 으로 알린다 — 알리지 않으면 손님은 배송비가 없는 줄 안다.
+   */
+  codShippingFee: number;
   /** 무료배송까지 남은 금액 (배송비가 없거나 기준이 없으면 0) */
   freeShippingRemaining: number;
   /**
@@ -167,7 +174,7 @@ export async function quote(
     return {
       lines: [], subtotal: 0, discount: 0, couponDiscount: 0, couponId: null,
       couponRequiresIssue: false, itemCouponDiscount: 0, gradeDiscount: 0,
-      gradeName: null, pointUsed: 0, shippingFee: 0, freeShippingRemaining: 0,
+      gradeName: null, pointUsed: 0, shippingFee: 0, codShippingFee: 0, freeShippingRemaining: 0,
       zoneFee: 0, zoneName: null, total: 0,
       couponCode: null, hasUnavailable: false,
     };
@@ -195,7 +202,7 @@ export async function quote(
 
     const { rows } = await db.execute(sql`
       SELECT p.id, p.slug, p.name, p.price, p.stock, p.status, p.free_shipping, p.tax_free,
-             p.shipping_fee, p.shipping_free_over, p.shipping_per_qty, p.buy_min_qty, p.buy_max_qty,
+             p.shipping_fee, p.shipping_free_over, p.shipping_per_qty, p.shipping_cod, p.buy_min_qty, p.buy_max_qty,
              p.point_mode, p.point_value, p.adult_only, coalesce(p.thumb_url, p.image_url) AS image_url,
              ${couponExcludedSql} AS coupon_excluded,
              o.id AS option_id, o.name AS option_name, o.extra_price, o.stock AS option_stock, o.is_active,
@@ -391,6 +398,7 @@ export async function quote(
     gradeName: gradeDiscount > 0 || opts.grade ? (opts.grade?.name ?? null) : null,
     pointUsed,
     shippingFee,
+    codShippingFee: shipping.codFee,
     freeShippingRemaining,
     zoneFee,
     zoneName,

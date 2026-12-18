@@ -94,6 +94,9 @@ export const PRODUCT_RESOURCE: AdminResource = {
       help: "상품별 배송비를 쓸 때, 이 상품을 이 금액 이상 사면 배송비를 받지 않습니다 (조건부 무료배송). 0 이면 늘 받습니다." },
     { name: "shipping_per_qty", label: "몇 개마다 배송비", type: "number",
       help: "상품별 배송비를 쓸 때, 이 개수마다 배송비를 한 번씩 받습니다 (2 로 적으면 1·2개는 한 번, 3·4개는 두 번). 0 이면 수량과 관계없이 한 번입니다." },
+    // 착불 (영카트 it_sc_method 1) — 계산은 shipping.ts
+    { name: "shipping_cod", label: "착불", type: "boolean",
+      help: "상품별 배송비를 받을 때 냅니다(가구 · 가전처럼 기사에게 내는 배송비). 주문 금액에 넣지 않고 장바구니 · 주문서 · 주문 조회에 \"받을 때 N원\" 으로 알립니다. 상품별 배송비를 적었을 때만 씁니다." },
     // 쿠폰 적용 제외 (영카트 it_nocoupon) — 판정은 coupon-exclusion.ts
     { name: "no_coupon", label: "쿠폰 적용 제외", type: "boolean",
       help: "상품권 · 이미 할인한 상품처럼 쿠폰을 쓰면 안 되는 상품. 주문 전체 쿠폰도 이 상품은 깎지 않고, 최소 주문 금액에도 넣지 않습니다." },
@@ -252,6 +255,8 @@ export const ORDER_RESOURCE: AdminResource = {
     { name: "created_at", label: "주문일시", type: "date", readOnly: true, inList: true },
     { name: "orderer_name", label: "주문자", type: "text", readOnly: true, inList: true },
     { name: "total", label: "결제금액", type: "money", readOnly: true, inList: true },
+    // 결제금액에 들지 않는다 — 배송할 때 기사가 받는다
+    { name: "cod_shipping_fee", label: "착불 배송비", type: "money", readOnly: true },
     { name: "status", label: "주문 상태", type: "select", inList: true,
       options: ORDER_STATUS.map((s) => ({ value: s, label: STATUS_LABEL[s] })),
       help: "허용된 전이만 가능합니다 (예: 배송중 → 배송완료). 결제된 주문을 취소·환불로 바꾸면 결제를 먼저 환불합니다(환불이 실패하면 상태를 바꾸지 않습니다)." },

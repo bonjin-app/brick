@@ -682,6 +682,8 @@ const detailScript = (t: (k: string, p?: Record<string, string | number>) => str
       '<table><tbody>' + items + '</tbody></table>' +
       '<dl class="brick-o-meta">' +
       '<dt>' + ${JSON.stringify(t("orders.colTotal"))} + '</dt><dd><strong>' + fmt(o.total) + '</strong></dd>' +
+      (Number(o.cod_shipping_fee) > 0 ? '<dt>' + ${JSON.stringify(t("cart.codShipping"))} + '</dt><dd class="brick-cod-fee">' +
+        ${JSON.stringify(t("cart.codOnDelivery"))}.replace('{amount}', fmt(o.cod_shipping_fee)) + '</dd>' : '') +
       '<dt>' + ${JSON.stringify(t("orders.receiver"))} + '</dt><dd>' + esc(o.receiver_name || '') + ' ' + esc(o.receiver_phone || '') + '</dd>' +
       '<dt>' + ${JSON.stringify(t("orders.address"))} + '</dt><dd>(' + esc(o.postcode || '') + ') ' + esc(o.address1 || '') + ' ' + esc(o.address2 || '') + '</dd>' +
       (o.delivery_memo ? '<dt>' + ${JSON.stringify(t("orders.memo"))} + '</dt><dd>' + esc(o.delivery_memo) + '</dd>' : '') +
