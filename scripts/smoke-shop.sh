@@ -350,6 +350,34 @@ check "정상인 줄만 저장됐다" "$(psql_q "SELECT count(*) FROM shop_produ
 contains "없는 분류는 실패로" "$(imp "$(printf '주소\t상품명\t판매가\t분류\nimp-f\t분류 오타\t5000\t없는분류')")" "없는 분류입니다"
 # 머리글이 없으면 무엇이 무엇인지 알 수 없다
 contains "머리글이 없으면 거부" "$(imp "$(printf 'imp-g\t머리글 없음\t5000')")" "머리글"
+# 수정은 머리글에 있는 칸만 바꾼다 — 전에는 없는 칸을 빈 값으로 덮어써서 가격만 고치면 설명 · 이미지가 지워지고
+# 재고가 무제한, 숨긴 상품이 판매중이 됐다(재고만 고치면 판매가가 0원)
+imp "$(printf '주소\t상품명\t판매가\t재고\t상태\t설명\t대표이미지\t상품별배송비\t착불\nimp-keep\t지켜질 상품\t12000\t4\t숨김\t긴 설명\t/uploads/keep.jpg\t3000\t1')" > /dev/null
+imp "$(printf '주소\t상품명\t판매가\nimp-keep\t지켜질 상품\t15000')" > /dev/null
+check "가격만 붙여넣으면 가격만 바뀐다 (설명 · 이미지 · 상태 · 재고 · 배송비 · 착불은 그대로)" "$(psql_q "SELECT price || '|' || description || '|' || image_url || '|' || status || '|' || stock || '|' || shipping_fee || '|' || shipping_cod AS x FROM shop_products WHERE slug = 'imp-keep'")" "15000|긴 설명|/uploads/keep.jpg|hidden|4|3000|true"
+imp "$(printf '주소\t상품명\t재고\nimp-keep\t지켜질 상품\t9')" > /dev/null
+check "  재고만 붙여넣어도 판매가가 0원이 되지 않는다" "$(psql_q "SELECT price || '|' || stock AS x FROM shop_products WHERE slug = 'imp-keep'")" "15000|9"
+check "  빈 재고 칸은 관리 화면처럼 무제한" "$(imp "$(printf '주소\t상품명\t재고\nimp-keep\t지켜질 상품\t')" > /dev/null; psql_q "SELECT coalesce(stock::text, '무제한') AS x FROM shop_products WHERE slug = 'imp-keep'")" "무제한"
+# 영카트 엑셀 일괄등록의 칸(적립 · 최소 · 최대 구매수량 · 면세)과 Brick 의 상품별 칸 — 머리글은 띄어 써도 된다
+IMP5="$(imp "$(printf '주소\t상품명\t판매가\t적립\t최소 구매수량\t최대 구매수량\t면세\t쿠폰제외\t성인\t상품별 배송비\t무료배송기준\t몇개마다배송비\t착불\t추가이미지\nimp-full\t모든 칸\t30000\t5%%\t2\t5\t1\t예\t0\t2500\t50000\t3\t착불\t/uploads/a.jpg|/uploads/b.jpg\nimp-pt\t정한 점수\t1000\t500\t\t\t0\t\t\t\t\t\t\t')")"
+contains "새 칸을 모두 읽는다" "$IMP5" '"created":2'
+check "  적립 5% · 구매수량 2~5 · 면세 · 쿠폰 제외 · 상품별 배송비 2,500 (50,000 이상 무료 · 3개마다) · 착불" "$(psql_q "SELECT point_mode || '/' || point_value || '|' || buy_min_qty || '-' || buy_max_qty || '|' || tax_free || '|' || no_coupon || '|' || adult_only || '|' || shipping_fee || '/' || shipping_free_over || '/' || shipping_per_qty || '|' || shipping_cod AS x FROM shop_products WHERE slug = 'imp-full'")" "rate/5|2-5|true|true|false|2500/50000/3|true"
+check "  추가이미지는 | 로 나누고, 대표이미지가 없으면 첫 장" "$(psql_q "SELECT image_url || '|' || jsonb_array_length(images) AS x FROM shop_products WHERE slug = 'imp-full'")" "/uploads/a.jpg|2"
+check "  적립 500 은 1개마다 500점" "$(psql_q "SELECT point_mode || '/' || point_value AS x FROM shop_products WHERE slug = 'imp-pt'")" "fixed/500"
+imp "$(printf '주소\t상품명\t적립\nimp-pt\t정한 점수\t기본')" > /dev/null
+check "  적립 \"기본\" 은 쇼핑몰 적립률" "$(psql_q "SELECT point_mode || '/' || point_value AS x FROM shop_products WHERE slug = 'imp-pt'")" "default/0"
+# 관리 화면의 저장과 같은 검사 — 붙여넣기로만 들어가던 값이 없다
+IMP6="$(imp "$(printf '주소\t상품명\t판매가\t면세\t최소구매수량\t최대구매수량\t대표이미지\t상품별배송비\t착불\nimp-yn\t면세 오타\t1000\t모름\t\t\t\t\t\nimp-mm\t수량 거꾸로\t1000\t\t5\t2\t\t\t\nimp-js\t이상한 이미지\t1000\t\t\t\tjavascript:alert(1)\t\t\nimp-cod\t배송비 없는 착불\t1000\t\t\t\t\t\t1\n-lead\t하이픈 주소\t1000\t\t\t\t\t\t\nimp-keep\t지켜질 상품\t\t\t\t\t\t\t')")"
+contains "  모르는 예 · 아니오 값은 실패로 (과세로 삼키지 않는다)" "$IMP6" "예 · 아니오"
+contains "  최소가 최대보다 크면 실패" "$IMP6" "최소 구매수량이 최대 구매수량보다 큽니다"
+contains "  이미지 주소 규칙도 같다" "$IMP6" "이미지 주소가 올바르지 않습니다"
+contains "  주소 규칙도 같다 (하이픈으로 시작하는 주소)" "$IMP6" '"line":6'
+check "  상품별 배송비가 없으면 착불을 켜지 않는다" "$(psql_q "SELECT shipping_cod::text AS x FROM shop_products WHERE slug = 'imp-cod'")" "false"
+contains "  판매가 칸을 비우면 실패 (전에는 0원으로 들어갔다)" "$IMP6" '"line":7'
+check "  그 상품의 판매가는 그대로" "$(psql_q "SELECT price FROM shop_products WHERE slug = 'imp-keep'")" "15000"
+check "  실패한 줄은 들어가지 않았다" "$(psql_q "SELECT count(*) FROM shop_products WHERE slug IN ('imp-yn', 'imp-mm', 'imp-js', '-lead')")" "0"
+contains "모르는 상태는 실패로 (초안으로 삼키지 않는다)" "$(imp "$(printf '주소\t상품명\t판매가\t상태\nimp-st\t상태 오타\t1000\t판매줌')")" "판매줌"
+contains "새 상품에 판매가가 없으면 실패 (0원 상품을 만들지 않는다)" "$(imp "$(printf '주소\t상품명\nimp-noprice\t가격 없음')")" "새 상품에는 판매가가 필요합니다"
 check "한 줄만 있으면 거부" "$(code -b "$CK" -X POST "$SHOP/admin/products/import" -H 'content-type: application/json' -d '{"text":"주소\t상품명"}')" "400"
 check "비관리자는 가져올 수 없다" "$(code -X POST "$SHOP/admin/products/import" -H 'content-type: application/json' -d '{"text":"x"}')" "403"
 # 화면이 붙여넣기 버튼을 그릴 수 있어야 한다
