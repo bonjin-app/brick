@@ -4,6 +4,7 @@ import { moneyFnScript } from "./i18n.js";
 import { gatewayScripts } from "./pay-client.js";
 import { addressSearchField, addressSearchScript, ADDRESS_SEARCH_CSS } from "./address-search.js";
 import type { ShopSettings } from "./types.js";
+import { hopeDateWindow } from "./hope-date.js";
 
 /**
  * 주문서(체크아웃) 화면 — <상점 페이지>/checkout 으로 라우팅된다.
@@ -32,7 +33,10 @@ export function registerCheckoutView(
     displayName: "주문서",
     render: async (_props, blockCtx) => {
       // 주소 검색은 운영자가 끌 수 있다 (제3자 스크립트를 두지 않으려는 가게)
-      const addrSearch = (await settings()).addressSearch !== false;
+      const shop = await settings();
+      const addrSearch = shop.addressSearch !== false;
+      // 희망배송일 — 쓰는 가게만. 달력의 범위는 서버가 주문할 때 다시 보는 것과 같은 계산이다(hope-date.ts)
+      const hope = shop.hopeDateUse ? hopeDateWindow(shop) : null;
       const path = String(blockCtx?.path ?? "").replace(/^\/+|\/+$/g, "");
       const tail = String(blockCtx?.pathTail ?? "").replace(/^\/+|\/+$/g, "");
       const base = tail && path.endsWith(tail)
@@ -71,6 +75,9 @@ export function registerCheckoutView(
     </div>
     ${field(t("checkout.address2"), '<input type="text" name="address2" autocomplete="address-line2" maxlength="200" />')}
     ${field(t("checkout.memo"), '<input name="deliveryMemo" maxlength="200" />')}
+    ${hope ? field(t("checkout.hopeDate"),
+      `<input type="date" name="hopeDate" required min="${hope.min}" max="${hope.max}" aria-describedby="brick-co-hope-help" />` +
+      `<small id="brick-co-hope-help" class="brick-co-hope-help">${escapeHtml(t("checkout.hopeDateHelp", { min: hope.min, max: hope.max }))}</small>`) : ""}
     ${/* 다음 주문부터 다시 적지 않게 — 회원일 때만 보인다 */ ""}
     <label class="brick-co-save-addr" id="brick-co-save-addr" hidden>
       <input type="checkbox" name="saveAddress" checked /> ${escapeHtml(t("checkout.saveAddress"))}
@@ -161,6 +168,7 @@ ${/*
 .brick-co-item small { display: block; color: var(--color-muted, #71717d); font-size: 12.5px; margin-top: 2px; }
 .brick-co-shipchoice { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 6px; font-size: 13px; color: var(--color-text-soft, #45454f); }
 .brick-co-shipchoice select { min-height: 36px; font-size: 14px; }
+.brick-co-hope-help { display: block; margin-top: 4px; font-size: 12.5px; color: var(--color-muted, #71717d); }
 .brick-co-agree { margin-top: 22px; padding: 14px 16px; border: 1px solid var(--color-line, #e7e7ec); border-radius: var(--radius-lg, 10px); background: var(--color-bg-soft, #f7f7f9); }
 .brick-co-check { display: flex; align-items: flex-start; gap: 9px; min-height: 40px; padding: 6px 0; font-size: 15px; cursor: pointer; }
 .brick-co-check input { margin-top: 3px; flex: none; }
@@ -597,7 +605,7 @@ const checkoutScript = (t: (k: string) => string) => `
     msg.textContent = ${JSON.stringify(t("checkout.submitting"))};
     var f = new FormData(form);
     var orderer = {};
-    ['ordererName','ordererPhone','ordererEmail','postcode','address1','address2','deliveryMemo'].forEach(function(k){
+    ['ordererName','ordererPhone','ordererEmail','postcode','address1','address2','deliveryMemo','hopeDate'].forEach(function(k){
       var v = String(f.get(k) || '').trim();
       if (v) orderer[k] = v;
     });

@@ -10,6 +10,7 @@ import { lineEarn } from "./product-point.js";
 import { itemDiscountShare } from "./refunds.js";
 import { restoreItemStock } from "./stock.js";
 import { hasOwnShipping } from "./shipping.js";
+import { checkHopeDate } from "./hope-date.js";
 
 /**
  * 포인트 서비스의 최소 계약 — brick-point가 공개하는 것 중 쇼핑몰이 쓰는 부분만.
@@ -73,6 +74,8 @@ export interface OrdererInput {
   address1: string;
   address2?: string;
   deliveryMemo?: string;
+  /** 희망배송일 YYYY-MM-DD — 쇼핑몰이 희망배송일을 쓸 때만 받는다 (hope-date.ts) */
+  hopeDate?: string;
   paymentMethod?: string;
 }
 
@@ -98,6 +101,10 @@ export async function createOrder(
     userId?: string | null;
     guestToken?: string | null;
     settings: ShopSettings;
+    /**
+     * 정기결제 주문 — 희망배송일을 받지 않는다. 회차마다 손님이 고를 수 없으니, 켜 두면 갱신이 모두 "희망배송일을 골라 주세요" 로 멈춘다.
+     */
+    recurring?: boolean;
     /** 클라이언트 재시도로 중복 주문이 생기는 것을 막는 키 (선택) */
     idempotencyKey?: string | null;
     /** 사용 요청 포인트. 회원만 가능 */
@@ -114,6 +121,8 @@ export async function createOrder(
 ): Promise<{ id: string; orderNo: string; total: number; guestToken: string | null; orderName: string }> {
   const { orderer } = params;
   validateOrderer(orderer);
+  // 희망배송일 — 주문서의 달력과 같은 범위를 서버가 다시 본다 (영카트는 보낸 글자를 그대로 저장했다)
+  const hopeDate = params.recurring ? null : checkHopeDate(orderer.hopeDate, params.settings);
 
   // 멱등성: 같은 키로 이미 주문이 만들어졌다면 새로 만들지 않고 기존 주문을 돌려준다.
   // (결제 직전 네트워크 재시도로 주문이 두 번 생기면 재고가 이중 차감된다)
@@ -289,7 +298,7 @@ export async function createOrder(
         orderer_name, orderer_phone, orderer_email,
         receiver_name, receiver_phone, postcode, address1, address2, delivery_memo,
         guest_token, idempotency_key,
-        grade_discount, grade_name, item_coupon_discount, cod_shipping_fee
+        grade_discount, grade_name, item_coupon_discount, cod_shipping_fee, hope_date
       ) VALUES (
         ${orderId}, ${orderNo}, ${params.userId ?? null}::uuid, 'pending',
         ${q.subtotal}, ${q.discount}, ${q.shippingFee}, ${q.zoneFee}, ${q.zoneName},
@@ -300,7 +309,7 @@ export async function createOrder(
         ${orderer.postcode}, ${orderer.address1}, ${orderer.address2 ?? null}, ${orderer.deliveryMemo ?? null},
         ${guestToken}, ${idemKey},
         ${q.gradeDiscount}, ${q.gradeDiscount > 0 ? q.gradeName : null}, ${q.itemCouponDiscount},
-        ${q.codShippingFee}
+        ${q.codShippingFee}, ${hopeDate}
       )
     `);
 

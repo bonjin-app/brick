@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import { ShopError, won, type Db, type OrderStatus } from "./types.js";
 import { localeTag, t } from "./i18n.js";
+import { hopeDateLabel } from "./hope-date.js";
 import { SITE_TZ, fillTemplate, normalizePhone, type NotificationEvent } from "@brick/plugin-sdk";
 import { depositDeadline } from "./unpaid.js";
 
@@ -171,7 +172,7 @@ export async function sendOrderMail(
   const key = (params.kind ?? params.status) as OrderMailKey;
 
   const { rows } = await db.execute(sql`
-    SELECT o.order_no, o.total, o.cod_shipping_fee, o.status, o.tracking_no, o.guest_token, o.payment_method,
+    SELECT o.order_no, o.total, o.cod_shipping_fee, o.hope_date, o.status, o.tracking_no, o.guest_token, o.payment_method,
            o.orderer_name, o.user_id, o.orderer_phone, o.created_at, o.cancelled_reason,
            coalesce(nullif(o.orderer_email, ''), u.email) AS email
     FROM shop_orders o
@@ -232,6 +233,8 @@ export async function sendOrderMail(
       .concat(Number(order.cod_shipping_fee) > 0
         ? [`  · ${t("cart.codShipping")} — ${t("cart.codOnDelivery", { amount: won(Number(order.cod_shipping_fee)) })}`]
         : [])
+      // 희망배송일 — 착불과 같은 자리(운영자가 고친 문구에서도 빠지지 않게). 영카트도 주문 메일에 적는다
+      .concat(order.hope_date ? [`  · ${t("checkout.hopeDate")} — ${hopeDateLabel(String(order.hope_date))}`] : [])
       .join("\n"),
     결제금액: won(Number(order.total)),
     쇼핑몰명: port.siteName,

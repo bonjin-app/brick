@@ -13,7 +13,8 @@ import { announcePaid, sweepUnannouncedPaid } from "../plugins/brick-shop/dist/o
 import { restoreOrderPoints } from "../plugins/brick-shop/dist/orders.js";
 import { pgTaxFreeCancel } from "../plugins/brick-shop/dist/refunds.js";
 import { baseShippingFee, parseShippingSteps } from "../plugins/brick-shop/dist/shipping.js";
-import { youngcartShipping } from "../apps/api/dist/modules/migrate/youngcart-map.js";
+import { hopeDateWindow, checkHopeDate, hopeDateLabel } from "../plugins/brick-shop/dist/hope-date.js";
+import { youngcartShipping, youngcartHopeDate, youngcartOrderHopeDate } from "../apps/api/dist/modules/migrate/youngcart-map.js";
 import { canReadSecret, canReadSecretAsMember, secretPostRef } from "../plugins/brick-board/dist/access.js";
 import { deletePosts } from "../plugins/brick-board/dist/posts.js";
 import { LIVE_NOTIFICATIONS_SCRIPT } from "../apps/api/dist/modules/pages/page-render.service.js";
@@ -469,6 +470,28 @@ console.log("── 금액별 차등 배송비");
   eq("  읽지 못한 줄의 번호", parseShippingSteps("20000|2500\n삼만|2000").badLine, 2);
   eq("  0원 구간은 읽지 않는다", parseShippingSteps("0|1000").badLine, 1);
   eq("구간이 없으면 기본 배송비 · 무료배송 기준", [baseShippingFee(49999, { shippingFee: 3000, freeShippingOver: 50000, shippingSteps: "" }), baseShippingFee(50000, { shippingFee: 3000, freeShippingOver: 50000 })], [3000, 0]);
+}
+
+// ── 희망배송일 ─────────────────────────
+// 날짜는 쇼핑몰 시간대(기본 Asia/Seoul)로 센다. API 로는 "지금" 을 바꿀 수 없어 시각을 넣어 부른다.
+console.log("── 희망배송일");
+{
+  const on = { hopeDateUse: true, hopeDateAfter: 2, hopeDateDays: 3 };
+  // 한국 12월 20일 00:30 = UTC 12월 19일 15:30 — UTC 로 세면 하루 앞당겨진다
+  const kstMidnight = new Date("2026-12-19T15:30:00Z");
+  eq("오늘은 쇼핑몰 시간대로 센다 (자정 넘은 한국 시각)", hopeDateWindow({ ...on, hopeDateAfter: 0, hopeDateDays: 1 }, kstMidnight), { min: "2026-12-20", max: "2026-12-20" });
+  eq("모레부터 사흘 · 해가 바뀐다", hopeDateWindow(on, new Date("2026-12-30T03:00:00Z")), { min: "2027-01-01", max: "2027-01-03" });
+  eq("날 수를 비우면 일주일 (영카트)", hopeDateWindow({ hopeDateUse: true, hopeDateAfter: 1 }, kstMidnight), { min: "2026-12-21", max: "2026-12-27" });
+  const why = (v, s = on, now = kstMidnight) => { try { return checkHopeDate(v, s, now); } catch (e) { return `${e.status}:${e.field}`; } };
+  eq("범위의 첫날 · 마지막 날은 받는다", [why("2026-12-22"), why("2026-12-24")], ["2026-12-22", "2026-12-24"]);
+  eq("  하루 앞 · 하루 뒤는 거절", [why("2026-12-21"), why("2026-12-25")], ["400:hopeDate", "400:hopeDate"]);
+  eq("  없는 날(2월 30일) · 날짜가 아닌 글자 · 빈칸", [why("2027-02-30", { ...on, hopeDateDays: 60 }), why("12/22"), why("")], ["400:hopeDate", "400:hopeDate", "400:hopeDate"]);
+  eq("쓰지 않는 가게는 보낸 값을 버린다", [why("아무 글자", { ...on, hopeDateUse: false }), why(undefined, {})], [null, null]);
+  eq("요일은 날짜 그대로 (시간대를 옮기지 않는다)", hopeDateLabel("2026-12-24"), "2026-12-24 (목)");
+  eq("영카트 설정 — 켠 가게만 · 며칠 뒤는 60일까지 · 일주일", [youngcartHopeDate({ de_hope_date_use: "1", de_hope_date_after: "3" }), youngcartHopeDate({ de_hope_date_use: "0", de_hope_date_after: "3" }), youngcartHopeDate({ de_hope_date_use: 1, de_hope_date_after: 400 })?.hopeDateAfter, youngcartHopeDate(undefined)],
+    [{ hopeDateUse: true, hopeDateAfter: 3, hopeDateDays: 7 }, null, 60, null]);
+  eq("영카트 주문 날짜 — 0000-00-00 · 없는 날 · 시각 붙은 값", ["2021-06-04", "0000-00-00", "2021-02-30", "2021-06-04 00:00:00", "", null].map(youngcartOrderHopeDate),
+    ["2021-06-04", null, null, "2021-06-04", null, null]);
 }
 
 console.log(bad ? `\n${bad}개 실패` : "\n모두 맞습니다.");

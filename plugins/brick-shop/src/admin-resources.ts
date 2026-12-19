@@ -280,6 +280,8 @@ export const ORDER_RESOURCE: AdminResource = {
     { name: "receiver_phone", label: "받는 분 연락처", type: "text", readOnly: true },
     { name: "address_full", label: "배송지", type: "text", readOnly: true },
     { name: "delivery_memo", label: "배송 요청사항", type: "text", readOnly: true },
+    // 영카트 od_hope_date — 쇼핑몰 설정의 희망배송일을 켠 가게만 채워진다
+    { name: "hope_date", label: "희망배송일", type: "text", readOnly: true, inList: true },
     { name: "payment_method", label: "결제수단", type: "text", readOnly: true },
   ],
   /*
@@ -699,6 +701,10 @@ export const SHOP_SETTINGS_RESOURCE: AdminResource = {
     { name: "shippingFee", label: "기본 배송비", type: "money", required: true },
     { name: "freeShippingOver", label: "무료배송 기준 금액", type: "money",
       help: "이 금액 이상이면 배송비를 받지 않습니다. 0 이면 무료배송이 없습니다." },
+    // 희망배송일 (영카트 de_hope_date_use · de_hope_date_after) — 범위 계산은 hope-date.ts
+    { name: "hopeDateUse", label: "희망배송일을 받는다", type: "boolean", help: "켜면 주문서에서 손님이 받고 싶은 날을 꼭 고릅니다(꽃 · 케이크 · 선물). 주문 조회 · 관리자 주문 · 주문 안내 메일에 함께 적힙니다." },
+    { name: "hopeDateAfter", label: "희망배송일 — 며칠 뒤부터", type: "number", help: "오늘을 0 으로 세어 이 날 수 뒤부터 고를 수 있습니다. 2 면 모레부터입니다. 날짜는 쇼핑몰 시간대로 셉니다." },
+    { name: "hopeDateDays", label: "희망배송일 — 고를 수 있는 날 수", type: "number", help: "첫날부터 며칠 동안 고를 수 있는지(1~60). 영카트는 7일입니다." },
     // 금액별 차등 (영카트 de_send_cost_case "차등") — 계산은 shipping.ts 의 baseShippingFee
     { name: "shippingSteps", label: "금액별 차등 배송비", type: "textarea", placeholder: "20000|2500\n30000|2000",
       help: "주문 금액이 이 금액 이상이면 기본 배송비 대신 이 배송비를 받습니다(영카트의 금액별 차등). 한 줄에 금액|배송비 — 예: 20000|2500 과 30000|2000 을 적으면 2만 원 미만은 기본 배송비, 2만 원부터 2,500원, 3만 원부터 2,000원, 무료배송 기준 금액부터 무료입니다. 무료배송 기준보다 작은 금액만 적고, 비우면 기본 배송비 하나입니다." },

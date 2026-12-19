@@ -90,6 +90,13 @@ export interface ShopSettings {
    * 비면 기본 배송비 하나다. 계산은 shipping.ts 의 baseShippingFee.
    */
   shippingSteps?: string;
+  /**
+   * 희망배송일 (영카트 de_hope_date_use · de_hope_date_after) — 켜면 주문서에서 받고 싶은 날을 꼭 고른다.
+   * 고를 수 있는 날은 오늘 + hopeDateAfter 일부터 hopeDateDays 일 동안(hope-date.ts).
+   */
+  hopeDateUse?: boolean;
+  hopeDateAfter?: number;
+  hopeDateDays?: number;
   /** 무통장입금 안내 계좌 */
   bankAccount: string;
   /** 상품 목록 페이지당 개수 */
@@ -151,6 +158,9 @@ export const DEFAULT_SETTINGS: ShopSettings = {
   shippingFee: 3000,
   freeShippingOver: 50000,
   shippingSteps: "",
+  hopeDateUse: false,
+  hopeDateAfter: 2,
+  hopeDateDays: 7,
   bankAccount: "",
   pageSize: 20,
   notifyOrderMail: true,

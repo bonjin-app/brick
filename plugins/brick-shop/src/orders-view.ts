@@ -690,6 +690,9 @@ const detailScript = (t: (k: string, p?: Record<string, string | number>) => str
       '<dt>' + ${JSON.stringify(t("orders.receiver"))} + '</dt><dd>' + esc(o.receiver_name || '') + ' ' + esc(o.receiver_phone || '') + '</dd>' +
       '<dt>' + ${JSON.stringify(t("orders.address"))} + '</dt><dd>(' + esc(o.postcode || '') + ') ' + esc(o.address1 || '') + ' ' + esc(o.address2 || '') + '</dd>' +
       (o.delivery_memo ? '<dt>' + ${JSON.stringify(t("orders.memo"))} + '</dt><dd>' + esc(o.delivery_memo) + '</dd>' : '') +
+      // 희망배송일 — 날짜만 있는 값이라 UTC 자정으로 읽어 요일을 붙인다(시간대를 옮기면 하루가 밀린다)
+      (o.hope_date ? '<dt>' + ${JSON.stringify(t("checkout.hopeDate"))} + '</dt><dd class="brick-o-hope">' + esc(o.hope_date) + ' (' +
+        new Date(o.hope_date + 'T00:00:00Z').toLocaleDateString(TAG, { weekday: 'short', timeZone: 'UTC' }) + ')</dd>' : '') +
       // 입금대기 무통장 주문에만 계좌가 함께 온다 — 어디에 넣어야 하는지 이 화면이 말해야 한다
       (d.bankAccount
         ? '<dt>' + ${JSON.stringify(t("orders.bankAccount"))} + '</dt><dd><strong>' + esc(d.bankAccount) + '</strong>' +

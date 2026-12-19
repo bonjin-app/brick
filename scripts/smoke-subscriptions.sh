@@ -179,6 +179,10 @@ check "카드번호가 DB 에 없다 (빌링키 토큰만)" \
   "$(psql_q "SELECT count(*) FROM shop_billing_keys WHERE billing_key LIKE '%1234%' OR billing_key ~ '[0-9]{12}'")" "0"
 
 echo "── 가입 — 첫 회차 즉시 결제"
+# 희망배송일을 켠 가게에서도 정기결제는 돈다 — 회차마다 손님이 날짜를 고를 수 없으니 정기결제 주문은 희망배송일을 받지 않는다.
+# 이 줄 아래의 가입 · 회차 청구가 모두 이 설정에서 돈다(받으면 "희망배송일을 골라 주세요" 로 가입도 갱신도 멈춘다).
+psql_q "INSERT INTO site_settings (key, value) VALUES ('plugin:brick-shop:settings', '{\"hopeDateUse\":true,\"hopeDateAfter\":2,\"hopeDateDays\":7}'::jsonb)
+        ON CONFLICT (key) DO UPDATE SET value = site_settings.value || EXCLUDED.value" > /dev/null
 check "일반 상품은 구독 불가" \
   "$(code -b "$A" -X POST "$SHOP/subscriptions" -H 'content-type: application/json' \
       -d "{\"productSlug\":\"cup\",\"billingKeyId\":\"$KEY_A_ID\",\"orderer\":$ORDERER}")" "400"
@@ -222,6 +226,7 @@ contains "2회차 멱등키" "$(pg_last_charge idemKey)" "sub-${SUB_ID}-c2"
 check "회차 전진" "$(psql_q "SELECT cycle_no FROM shop_subscriptions WHERE id='$SUB_ID'")" "2"
 check "2회차 주문도 결제 완료" "$(psql_q "SELECT count(*) FROM shop_orders WHERE user_id=(SELECT id FROM users WHERE email='a@subs.test') AND status='paid'")" "2"
 contains "같은 회차를 다시 청구하지 않는다 (스윕 재실행)" "$(sweep)" '"due":0'
+check "  희망배송일을 켠 가게의 정기결제 주문에는 희망배송일이 없다" "$(psql_q "SELECT count(*) AS n FROM shop_orders WHERE user_id=(SELECT id FROM users WHERE email='a@subs.test') AND status='paid' AND hope_date IS NULL")" "2"
 
 echo "── 밀린 회차를 몰아 청구하지 않는다"
 psql_q "UPDATE shop_subscriptions SET next_charge_at = now() - interval '3 months' WHERE id='$SUB_ID'" >/dev/null

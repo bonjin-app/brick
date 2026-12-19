@@ -18,7 +18,7 @@ import {
 } from "./gnuboard-map.js";
 import {
   YC_TABLES, address, categoryParentId, categorySlug, hasYoungcart, itemImages,
-  itemSlug, itemStatus, orderStatus, parseItemOption, parsePhpStringMap, paymentMethod, postcode, shippingType, itemShipping, itemPoint, YC_LIST_TYPES, youngcartShipping,
+  itemSlug, itemStatus, orderStatus, parseItemOption, parsePhpStringMap, paymentMethod, postcode, shippingType, itemShipping, itemPoint, YC_LIST_TYPES, youngcartShipping, youngcartHopeDate, youngcartOrderHopeDate,
 } from "./youngcart-map.js";
 
 /**
@@ -2351,7 +2351,7 @@ export class MigrateService {
           (id, order_no, user_id, status, subtotal, discount, shipping_fee, total,
            payment_method, payment_status, paid_at,
            orderer_name, orderer_phone, orderer_email,
-           receiver_name, receiver_phone, postcode, address1, address2, delivery_memo,
+           receiver_name, receiver_phone, postcode, address1, address2, delivery_memo, hope_date,
            created_at, updated_at, imported_from)
         VALUES
           (${id}, ${orderNo},
@@ -2366,6 +2366,8 @@ export class MigrateService {
            ${String(row.od_b_tel ?? row.od_b_hp ?? row.od_tel ?? "").slice(0, 30) || "-"},
            ${postcode(row as never)}, ${addr.address1}, ${addr.address2},
            ${String(row.od_memo ?? "").slice(0, 500) || null},
+           -- 희망배송일 — 영카트는 고르지 않은 주문에 "0000-00-00" 을 둔다
+           ${youngcartOrderHopeDate(row.od_hope_date)},
            ${createdAt}, ${createdAt},
            -- 옮겨 온 주문 표시 — 미결제 자동 취소가 몇 년 전 미입금 주문을 한꺼번에 취소해
            -- 차감한 적 없는 재고를 되돌리고 옛 손님에게 메일을 보내지 않게 한다
@@ -2666,6 +2668,7 @@ export class MigrateService {
    * 쇼핑몰 배송비 (g5_shop_default 의 de_send_cost_*) — 옮기지 않으면 이전한 날부터 Brick 의 기본값
    * (3,000원 · 50,000원 이상 무료)으로 받는다. 금액별 차등은 구간까지(youngcartShipping).
    * 운영자가 이미 쇼핑몰 설정을 저장했다면 덮지 않고 영카트 값을 알린다 — 다시 실행해도 운영자가 고친 배송비를 되돌리지 않는다.
+   * 희망배송일(de_hope_date_use · de_hope_date_after)을 켠 가게면 그것도 함께 — 같은 규칙으로.
    */
   private async importShopShipping(
     dump: string,
@@ -2675,7 +2678,23 @@ export class MigrateService {
   ): Promise<void> {
     const [row] = readRows(dump, `${prefix}${YC_TABLES.default}`, tables);
     const shipping = youngcartShipping(row as Record<string, unknown> | undefined);
-    if (!shipping) return;
+    const hope = youngcartHopeDate(row as Record<string, unknown> | undefined);
+    if (!shipping && !hope) return;
+    const hopeSaid = hope ? `희망배송일(${hope.hopeDateAfter}일 뒤부터 ${hope.hopeDateDays}일)` : "";
+    const { rows: had } = await this.db.execute(sql`
+      SELECT value FROM site_settings WHERE key = 'plugin:brick-shop:settings' LIMIT 1
+    `);
+    const current = (had[0]?.value ?? null) as Record<string, unknown> | null;
+    if (!shipping) {
+      // 배송비는 옮길 것이 없고 희망배송일만 — 운영자가 이미 저장한 설정은 덮지 않는다
+      if (current && "hopeDateUse" in current) {
+        if (current.hopeDateUse !== true) warnings.push(`쇼핑몰 설정이 이미 저장되어 있어 ${hopeSaid}을 켜지 않았습니다 — 관리자 → 쇼핑몰 설정에서 켜 주세요.`);
+        return;
+      }
+      await this.upsertShopSettings(hope!);
+      warnings.push(`영카트의 ${hopeSaid}을 옮겼습니다.`);
+      return;
+    }
     const won = (n: number) => `${n.toLocaleString("ko-KR")}원`;
     const steps = shipping.shippingSteps
       ? shipping.shippingSteps.split("\n").map((l) => { const [o, f] = l.split("|").map(Number); return `${won(o)} 이상 ${won(f)}`; })
@@ -2683,10 +2702,6 @@ export class MigrateService {
     const said = shipping.shippingFee === 0 && shipping.freeShippingOver === 0
       ? "무료배송"
       : [`기본 ${won(shipping.shippingFee)}`, ...steps, `${won(shipping.freeShippingOver)} 이상 무료`].join(" · ");
-    const { rows: had } = await this.db.execute(sql`
-      SELECT value FROM site_settings WHERE key = 'plugin:brick-shop:settings' LIMIT 1
-    `);
-    const current = (had[0]?.value ?? null) as Record<string, unknown> | null;
     if (current && "shippingFee" in current) {
       // 다시 실행 — 이미 같은 배송비면 조용히 지나간다. 운영자가 고쳤으면 덮지 않고 알린다
       const same = Number(current.shippingFee) === shipping.shippingFee
@@ -2697,14 +2712,23 @@ export class MigrateService {
           `쇼핑몰 설정이 이미 저장되어 있어 배송비를 덮지 않았습니다. 영카트의 배송비는 ${said} 였습니다 — 관리자 → 쇼핑몰 설정에서 맞춰 주세요.`,
         );
       }
+      if (hope && current.hopeDateUse !== true) {
+        warnings.push(`쇼핑몰 설정이 이미 저장되어 있어 ${hopeSaid}을 켜지 않았습니다 — 관리자 → 쇼핑몰 설정에서 켜 주세요.`);
+      }
       return;
     }
+    await this.upsertShopSettings({ ...shipping, ...(hope ?? {}) });
+    warnings.push(`영카트의 배송비를 옮겼습니다 — ${said}.`);
+    if (hope) warnings.push(`영카트의 ${hopeSaid}을 옮겼습니다.`);
+  }
+
+  /** 쇼핑몰 설정에 값을 더한다 (저장된 다른 값은 그대로) */
+  private async upsertShopSettings(patch: Record<string, unknown>): Promise<void> {
     await this.db.execute(sql`
       INSERT INTO site_settings (key, value, updated_at)
-      VALUES ('plugin:brick-shop:settings', ${JSON.stringify(shipping)}::jsonb, now())
-      ON CONFLICT (key) DO UPDATE SET value = site_settings.value || ${JSON.stringify(shipping)}::jsonb, updated_at = now()
+      VALUES ('plugin:brick-shop:settings', ${JSON.stringify(patch)}::jsonb, now())
+      ON CONFLICT (key) DO UPDATE SET value = site_settings.value || ${JSON.stringify(patch)}::jsonb, updated_at = now()
     `);
-    warnings.push(`영카트의 배송비를 옮겼습니다 — ${said}.`);
   }
 
   private async importShopEvents(

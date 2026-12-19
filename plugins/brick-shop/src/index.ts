@@ -1188,7 +1188,7 @@ export default definePlugin(async (ctx) => {
     const where = sql`WHERE (${status} = '' OR o.status = ${status}) AND ${searchCond}`;
     const { rows } = await db.execute(sql`
       SELECT o.id, o.order_no, o.status, o.total, o.cod_shipping_fee, o.created_at, o.orderer_name, o.tracking_no,
-             o.receiver_name, o.receiver_phone, o.delivery_memo, o.payment_method,
+             o.receiver_name, o.receiver_phone, o.delivery_memo, o.hope_date, o.payment_method,
              o.postcode || ' ' || o.address1 || ' ' || coalesce(o.address2, '') AS address_full,
              -- 착불로 보낼 상품을 표시한다 — 선불 · 착불이 섞인 주문에서 어느 상자를 착불로 보낼지(손님이 고른 것 포함)
              (SELECT string_agg(i.product_name || ' x' || i.quantity
@@ -3056,6 +3056,10 @@ export default definePlugin(async (ctx) => {
       shippingFee: Math.max(0, Math.floor(Number(b.shippingFee ?? DEFAULT_SETTINGS.shippingFee))),
       freeShippingOver,
       shippingSteps: normalizeShippingSteps(b.shippingSteps, freeShippingOver),
+      // 희망배송일 — 영카트는 일주일로 고정이다. 며칠 뒤부터는 60일까지, 고를 수 있는 날은 1~60일
+      hopeDateUse: b.hopeDateUse === true,
+      hopeDateAfter: Math.min(60, Math.max(0, Math.floor(Number(b.hopeDateAfter ?? DEFAULT_SETTINGS.hopeDateAfter)) || 0)),
+      hopeDateDays: Math.min(60, Math.max(1, Math.floor(Number(b.hopeDateDays ?? DEFAULT_SETTINGS.hopeDateDays)) || 7)),
       bankAccount: String(b.bankAccount ?? "").slice(0, 200),
       notifyOrderMail: b.notifyOrderMail !== false,
       // 문자는 요금이 나간다 — 명시적으로 켠 경우에만 참이다(기본 꺼짐)

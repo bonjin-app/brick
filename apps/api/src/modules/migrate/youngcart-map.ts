@@ -380,3 +380,27 @@ export function itemPoint(row: Record<string, unknown>): { mode: "fixed" | "rate
   if (type === 1 || type === 2) return value > 0 ? { mode: "rate", value: Math.min(100, value) } : null;
   return value > 0 ? { mode: "fixed", value } : null;
 }
+
+/**
+ * 희망배송일 설정 (g5_shop_default 의 de_hope_date_use · de_hope_date_after) — 켠 가게만 옮긴다.
+ * 영카트는 고를 수 있는 날이 일주일로 고정이다(datepicker maxDate = after + 6).
+ */
+export function youngcartHopeDate(
+  row: Record<string, unknown> | undefined,
+): { hopeDateUse: true; hopeDateAfter: number; hopeDateDays: number } | null {
+  if (!row || !Number(row.de_hope_date_use)) return null;
+  const after = Math.min(60, Math.max(0, Math.floor(Number(row.de_hope_date_after)) || 0));
+  return { hopeDateUse: true, hopeDateAfter: after, hopeDateDays: 7 };
+}
+
+/**
+ * 주문의 희망배송일 (od_hope_date, MySQL date) — 고르지 않은 주문은 "0000-00-00" 이다. 없는 날도 버린다
+ * ("0000-00-00" 은 0월이라 아래의 없는 날 검사에서 걸러진다).
+ */
+export function youngcartOrderHopeDate(v: unknown): string | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(v ?? "").trim());
+  if (!m) return null;
+  const d = `${m[1]}-${m[2]}-${m[3]}`;
+  const real = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+  return !Number.isNaN(real.getTime()) && real.toISOString().slice(0, 10) === d ? d : null;
+}

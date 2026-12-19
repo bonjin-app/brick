@@ -1947,6 +1947,51 @@ check "  거절된 저장은 구간을 바꾸지 않는다" "$(codq "$SHD:4" | c
 setship "" > /dev/null
 check "비우면 기본 배송비 하나 (2만 원도 3,000)" "$(codq "$SHD:4" | cut -d'|' -f1)" "3000"
 
+echo "── 희망배송일 (영카트 de_hope_date_use · od_hope_date)"
+# 날짜는 쇼핑몰 시간대(Asia/Seoul)로 센다 — UTC 로 세면 오전 9시 전에 하루가 밀린다
+kday() { /usr/bin/python3 -c "import sys;from datetime import datetime,timedelta;from zoneinfo import ZoneInfo;print(datetime.now(ZoneInfo('Asia/Seoul')).date()+timedelta(int(sys.argv[1])))" "$1"; }
+sethope() { # sethope <켬 true|false> <며칠 뒤> <날 수>
+  curl -s -b "$CK" "$SHOP/admin/settings" | /usr/bin/python3 -c "import json,sys;d=json.load(sys.stdin);d['hopeDateUse']=sys.argv[1]=='true';d['hopeDateAfter']=int(sys.argv[2]);d['hopeDateDays']=int(sys.argv[3]);d['notifyOrderMail']=True;print(json.dumps(d))" "$1" "$2" "$3" > "$TMP/hope.json"
+  curl -s -b "$CK" -X PUT "$SHOP/admin/settings" -H 'content-type: application/json' --data-binary "@$TMP/hope.json" -o /dev/null
+}
+hopeorder() { # hopeorder <희망배송일 JSON 값 또는 빈칸> → 응답
+  printf '{"items":[{"productId":"%s","quantity":1}],"orderer":{"ordererName":"꽃 손님","ordererPhone":"010-3333-4444","ordererEmail":"hope@mail.test","postcode":"06236","address1":"서울"%s}}' "$SHD" "${1:+,\"hopeDate\":$1}" > "$TMP/hopeo.json"
+  curl -s -X POST "$SHOP/orders" -H 'content-type: application/json' --data-binary "@$TMP/hopeo.json"
+}
+cohtml() { curl -s -X POST "$API/api/blocks/render" -H 'content-type: application/json' -d '{"name":"brick-shop/checkout"}' | /usr/bin/python3 -c "import sys,json;print(json.load(sys.stdin).get('html',''))"; }
+absent "끈 가게의 주문서에는 희망배송일 칸이 없다" "$(cohtml)" 'name="hopeDate"'
+sethope true 2 3
+check "설정 저장 (모레부터 사흘)" "$(curl -s -b "$CK" "$SHOP/admin/settings" | /usr/bin/python3 -c "import json,sys;d=json.load(sys.stdin);print(d['hopeDateUse'],d['hopeDateAfter'],d['hopeDateDays'])")" "True 2 3"
+H0="$(kday 0)"; H1="$(kday 1)"; H2="$(kday 2)"; H3="$(kday 3)"; H4="$(kday 4)"; H5="$(kday 5)"
+HOPECO="$(cohtml)"
+contains "주문서가 달력 칸을 그린다 (모레부터 사흘 — 서버와 같은 범위)" "$HOPECO" "name=\"hopeDate\" required min=\"$H2\" max=\"$H4\""
+contains "  고를 수 있는 날을 적는다" "$HOPECO" "${H2}부터 ${H4}까지 고를 수 있습니다."
+contains "  보낼 때 함께 싣는다" "$HOPECO" "'deliveryMemo','hopeDate'"
+NOHOPE="$(hopeorder "")"
+contains "고르지 않으면 거절 (그 칸으로)" "$NOHOPE" '"field":"hopeDate"'
+contains "  무엇을 해야 하는지" "$NOHOPE" "희망배송일을 골라 주세요."
+contains "달력 밖의 날(내일)은 서버도 거절한다 — 영카트는 보낸 글자를 그대로 저장했다" "$(hopeorder "\"$H1\"")" "희망배송일은 ${H2}부터 ${H4} 사이에서 골라 주세요."
+contains "  마지막 날 다음날도" "$(hopeorder "\"$H5\"")" '"field":"hopeDate"'
+contains "  오늘도" "$(hopeorder "\"$H0\"")" '"field":"hopeDate"'
+contains "  날짜가 아닌 글자도" "$(hopeorder '"다음주 화요일"')" '"field":"hopeDate"'
+HOPEOK="$(hopeorder "\"$H4\"")"
+HNO="$(echo "$HOPEOK" | jq_get "['orderNo']")"; HGT="$(echo "$HOPEOK" | jq_get "['guestToken']")"
+check "범위의 마지막 날은 받는다 (첫날 · 마지막 날 포함)" "$(curl -s "$SHOP/orders/$HNO?token=$HGT" | /usr/bin/python3 -c "import json,sys;print(json.load(sys.stdin)['order']['hope_date'])")" "$H4"
+contains "관리자 주문 목록이 희망배송일을 보여 준다" "$(curl -s -b "$CK" "$SHOP/admin/orders?q=$HNO")" "\"hope_date\":\"$H4\""
+sleep 1
+HWD="$(/usr/bin/python3 -c "import sys,datetime;print('월화수목금토일'[datetime.date.fromisoformat(sys.argv[1]).weekday()])" "$H4")"
+contains "주문 안내 메일에 요일과 함께 적힌다" "$(cat "$TMP/api.log")" "희망배송일 — $H4 ($HWD)"
+OVHTML="$(curl -s -X POST "$API/api/blocks/render" -H 'content-type: application/json' -d "{\"name\":\"brick-shop/orders\",\"props\":{\"orderNo\":\"$HNO\"}}" | /usr/bin/python3 -c "import sys,json;print(json.load(sys.stdin).get('html',''))")"
+contains "주문 조회 화면이 희망배송일을 요일과 함께 그린다 (UTC 자정으로 읽어 하루 밀리지 않게)" "$OVHTML" "o.hope_date ? '<dt>' + \"희망배송일\""
+contains "  요일은 시간대를 옮기지 않고 읽는다" "$OVHTML" "new Date(o.hope_date + 'T00:00:00Z').toLocaleDateString(TAG, { weekday: 'short', timeZone: 'UTC' })"
+sethope false 2 3
+NOUSE="$(hopeorder '"다음주 화요일"')"
+NNO="$(echo "$NOUSE" | jq_get "['orderNo']")"; NGT="$(echo "$NOUSE" | jq_get "['guestToken']")"
+check "끄면 보낸 값을 버린다 (주문은 받는다)" "$(curl -s "$SHOP/orders/$NNO?token=$NGT" | /usr/bin/python3 -c "import json,sys;print(json.load(sys.stdin)['order']['hope_date'])")" "None"
+sethope true 99 0
+check "며칠 뒤는 60일까지, 날 수는 1일 이상" "$(curl -s -b "$CK" "$SHOP/admin/settings" | /usr/bin/python3 -c "import json,sys;d=json.load(sys.stdin);print(d['hopeDateAfter'],d['hopeDateDays'])")" "60 7"
+sethope false 2 7
+
 echo "결과: ${PASS}개 통과, ${FAIL}개 실패"
 # 실측을 남긴다(설정됐을 때만) — README 의 표가 실제와 같은지 CI 가 대조한다.
 # 표의 숫자는 조용히 썩는다: 단언을 더해도 아무도 그 줄을 고치지 않는다.
