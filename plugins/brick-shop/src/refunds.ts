@@ -57,6 +57,25 @@ export const itemDiscountShareSql = sql`(oi.coupon_discount + CASE WHEN o.subtot
   ELSE 0 END)`;
 
 /**
+ * 주문의 면세 금액 — 현금영수증 · 세금계산서 · 부가세 신고가 **이 정의 하나**를 쓴다.
+ *
+ * 면세 항목의 상품별 매출(reports.ts 의 상품별 net)과 같은 계산이다: 항목 금액 − 돌려준 금액 − 그 항목이 진 할인
+ * (`itemDiscountShareSql`). 쓰는 쪽이 받은 돈(총액 − 돌려준 돈)으로 자른다 — 통째로 돌아간 주문은 그 돈이 0 이라
+ * 현금영수증은 거절되고 부가세 신고에서는 빠진다.
+ *
+ * 전에는 면세 항목의 **정가 × 남은 수량**이었다. 면세 상품(도서)에 상품 쿠폰 5,000원을 쓰면 실제로 받은 면세 금액은
+ * 5,000원인데 10,000원을 면세로 적어서, 과세분이 그만큼 줄어 부가세를 덜 신고했다. 영카트도 면세 금액에서 상품 쿠폰을
+ * 뺀다(`get_order_info` 의 `free_mny`). 주문 쿠폰 · 등급 할인 · 포인트는 영카트가 과세분에서 먼저 빼는 것과 달리 Brick 의
+ * 할인 안분 규칙(상품 금액 비율)을 따른다 — 반품 환불액 · 상품별 매출과 같은 돈을 같은 몫으로 나눈다.
+ * 배송비는 과세분이다. 바깥 쿼리의 주문 별칭은 `o`.
+ */
+export const orderTaxFreeSql = sql`coalesce((
+  SELECT sum(greatest(0, oi.line_total - oi.refunded_amount - ${itemDiscountShareSql}))
+  FROM shop_order_items oi
+  WHERE oi.order_id = o.id AND oi.tax_free = true
+), 0)`;
+
+/**
  * 같은 정의를 반품 계산에서 — 항목의 일부 수량만 돌려줄 때는 그 수량만큼. 두 몫을 각각 내림한다
  * (부분 반품은 여러 번 나뉘므로 매번 내림해 사업자가 손해 보지 않게 한다 — 오차는 몫마다 최대 1원).
  */

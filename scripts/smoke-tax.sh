@@ -568,6 +568,43 @@ contains "위험한 주소는 링크로 내지 않는다" "$(curl -s -b "$B1" "$
 O_UNPAID="$(mkorder "$B1" "$P_TAX" 1)"
 contains "결제 전에는 요청할 수 없다고 알려준다" "$(curl -s -b "$B1" "$SHOP/orders/$O_UNPAID")" '"taxInvoice":{"available":false,"reason":"결제가 확인된 뒤에 요청할 수 있습니다."}'
 
+echo "── 할인을 받은 면세 상품: 면세 금액은 실제로 받은 돈 (정가가 아니다)"
+# 전에는 면세 항목의 정가 × 수량이었다 — 도서에 5,000원 쿠폰을 쓰면 받은 면세 금액은 10,000원인데 15,000원을 면세로 적어
+# 과세분이 줄고 부가세를 덜 신고했다. 영카트도 면세 금액에서 상품 쿠폰을 뺀다
+mk2() {  # mk2 <쿠폰코드> → orderNo — 소설책(면세 15,000) + 과세 상품(11,000)
+  printf '{"items":[{"productId":"%s","quantity":1},{"productId":"%s","quantity":1}],"couponCode":"%s","orderer":{"ordererName":"구매자","ordererPhone":"010-1111-2222","postcode":"06236","address1":"서울"}}' \
+    "$P_FREE" "$P_TAX" "$1" > "$TMP/mk2.json"
+  curl -s -b "$B1" -X POST "$SHOP/orders" -H 'content-type: application/json' --data-binary "@$TMP/mk2.json" | jq_get "['orderNo']"
+}
+VAT_FREE0="$(curl -s -b "$CK" "$SHOP/admin/reports/vat?year=2026&period=2-full" | jq_get "['total']['taxFreeAmount']")"
+TFDAY="$(TZ=Asia/Seoul date +%Y-%m-%d)"
+book_net() { python3 -c "import sys,json;print(sum(p['net'] for p in json.load(sys.stdin)['products'] if p['slug'] == 'book'))"; }
+BOOK_NET0="$(curl -s -b "$CK" "$SHOP/admin/reports/products?from=$TFDAY&to=$TFDAY&limit=100" | book_net)"
+printf '{"code":"BOOK5000","name":"도서 5천원","discount_type":"fixed","discount_value":5000,"target_type":"product","target_product_id":"%s"}' "$P_FREE" > "$TMP/cp1.json"
+check "도서 상품 쿠폰" "$(code -b "$CK" -X POST "$SHOP/admin/coupons" -H 'content-type: application/json' --data-binary "@$TMP/cp1.json")" "200"
+O_TFC="$(mk2 BOOK5000)"
+paynow "$O_TFC"
+TFC_TOTAL="$(psql_q "SELECT total FROM shop_orders WHERE order_no='$O_TFC'")"
+R_TFC="$(curl -s -b "$B1" -X POST "$SHOP/orders/$O_TFC/cash-receipt" -H 'content-type: application/json' \
+  -d '{"kind":"income_deduction","identifier":"01011112222"}')"
+contains "상품 쿠폰을 쓴 면세 상품은 쿠폰을 뺀 금액이 면세 (15,000 − 5,000)" "$R_TFC" '"taxFreeAmount":10000'
+check "  공급가액 + 부가세 + 면세 = 받은 돈" "$(python3 -c "
+import json,sys
+d=json.load(sys.stdin)
+print(d['supplyAmount'] + d['vatAmount'] + d['taxFreeAmount'] == d['total'])" <<< "$R_TFC")|$(echo "$R_TFC" | jq_get "['total']")" "True|$TFC_TOTAL"
+# 주문 전체 10% — 상품 금액 비율로 나눈다(반품 환불액 · 상품별 매출과 같은 몫): 2,600 × 15,000 / 26,000 = 1,500
+printf '{"code":"ALL10","name":"전체 10%%","discount_type":"percent","discount_value":10}' > "$TMP/cp2.json"
+check "주문 전체 쿠폰" "$(code -b "$CK" -X POST "$SHOP/admin/coupons" -H 'content-type: application/json' --data-binary "@$TMP/cp2.json")" "200"
+O_TFA="$(mk2 ALL10)"
+paynow "$O_TFA"
+R_TFA="$(curl -s -b "$B1" -X POST "$SHOP/orders/$O_TFA/tax-invoice" -H 'content-type: application/json' \
+  -d '{"businessNo":"104-81-45690","companyName":"면세상사","ceoName":"김대표","contactEmail":"tax@mail.test"}')"
+check "주문 전체 할인은 면세 상품에도 금액 비율만큼 (세금계산서도 같은 정의): 15,000 − 1,500" \
+  "$(psql_q "SELECT tax_free_amount FROM shop_tax_invoices WHERE order_id=(SELECT id FROM shop_orders WHERE order_no='$O_TFA')")" "13500"
+check "부가세 신고의 면세 매출도 같은 금액만 늘었다 (10,000 + 13,500)" \
+  "$(curl -s -b "$CK" "$SHOP/admin/reports/vat?year=2026&period=2-full" | jq_get "['total']['taxFreeAmount']")" "$((VAT_FREE0 + 23500))"
+check "  상품별 매출의 소설책 순매출도 같은 금액만 늘었다 (한 정의)" \
+  "$(curl -s -b "$CK" "$SHOP/admin/reports/products?from=$TFDAY&to=$TFDAY&limit=100" | book_net)" "$((BOOK_NET0 + 23500))"
 echo
 echo "결과: ${PASS}개 통과, ${FAIL}개 실패"
 # 실측을 남긴다(설정됐을 때만) — README 의 표가 실제와 같은지 CI 가 대조한다.

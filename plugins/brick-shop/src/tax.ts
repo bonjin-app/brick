@@ -26,7 +26,7 @@ import { isUniqueViolation, publicUrl } from "@brick/plugin-sdk";
 import type { Db } from "./types.js";
 import { ShopError } from "./types.js";
 import { t } from "./i18n.js";
-import { orderRefundsJoin } from "./refunds.js";
+import { orderRefundsJoin, orderTaxFreeSql } from "./refunds.js";
 
 export const RECEIPT_KINDS = ["income_deduction", "expense_proof"] as const;
 export type ReceiptKind = (typeof RECEIPT_KINDS)[number];
@@ -186,15 +186,10 @@ function resolveGateway(name: string): CashReceiptGateway {
 //  현금영수증
 // ════════════════════════════════════════════════════
 
-/** 주문의 면세 금액 — 항목 스냅샷 기준 (상품 설정이 바뀌어도 흔들리지 않는다) */
+/** 주문의 면세 금액 — 정의는 refunds.ts 의 orderTaxFreeSql (부가세 신고와 같다) */
 async function taxFreeAmountOf(db: Db, orderId: string): Promise<number> {
   const { rows } = await db.execute(sql`
-    SELECT coalesce(sum(
-      -- 취소된 수량은 뺀다. 남은 것에 대해서만 증빙한다
-      oi.unit_price * (oi.quantity - oi.cancelled_qty)
-    ), 0) AS amount
-    FROM shop_order_items oi
-    WHERE oi.order_id = ${orderId}::uuid AND oi.tax_free = true
+    SELECT ${orderTaxFreeSql} AS amount FROM shop_orders o WHERE o.id = ${orderId}::uuid
   `);
   return Number(rows[0]?.amount ?? 0);
 }
@@ -841,13 +836,8 @@ export async function vatReport(
     WITH paid AS (
       SELECT o.id, o.payment_method,
              o.total - coalesce(r.refunded, 0) AS net,
-             -- 면세 금액은 항목 스냅샷에서 (상품 설정이 바뀌어도 흔들리지 않는다).
-             -- 취소된 수량은 뺀다.
-             coalesce((
-               SELECT sum(oi.unit_price * (oi.quantity - oi.cancelled_qty))
-               FROM shop_order_items oi
-               WHERE oi.order_id = o.id AND oi.tax_free = true
-             ), 0) AS tax_free,
+             -- 면세 금액 — 현금영수증 · 세금계산서와 같은 정의 (항목 스냅샷 · 할인 몫 · 돌려준 금액을 뺀다)
+             ${orderTaxFreeSql} AS tax_free,
              EXISTS (SELECT 1 FROM shop_cash_receipts cr
                      WHERE cr.order_id = o.id AND cr.status = 'issued') AS has_receipt,
              EXISTS (SELECT 1 FROM shop_tax_invoices ti
