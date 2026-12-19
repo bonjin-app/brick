@@ -629,5 +629,6 @@
   "detail.cod": "착불",
   "guide.ownCod": "배송비는 착불입니다 — 결제 금액에 넣지 않고 상품을 받을 때 냅니다.",
   "err.importYesNo": "{column} 칸은 예 · 아니오(1 · 0)로 적어 주세요: \"{value}\"",
-  "err.importNotNumber": "{column} 칸이 숫자가 아닙니다."
+  "err.importNotNumber": "{column} 칸이 숫자가 아닙니다.",
+  "err.ambiguousCategory": "{name} 이라는 분류가 여럿입니다 — {example} 처럼 경로로 적어 주세요"
 }

@@ -305,6 +305,18 @@ export default function PluginResourcePage() {
         <h1 style={{ margin: 0, flex: 1 }}>
           {res.title} <span style={{ color: "var(--color-muted)", fontSize: 15 }}>{t("x.countN", { n: total })}</span>
         </h1>
+        {/*
+          * 내려받기는 **지금 좁힌 그대로**다 — "이 분류만 내려받아 가격을 고친다". 첨부 응답이므로
+          * 링크로 연다(쿠키가 함께 간다). 경로는 basePath 아래만 받는다.
+          */}
+        {res.exportTo && api && !editing && res.exportTo.path.startsWith("/") && !res.exportTo.path.startsWith("//") && (
+          <a href={`${api}${res.exportTo.path}?${(() => {
+            const qs = new URLSearchParams();
+            for (const [k, v] of Object.entries(filterValues)) if (v) qs.set(k, v);
+            if (search) qs.set("q", search);
+            return qs.toString();
+          })()}`} download style={{ ...btn, color: "inherit", textDecoration: "none" }}>{res.exportTo.label}</a>
+        )}
         {res.importFrom && !editing && (
           <button onClick={() => setImporting(true)} style={btn}>{res.importFrom.label}</button>
         )}

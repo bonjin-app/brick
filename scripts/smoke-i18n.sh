@@ -366,6 +366,19 @@ else
   bad "품절 상품을 만들지 못해 재입고 메일을 확인할 수 없다"
 fi
 
+# 상품 내려받기 — 영어 사이트는 붙여넣기의 영문 별칭 머리글과 상태 코드로 쓰고, 그대로 붙여넣으면 돌아간다
+EXP_EN="$(curl -s -b "$CK" "$SHOP_ADM/products/export?q=soldout-en")"
+contains "상품 내려받기 머리글이 영어 (붙여넣기가 읽는 영문 별칭)" "$EXP_EN" '"slug","name","price","list_price"'
+contains "  상태는 코드, 적립은 default" "$EXP_EN" '"selling","","","","","","0","0","default"'
+absent   "  한국어 표기가 남지 않는다" "$EXP_EN" "판매중"
+EXP_EN_RT="$(echo "$EXP_EN" | /usr/bin/python3 -c "
+import json, subprocess, sys
+body = json.dumps({'text': sys.stdin.read()})
+print(subprocess.run(['curl', '-s', '-b', sys.argv[1], '-X', 'POST', sys.argv[2] + '/products/import',
+                      '-H', 'content-type: application/json', '--data-binary', '@-'],
+                     input=body, capture_output=True, text=True).stdout)" "$CK" "$SHOP_ADM")"
+contains "  그대로 붙여넣으면 돌아간다" "$EXP_EN_RT" '"updated":1,"failed":[]'
+
 echo "── 관리 선언 라벨도 언어를 따라간다 (gettext — 원문이 키, 서빙 시점 번역)"
 NAV_EN="$(curl -s -b "$CK" "$API/api/admin/nav")"
 contains "리소스 제목이 영어 (주문→Orders)" "$NAV_EN" '"title":"Orders"'
@@ -459,6 +472,7 @@ for r in res:
     imp = full.get("importFrom") or {}
     look(f"{tag} importFrom.label", imp.get("label"))
     look(f"{tag} importFrom.help", imp.get("help"))
+    look(f"{tag} exportTo.label", (full.get("exportTo") or {}).get("label"))
 print(f"RES={len(res)}")
 print(",".join(bad[:15]))
 PYEOF

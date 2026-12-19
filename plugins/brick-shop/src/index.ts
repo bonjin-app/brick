@@ -20,7 +20,7 @@ import { CASH_RECEIPT_RESOURCE, CATEGORY_RESOURCE, COLLECTION_RESOURCE, GRADE_RE
          PAYMENT_REQUEST_RESOURCE, SHIPPING_ZONE_RESOURCE, SHOP_SETTINGS_RESOURCE, SUBSCRIPTION_RESOURCE,
          TAX_INVOICE_RESOURCE, REPORT_RESOURCE } from "./admin-resources.js";
 import { registerStorefrontBlocks } from "./blocks.js";
-import { importProducts } from "./import.js";
+import { exportProducts, importProducts } from "./import.js";
 import { ORDER_EVENTS, parseRefundAccount, sendOrderMail, virtualAccountText } from "./order-mail.js";
 import {
   createInquiry, createReview, deleteInquiry, deleteReview, findPurchase,
@@ -792,16 +792,17 @@ export default definePlugin(async (ctx) => {
   //  관리자 API (선언한 리소스의 백엔드)
   // ════════════════════════════════════════════════════
   // ── 상품 ────────────────────────────────────────────
-  ctx.registerRoute("GET", "/admin/products", async (req) => {
-    requireAdmin(req);
-    const page = Math.max(1, Number(req.query.page ?? 1));
+  /**
+   * 관리 상품 목록의 조건 — 목록과 내려받기가 함께 쓴다(화면에서 좁힌 그대로 내려받는다).
+   */
+  const adminProductWhere = (query: Record<string, unknown>) => {
     /*
      * 상태·분류로 좁힌다 — 상품이 수백 개면 목록을 넘기며 찾을 수 없다.
      * 분류는 uuid 이므로 모양을 검사한다(아니면 캐스팅에서 500 이 난다).
      */
-    const askedStatus = String(req.query.status ?? "");
+    const askedStatus = String(query.status ?? "");
     const pStatus = askedStatus in PRODUCT_STATUS_LABEL ? askedStatus : "";
-    const askedCat = String(req.query.category ?? "");
+    const askedCat = String(query.category ?? "");
     const pCat = /^[0-9a-f-]{36}$/i.test(askedCat) ? askedCat : "";
     /*
      * 검색 — 이름과 주소(slug).
@@ -811,11 +812,17 @@ export default definePlugin(async (ctx) => {
      * 한다 — 운영자는 전체 이름을 외우지 않는다. `%` 는 이스케이프한다(안 하면
      * 검색어 하나로 전체가 나온다).
      */
-    const q = String(req.query.q ?? "").trim().slice(0, 100);
+    const q = String(query.q ?? "").trim().slice(0, 100);
     const like = `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
-    const prodWhere = sql`WHERE (${pStatus} = '' OR p.status = ${pStatus})
-                            AND (${pCat} = '' OR p.category_id = nullif(${pCat}, '')::uuid)
-                            AND (${q} = '' OR p.name ILIKE ${like} OR p.slug ILIKE ${like})`;
+    return sql`WHERE (${pStatus} = '' OR p.status = ${pStatus})
+                 AND (${pCat} = '' OR p.category_id = nullif(${pCat}, '')::uuid)
+                 AND (${q} = '' OR p.name ILIKE ${like} OR p.slug ILIKE ${like})`;
+  };
+
+  ctx.registerRoute("GET", "/admin/products", async (req) => {
+    requireAdmin(req);
+    const page = Math.max(1, Number(req.query.page ?? 1));
+    const prodWhere = adminProductWhere(req.query as Record<string, unknown>);
     /*
      * 목록은 **목록에 필요한 것만** 준다.
      *
@@ -916,6 +923,16 @@ export default definePlugin(async (ctx) => {
    *
    * 캐시를 한 번만 비운다. 이백 줄마다 비우면 그동안 사이트가 캐시 없이 돈다.
    */
+  /**
+   * 상품 목록 내려받기 — 붙여넣기와 같은 칸의 CSV. 엑셀에서 고쳐 범위를 복사해 붙여넣으면 돌아간다.
+   * 조건은 관리 목록과 같다(상태 · 분류 · 검색어). 칸과 표기는 import.ts 의 exportProducts.
+   */
+  ctx.registerRoute("GET", "/admin/products/export", async (req) => {
+    requireAdmin(req);
+    const { headers, rows } = await exportProducts(db, adminProductWhere(req.query as Record<string, unknown>));
+    return csvReply(`products-${siteToday().replace(/-/g, "")}`, headers, rows);
+  });
+
   ctx.registerRoute("POST", "/admin/products/import", async (req) => {
     requireAdmin(req);
     const result = await importProducts(db, String((req.body as { text?: unknown })?.text ?? ""), { thumbFor });

@@ -387,6 +387,91 @@ print(json.dumps(json.load(sys.stdin).get('importFrom') or {}, ensure_ascii=Fals
 contains "상품 리소스가 가져오기를 선언" "$IMPORT_SPEC" '"/import"'
 contains "예시도 함께 준다" "$IMPORT_SPEC" "mug-white"
 
+echo "── 상품 내려받기 (엑셀에서 고쳐 다시 붙여넣는 왕복)"
+imp_file() {  # imp_file <파일> — 긴 표는 인자로 넘기지 않는다
+  /usr/bin/python3 -c "
+import json, subprocess, sys
+body = json.dumps({'text': open(sys.argv[1], encoding='utf-8').read()})
+print(subprocess.run(['curl', '-s', '-b', sys.argv[3], '-X', 'POST', sys.argv[2] + '/admin/products/import',
+                      '-H', 'content-type: application/json', '--data-binary', '@-'],
+                     input=body, capture_output=True, text=True).stdout)
+" "$1" "$SHOP" "$CK"
+}
+# 내려받은 CSV 의 한 상품 — 칸 이름: 값 을 JSON 으로
+exp_row() {  # exp_row <파일> <주소>
+  /usr/bin/python3 -c "
+import csv, json, sys
+rows = list(csv.reader(open(sys.argv[1], encoding='utf-8-sig', newline='')))
+for r in rows[1:]:
+    if r[0] == sys.argv[2]: print(json.dumps(dict(zip(rows[0], r)), ensure_ascii=False))
+" "$1" "$2"
+}
+# 이름이 같은 분류 둘(왕복의류 > 왕복상의 · 왕복잡화 > 왕복상의)과 엑셀이 망가뜨리기 쉬운 값
+psql_q "INSERT INTO shop_categories (id, slug, name, parent_id) VALUES
+  ('00000000-0000-4000-8000-0000000000c1', 'rt-wear', '왕복의류', NULL),
+  ('00000000-0000-4000-8000-0000000000c2', 'rt-goods', '왕복잡화', NULL),
+  ('00000000-0000-4000-8000-0000000000c3', 'rt-wear-top', '왕복상의', '00000000-0000-4000-8000-0000000000c1'),
+  ('00000000-0000-4000-8000-0000000000c4', 'rt-goods-top', '왕복상의', '00000000-0000-4000-8000-0000000000c2')" >/dev/null
+imp "$(printf '주소\t상품명\t판매가\nimp-rt\t왕복 상품\t8000')" >/dev/null
+psql_q "UPDATE shop_products SET name = '=1+2 특가', summary = '@요약', list_price = 9000, stock = NULL,
+          description = E'- 면 100%\n\"특가\", 세일\t탭\n',
+          category_id = '00000000-0000-4000-8000-0000000000c4', point_mode = 'rate', point_value = 3,
+          image_url = '/uploads/rt0.jpg', images = '[\"/uploads/rt1.jpg\", \"/uploads/rt2.jpg\"]'::jsonb
+        WHERE slug = 'imp-rt'" >/dev/null
+EXP_HDR="$(curl -s -b "$CK" -D - -o "$TMP/export.csv" "$SHOP/admin/products/export")"
+contains "내려받기는 CSV 첨부" "$EXP_HDR" "text/csv"
+contains "  파일 이름에 날짜" "$EXP_HDR" 'filename="products-'
+check "비관리자는 내려받을 수 없다" "$(code "$SHOP/admin/products/export")" "403"
+contains "머리글은 붙여넣기가 읽는 칸 이름" "$(head -1 "$TMP/export.csv")" '"주소","상품명","판매가","정가"'
+RT_ROW="$(exp_row "$TMP/export.csv" imp-rt)"
+jrt() { echo "$RT_ROW" | jq_get "['$1']"; }
+check "수식으로 읽힐 상품명은 ' 를 붙인다 (CSV 수식 주입)" "$(jrt 상품명)" "'=1+2 특가"
+check "  @ 로 시작하는 요약도" "$(jrt 요약)" "'@요약"
+contains "  - 로 시작하는 설명도 (엑셀이 #NAME? 으로 바꾼다)" "$(jrt 설명)" "'- 면 100%"
+check "이름이 겹치는 분류는 경로로" "$(jrt 분류)" "왕복잡화 > 왕복상의"
+check "적립 · 추가이미지 · 빈 재고 · 상태를 붙여넣기의 표기로" "$(jrt 적립)|$(jrt 추가이미지)|$(jrt 재고)|$(jrt 상태)|$(jrt 쿠폰제외)" "3%|/uploads/rt1.jpg | /uploads/rt2.jpg||판매중|0"
+check "관리 목록의 조건대로 좁힌다 (검색어)" "$(curl -s -b "$CK" "$SHOP/admin/products/export?q=imp-rt" | /usr/bin/python3 -c "
+import csv, sys
+print(len(list(csv.reader(sys.stdin))) - 1)")" "1"
+check "  상태로도" "$(curl -s -b "$CK" "$SHOP/admin/products/export?status=hidden" | /usr/bin/python3 -c "
+import csv, sys
+print(len(list(csv.reader(sys.stdin))) - 1)")" "$(psql_q "SELECT count(*) FROM shop_products WHERE status = 'hidden'")"
+# 왕복 — 내려받은 그대로 붙여넣으면 바뀌는 것이 없어야 한다 (모든 상품, 모든 칸)
+SNAP_SQL="SELECT md5(string_agg((to_jsonb(p) - 'updated_at')::text, ',' ORDER BY slug)) AS h FROM shop_products p"
+SNAP0="$(psql_q "$SNAP_SQL")"
+N_PROD="$(psql_q "SELECT count(*) FROM shop_products")"
+RT1="$(imp_file "$TMP/export.csv")"
+contains "내려받은 CSV 를 그대로 붙여넣으면 모두 수정으로 ($N_PROD 개)" "$RT1" "\"updated\":$N_PROD"
+contains "  실패한 줄이 없다" "$RT1" '"failed":[]'
+check "  바뀐 것이 없다 (설명의 줄바꿈 · 따옴표 · 탭, 겹치는 분류, 적립, 이미지)" "$(psql_q "$SNAP_SQL")" "$SNAP0"
+# 엑셀에서 열어 고친 뒤 복사한 것 — 탭 구분, 줄바꿈이 든 칸만 따옴표로 감싼다. ' 는 엑셀이 떼어 낸다
+/usr/bin/python3 -c "
+import csv, sys
+rows = list(csv.reader(open(sys.argv[1], encoding='utf-8-sig', newline='')))
+def xl(c):
+    if c.startswith(\"'\"): c = c[1:]
+    return '\"' + c.replace('\"', '\"\"') + '\"' if any(ch in c for ch in '\t\n\r') else c
+out = []
+for r in rows:
+    if r[0] == 'imp-rt': r[2] = '7777'
+    out.append('\t'.join(xl(c) for c in r))
+open(sys.argv[2], 'w', encoding='utf-8').write('\r\n'.join(out) + '\r\n')
+" "$TMP/export.csv" "$TMP/excel.tsv"
+SNAP_EXCEPT_SQL="SELECT md5(string_agg((to_jsonb(p) - 'updated_at' - CASE WHEN slug = 'imp-rt' THEN 'price' ELSE '' END)::text, ',' ORDER BY slug)) AS h FROM shop_products p"
+SNAP1="$(psql_q "$SNAP_EXCEPT_SQL")"
+RT2="$(imp_file "$TMP/excel.tsv")"
+contains "엑셀에서 고쳐 복사한 표(탭 · 줄바꿈 칸은 따옴표)도 실패 없이" "$RT2" '"failed":[]'
+check "  고친 판매가만 바뀐다" "$(psql_q "SELECT price FROM shop_products WHERE slug = 'imp-rt'")" "7777"
+check "  줄을 바꿔 적은 설명이 한 칸으로 돌아온다 (전에는 줄마다 부서졌다)" "$(psql_q "SELECT md5(description) AS x FROM shop_products WHERE slug = 'imp-rt'")" "$(psql_q "SELECT md5(E'- 면 100%\n\"특가\", 세일\t탭\n') AS x")"
+check "  나머지는 그대로" "$(psql_q "$SNAP_EXCEPT_SQL")" "$SNAP1"
+# 분류 이름이 겹치면 아무 쪽으로나 넣지 않는다
+contains "이름이 겹치는 분류는 실패로 (전에는 나중에 읽힌 쪽으로 조용히 들어갔다)" "$(imp "$(printf '주소\t상품명\t분류\nimp-rt\t=1+2 특가\t왕복상의')")" "왕복의류 > 왕복상의"
+imp "$(printf '주소\t상품명\t분류\nimp-rt\t=1+2 특가\t왕복의류 > 왕복상의')" >/dev/null
+check "  경로로 적으면 그 분류" "$(psql_q "SELECT category_id FROM shop_products WHERE slug = 'imp-rt'")" "00000000-0000-4000-8000-0000000000c3"
+imp "$(printf '주소\t상품명\t판매가\nimp-q\t"특가" 머그\t1000')" >/dev/null
+check "따옴표로 시작하기만 한 칸은 글자 그대로" "$(psql_q "SELECT name FROM shop_products WHERE slug = 'imp-q'")" '"특가" 머그'
+contains "상품 리소스가 내려받기를 선언" "$(curl -s -b "$CK" "$API/api/admin/resources/brick-shop/products")" '"exportTo":{"path":"/export"'
+
 echo "── 답변 대기만 보기 (대시보드가 보낸 그 후기·문의)"
 REV_ALL="$(curl -s -b "$CK" "$SHOP/admin/reviews" | jq_get "['total']")"
 REV_WAIT="$(curl -s -b "$CK" "$SHOP/admin/reviews?reply=waiting" | jq_get "['total']")"

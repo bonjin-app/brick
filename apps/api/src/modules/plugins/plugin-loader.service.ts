@@ -493,6 +493,7 @@ export class PluginLoaderService implements OnModuleInit {
       importFrom: resource.importFrom
         ? { ...resource.importFrom, label: tr(resource.importFrom.label), help: tr(resource.importFrom.help) }
         : undefined,
+      exportTo: resource.exportTo ? { ...resource.exportTo, label: tr(resource.exportTo.label) } : undefined,
     };
   }
 
