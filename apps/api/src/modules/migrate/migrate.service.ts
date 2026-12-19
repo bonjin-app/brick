@@ -18,7 +18,7 @@ import {
 } from "./gnuboard-map.js";
 import {
   YC_TABLES, address, categoryParentId, categorySlug, hasYoungcart, itemImages,
-  itemSlug, itemStatus, orderStatus, parseItemOption, parsePhpStringMap, paymentMethod, postcode, shippingType, itemShipping, itemPoint, YC_LIST_TYPES,
+  itemSlug, itemStatus, orderStatus, parseItemOption, parsePhpStringMap, paymentMethod, postcode, shippingType, itemShipping, itemPoint, YC_LIST_TYPES, youngcartShipping,
 } from "./youngcart-map.js";
 
 /**
@@ -2025,6 +2025,8 @@ export class MigrateService {
       return;
     }
 
+    await this.importShopShipping(dump, tables, prefix, warnings);
+
     /** 영카트 ca_id → Brick 분류 uuid */
     const catMap = new Map<string, string>();
     /** 옛 상품 · 분류 주소 → 새 주소 */
@@ -2660,6 +2662,51 @@ export class MigrateService {
    *   (`ev_tail_html`)은 옮기지 않고 몇 개인지 알린다.
    * - 같은 주소의 기획전이 이미 있으면 건드리지 않는다 — 운영자가 만든 것이거나 지난번에 옮긴 것이다(다시 실행).
    */
+  /**
+   * 쇼핑몰 배송비 (g5_shop_default 의 de_send_cost_*) — 옮기지 않으면 이전한 날부터 Brick 의 기본값
+   * (3,000원 · 50,000원 이상 무료)으로 받는다. 금액별 차등은 구간까지(youngcartShipping).
+   * 운영자가 이미 쇼핑몰 설정을 저장했다면 덮지 않고 영카트 값을 알린다 — 다시 실행해도 운영자가 고친 배송비를 되돌리지 않는다.
+   */
+  private async importShopShipping(
+    dump: string,
+    tables: Map<string, DumpTable>,
+    prefix: string,
+    warnings: string[],
+  ): Promise<void> {
+    const [row] = readRows(dump, `${prefix}${YC_TABLES.default}`, tables);
+    const shipping = youngcartShipping(row as Record<string, unknown> | undefined);
+    if (!shipping) return;
+    const won = (n: number) => `${n.toLocaleString("ko-KR")}원`;
+    const steps = shipping.shippingSteps
+      ? shipping.shippingSteps.split("\n").map((l) => { const [o, f] = l.split("|").map(Number); return `${won(o)} 이상 ${won(f)}`; })
+      : [];
+    const said = shipping.shippingFee === 0 && shipping.freeShippingOver === 0
+      ? "무료배송"
+      : [`기본 ${won(shipping.shippingFee)}`, ...steps, `${won(shipping.freeShippingOver)} 이상 무료`].join(" · ");
+    const { rows: had } = await this.db.execute(sql`
+      SELECT value FROM site_settings WHERE key = 'plugin:brick-shop:settings' LIMIT 1
+    `);
+    const current = (had[0]?.value ?? null) as Record<string, unknown> | null;
+    if (current && "shippingFee" in current) {
+      // 다시 실행 — 이미 같은 배송비면 조용히 지나간다. 운영자가 고쳤으면 덮지 않고 알린다
+      const same = Number(current.shippingFee) === shipping.shippingFee
+        && Number(current.freeShippingOver) === shipping.freeShippingOver
+        && String(current.shippingSteps ?? "") === shipping.shippingSteps;
+      if (!same) {
+        warnings.push(
+          `쇼핑몰 설정이 이미 저장되어 있어 배송비를 덮지 않았습니다. 영카트의 배송비는 ${said} 였습니다 — 관리자 → 쇼핑몰 설정에서 맞춰 주세요.`,
+        );
+      }
+      return;
+    }
+    await this.db.execute(sql`
+      INSERT INTO site_settings (key, value, updated_at)
+      VALUES ('plugin:brick-shop:settings', ${JSON.stringify(shipping)}::jsonb, now())
+      ON CONFLICT (key) DO UPDATE SET value = site_settings.value || ${JSON.stringify(shipping)}::jsonb, updated_at = now()
+    `);
+    warnings.push(`영카트의 배송비를 옮겼습니다 — ${said}.`);
+  }
+
   private async importShopEvents(
     dump: string,
     tables: Map<string, DumpTable>,

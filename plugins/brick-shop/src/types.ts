@@ -84,6 +84,12 @@ export interface ShopSettings {
   shippingFee: number;
   /** 이 금액 이상이면 무료배송. 0이면 무료배송 없음 */
   freeShippingOver: number;
+  /**
+   * 금액별 차등 배송비 (영카트 de_send_cost_case "차등") — 기본 배송비와 무료배송 기준 사이의 구간.
+   * 한 줄에 "금액|배송비": 주문 금액이 그 금액 이상이면 그 배송비. 저장할 때 금액 순으로 고쳐 둔다.
+   * 비면 기본 배송비 하나다. 계산은 shipping.ts 의 baseShippingFee.
+   */
+  shippingSteps?: string;
   /** 무통장입금 안내 계좌 */
   bankAccount: string;
   /** 상품 목록 페이지당 개수 */
@@ -144,6 +150,7 @@ export interface ShopSettings {
 export const DEFAULT_SETTINGS: ShopSettings = {
   shippingFee: 3000,
   freeShippingOver: 50000,
+  shippingSteps: "",
   bankAccount: "",
   pageSize: 20,
   notifyOrderMail: true,

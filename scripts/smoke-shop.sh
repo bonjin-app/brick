@@ -1927,6 +1927,26 @@ imp "$(printf '주소\t상품명\t판매가\t상품별배송비\t배송비선택
 check "붙여넣기의 배송비선택 칸" "$(psql_q "SELECT shipping_choice::text AS x FROM shop_products WHERE slug = 'imp-choice'")" "true"
 contains "  내려받기에도 같은 칸" "$(curl -s -b "$CK" "$SHOP/admin/products/export?q=imp-choice" | head -1)" '"배송비선택"'
 
+echo "── 금액별 차등 배송비 (영카트 de_send_cost_case 차등)"
+# 기본 3,000 · 2만 원부터 2,500 · 3만 원부터 2,000 · 5만 원부터 무료. 순서를 뒤섞고 쉼표 · "원" 을 섞어 적어도 읽는다
+setship() { # setship <구간 텍스트> → 응답
+  curl -s -b "$CK" "$SHOP/admin/settings" | /usr/bin/python3 -c "import json,sys;d=json.load(sys.stdin);d['shippingFee']=3000;d['freeShippingOver']=50000;d['shippingSteps']=sys.argv[1];print(json.dumps(d))" "$1" > "$TMP/steps.json"
+  curl -s -b "$CK" -X PUT "$SHOP/admin/settings" -H 'content-type: application/json' --data-binary "@$TMP/steps.json"
+}
+setship "$(printf '30,000|2000\n\n20000원 | 2,500원')" > /dev/null
+check "저장할 때 금액 순 \"금액|배송비\" 로 고쳐 둔다" "$(curl -s -b "$CK" "$SHOP/admin/settings" | /usr/bin/python3 -c "import json,sys;print(json.load(sys.stdin)['shippingSteps'].replace(chr(10),';'))")" "20000|2500;30000|2000"
+check "구간마다 배송비 (5천 3,000 · 2만 2,500 · 2만 5천 2,500 · 3만 2,000 · 5만 무료)" "$(for n in 1 4 5 6 10; do codq "$SHD:$n" | cut -d'|' -f1; done | tr '\n' ',')" "3000,2500,2500,2000,0,"
+check "  상품별 배송비 상품은 구간에 넣지 않는다 (소파 20,000 + 수건 5,000 → 기본 3,000)" "$(codq "$SHA:1" "$SHD:1" | cut -d'|' -f1)" "23000"
+STPAGE="$(page_html shop/ship-towel)"
+contains "상품 화면이 구간을 적는다" "$STPAGE" "3,000원 · 20,000원 이상 2,500원 · 30,000원 이상 2,000원 (50,000원 이상 무료)"
+contains "  구매 안내도" "$STPAGE" "주문 금액이 20,000원 이상이면 2,500원, 30,000원 이상이면 2,000원입니다."
+contains "읽지 못한 줄은 거절하고 몇 번째 줄인지 알린다" "$(setship "$(printf '20000|2500\n삼만|2000')")" "2번째 줄을 읽지 못했습니다"
+contains "  무료배송 기준 이상의 구간은 거절한다 (쓰이지 않는다)" "$(setship "$(printf '20000|2500\n60000|1000')")" "무료배송 기준 금액보다 작아야"
+contains "  같은 금액 둘도" "$(setship "$(printf '20000|2500\n20,000|2000')")" "같은 금액이 두 번"
+check "  거절된 저장은 구간을 바꾸지 않는다" "$(codq "$SHD:4" | cut -d'|' -f1)" "2500"
+setship "" > /dev/null
+check "비우면 기본 배송비 하나 (2만 원도 3,000)" "$(codq "$SHD:4" | cut -d'|' -f1)" "3000"
+
 echo "결과: ${PASS}개 통과, ${FAIL}개 실패"
 # 실측을 남긴다(설정됐을 때만) — README 의 표가 실제와 같은지 CI 가 대조한다.
 # 표의 숫자는 조용히 썩는다: 단언을 더해도 아무도 그 줄을 고치지 않는다.

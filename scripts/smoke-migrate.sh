@@ -527,6 +527,11 @@ contains "  상품별 배송비를 옮긴 상품 수를 알린다" "$RUN" "상�
 check "  착불은 착불로 (단종된 상품) · 사용자선택은 사용자선택으로 (운동화)" "$(psql_q "SELECT string_agg(name || '=' || shipping_cod || '/' || shipping_choice, ',' ORDER BY name) AS x FROM shop_products WHERE name IN ('운동화', '단종된 상품', '기본 티셔츠')")" "기본 티셔츠=false/false,단종된 상품=true/false,운동화=false/true"
 contains "  착불로 옮겼다고 알린다" "$RUN" "착불로 받던 상품 1개를 착불로 옮겼습니다"
 contains "  사용자선택을 옮겼다고 알린다 (고르지 않으면 선불)" "$RUN" "사용자선택) 1개를 옮겼습니다 — 손님이 주문서에서 선불 · 착불을 고르고"
+# 쇼핑몰 배송비 (g5_shop_default) — 예전에는 옮기지 않아 Brick 기본값(3,000원 · 5만 원 이상 무료)으로 받았다.
+# 픽스처는 상한가 "30000;20,000원;50000" · 배송비 "3000;4000;2000" — 숫자만 읽고 금액 순으로
+SHOPSET() { psql_q "SELECT (value->>'shippingFee') || '|' || replace(value->>'shippingSteps', E'\n', ';') || '|' || (value->>'freeShippingOver') AS x FROM site_settings WHERE key = 'plugin:brick-shop:settings'"; }
+check "영카트 금액별 차등 배송비 → 기본 4,000 · 2만 원부터 3,000 · 3만 원부터 2,000 · 5만 원부터 무료" "$(SHOPSET)" "4000|20000|3000;30000|2000|50000"
+contains "  옮겼다고 알린다" "$RUN" "영카트의 배송비를 옮겼습니다 — 기본 4,000원 · 20,000원 이상 3,000원 · 30,000원 이상 2,000원 · 50,000원 이상 무료."
 # 최소 · 최대 구매수량 — 청바지 2~5개. 티셔츠의 최소 1 은 제한이 없는 것과 같다
 check "최소 · 최대 구매수량을 옮긴다 (영카트의 최소 1 은 제한 없음)" "$(psql_q "SELECT string_agg(name || '=' || buy_min_qty || '/' || buy_max_qty, ',' ORDER BY name) AS x FROM shop_products WHERE name IN ('청바지', '기본 티셔츠')")" "기본 티셔츠=0/0,청바지=2/5"
 contains "  옮긴 상품 수를 알린다" "$RUN" "상품 1개의 최소 · 최대 구매수량"
@@ -718,6 +723,13 @@ check "게시글 중복 없음 (게시판이 이미 있어도 글을 다시 넣�
 check "댓글 중복 없음 (이미 옮긴 글의 댓글을 다시 붙이지 않는다)" "$(psql_q "SELECT count(*) AS n FROM board_comments")" "2"
 check "첨부 중복 없음" "$(psql_q "SELECT count(*) AS n FROM board_attachments")" "3"
 contains "다시 실행하면 이미 옮긴 글은 건너뛴다" "$RUN2" '"posts":{"created":0,"skipped":6}'
+absent "다시 실행해도 같은 배송비면 조용하다" "$RUN2" "배송비를 덮지 않았습니다"
+# 운영자가 쇼핑몰 설정에서 배송비를 고친 뒤 다시 실행해도 덮지 않는다
+curl -s -b "$CK" "$API/api/plugins/brick-shop/admin/settings" | python3 -c "import json,sys;d=json.load(sys.stdin);d['shippingFee']=2500;d['shippingSteps']='';print(json.dumps(d))" > "$TMP/shopset.json"
+curl -s -b "$CK" -X PUT "$API/api/plugins/brick-shop/admin/settings" -H 'content-type: application/json' --data-binary "@$TMP/shopset.json" -o /dev/null
+RUN4="$(curl -s -b "$CK" -X POST "$MG/run" -H 'content-type: application/json' --data-binary "@$TMP/body.json")"
+check "운영자가 고친 배송비는 다시 실행해도 그대로" "$(SHOPSET)" "2500||50000"
+contains "  덮지 않고 영카트의 값을 알린다" "$RUN4" "배송비를 덮지 않았습니다. 영카트의 배송비는 기본 4,000원"
 absent "다시 실행해도 지난번에 옮긴 메뉴를 '이미 있다' 고 하지 않는다" "$RUN2" "머리 메뉴가 이미 있어"
 contains "옛 주소는 지운 하나만 새로 센다 (나머지는 이미 이어져 있다)" "$RUN2" '"legacyUrls":1,'
 check "대응표가 생기기 전에 옮긴 글도 알아보고 옛 주소를 다시 잇는다" "$(psql_q "SELECT l.target_id::text = p.id::text AS same FROM legacy_urls l JOIN board_posts p ON p.title = '비밀글입니다' WHERE l.source = 'board:free:2'")" "true"

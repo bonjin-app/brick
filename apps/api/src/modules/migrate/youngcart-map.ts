@@ -217,7 +217,50 @@ export const YC_TABLES = {
   cart: "shop_cart",
   itemUse: "shop_item_use",
   itemQa: "shop_item_qa",
+  /** 쇼핑몰 설정 한 행 — 배송비 유형(de_send_cost_case) · 상한가(de_send_cost_limit) · 배송비(de_send_cost_list) */
+  default: "shop_default",
 } as const;
+
+/**
+ * 영카트 쇼핑몰 배송비 → Brick 쇼핑몰 설정 (기본 배송비 · 금액별 차등 구간 · 무료배송 기준).
+ *
+ * 영카트 "금액별차등" 은 상한가 L1;L2;…;Ln 과 배송비 F1;F2;…;Fn 이다 — 주문 금액이 Lk 미만인 첫 구간의 Fk,
+ * 모든 상한가 이상이면 무료(shop.lib.php get_sendcost). Brick 은 기본 배송비 F1, 구간 "Lk 이상이면 Fk+1",
+ * 무료배송 기준 Ln 이다 — 같은 금액에 같은 배송비가 나온다. "무료배송" 은 기본 배송비 0.
+ * 상한가는 영카트처럼 숫자만 읽고(쉼표 · "원" 을 버린다) 금액 순으로 놓는다 — 영카트는 적힌 순서대로 첫 구간을
+ * 고르므로 순서가 뒤섞인 설정은 영카트에서도 뜻대로 돌지 않았다. 읽을 구간이 없으면 null(옮기지 않는다).
+ */
+export function youngcartShipping(row: Record<string, unknown> | undefined): {
+  shippingFee: number;
+  freeShippingOver: number;
+  shippingSteps: string;
+} | null {
+  if (!row) return null;
+  const kind = String(row.de_send_cost_case ?? "").trim();
+  if (kind === "무료") return { shippingFee: 0, freeShippingOver: 0, shippingSteps: "" };
+  if (kind !== "차등") return null;
+  const nums = (v: unknown) => String(v ?? "").split(";").map((x) => Number(x.replace(/[^0-9]/g, "") || "NaN"));
+  const limits = nums(row.de_send_cost_limit);
+  const fees = nums(row.de_send_cost_list);
+  const seen = new Set<number>();
+  const pairs: Array<{ limit: number; fee: number }> = [];
+  for (let i = 0; i < Math.min(limits.length, fees.length); i++) {
+    const limit = limits[i];
+    const fee = fees[i];
+    if (!Number.isSafeInteger(limit) || !Number.isSafeInteger(fee) || limit <= 0 || seen.has(limit)) continue;
+    seen.add(limit);
+    pairs.push({ limit, fee: Math.min(fee, 10_000_000) });
+  }
+  if (!pairs.length) return null;
+  pairs.sort((a, b) => a.limit - b.limit);
+  return {
+    shippingFee: pairs[0].fee,
+    freeShippingOver: pairs[pairs.length - 1].limit,
+    // 구간 금액은 쇼핑몰 설정이 받는 범위(1억 원)까지 — 그 위는 무료배송 기준이 마지막 상한가로 대신한다
+    shippingSteps: pairs.slice(1).map((p, i) => ({ over: pairs[i].limit, fee: p.fee }))
+      .filter((x) => x.over <= 100_000_000).map((x) => `${x.over}|${x.fee}`).join("\n"),
+  };
+}
 
 /** 덤프에 영카트가 있는가 */
 export function hasYoungcart(tables: Map<string, unknown>, prefix: string): boolean {

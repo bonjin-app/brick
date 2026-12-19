@@ -634,6 +634,10 @@
   "checkout.payNow": "주문할 때 결제",
   "checkout.payOnDelivery": "받을 때 지불 (착불)",
   "err.importYesNo": "{column} 칸은 예 · 아니오(1 · 0)로 적어 주세요: \"{value}\"",
+  "err.shippingStepLine": "금액별 배송비 {n}번째 줄을 읽지 못했습니다 — \"30000|2000\" 처럼 금액과 배송비를 | 로 나눠 적어 주세요.",
+  "detail.stepFee": " · {over} 이상 {fee}",
+  "guide.shippingSteps": "주문 금액이 {steps}입니다.",
+  "guide.stepItem": "{over} 이상이면 {fee}",
   "err.importNotNumber": "{column} 칸이 숫자가 아닙니다.",
   "err.ambiguousCategory": "{name} 이라는 분류가 여럿입니다 — {example} 처럼 경로로 적어 주세요"
 }

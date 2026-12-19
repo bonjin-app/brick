@@ -5,6 +5,7 @@ import { definePlugin, isUniqueViolation, isValidBusinessNo, maskEmail, rawRespo
 import { sql } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 import { t } from "./i18n.js";
+import { parseShippingSteps } from "./shipping.js";
 import { registerShopDashboard, waitingReplies } from "./dashboard.js";
 import { buildReport } from "./report-view.js";
 import { DEFAULT_SETTINGS, ORDER_STATUS, PRODUCT_STATUS_LABEL, ShopError, STATUS_LABEL, STATUS_TRANSITIONS, escapeHtml, pgArray, won,
@@ -3050,9 +3051,11 @@ export default definePlugin(async (ctx) => {
   ctx.registerRoute("PUT", "/admin/settings", async (req) => {
     requireAdmin(req);
     const b = req.body as Partial<ShopSettings>;
+    const freeShippingOver = Math.max(0, Math.floor(Number(b.freeShippingOver ?? DEFAULT_SETTINGS.freeShippingOver)));
     const next: ShopSettings = {
       shippingFee: Math.max(0, Math.floor(Number(b.shippingFee ?? DEFAULT_SETTINGS.shippingFee))),
-      freeShippingOver: Math.max(0, Math.floor(Number(b.freeShippingOver ?? DEFAULT_SETTINGS.freeShippingOver))),
+      freeShippingOver,
+      shippingSteps: normalizeShippingSteps(b.shippingSteps, freeShippingOver),
       bankAccount: String(b.bankAccount ?? "").slice(0, 200),
       notifyOrderMail: b.notifyOrderMail !== false,
       // 문자는 요금이 나간다 — 명시적으로 켠 경우에만 참이다(기본 꺼짐)
@@ -3520,6 +3523,24 @@ export default definePlugin(async (ctx) => {
 /* ── 검증 헬퍼 ──────────────────────────────────────── */
 
 /** 선언한 이름을 먼저, 없으면 예전 카멜 이름을 — 둘 다 비면 undefined */
+/**
+ * 금액별 차등 배송비를 저장할 모양으로 — 금액 순으로 "금액|배송비" 줄. 읽지 못한 줄 · 같은 금액 둘 ·
+ * 무료배송 기준 이상의 구간(그 금액부터는 이미 무료라 쓰이지 않는다)은 거절한다 — 조용히 버리면 운영자는
+ * 적은 구간이 있는 줄 안다.
+ */
+function normalizeShippingSteps(v: unknown, freeShippingOver: number): string {
+  const { steps, badLine } = parseShippingSteps(typeof v === "string" ? v.slice(0, 2000) : "");
+  if (badLine !== null) throw new ShopError(400, t("err.shippingStepLine", { n: badLine }));
+  if (steps.length > 20) throw new ShopError(400, "금액별 배송비 구간은 20개까지입니다.");
+  if (new Set(steps.map((x) => x.over)).size !== steps.length) {
+    throw new ShopError(400, "금액별 배송비에 같은 금액이 두 번 있습니다.");
+  }
+  if (freeShippingOver > 0 && steps.some((x) => x.over >= freeShippingOver)) {
+    throw new ShopError(400, "금액별 배송비의 금액은 무료배송 기준 금액보다 작아야 합니다.");
+  }
+  return steps.map((x) => `${x.over}|${x.fee}`).join("\n");
+}
+
 /**
  * 주문서가 보낸 "배송비를 받을 때 낼 상품" — 문자열 배열만 받는다. 어느 상품에 들을지는 견적이 정한다
  * (손님이 고를 수 있는 상품만, pricing.ts) — 여기서는 모양만 본다.

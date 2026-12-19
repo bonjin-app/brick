@@ -13,7 +13,7 @@ import { sql } from "drizzle-orm";
 import { escapeHtml, won, type Db, type ShopSettings } from "./types.js";
 import { t, moneyFnScript } from "./i18n.js";
 import { WITHDRAWAL_DAYS } from "./returns.js";
-import { hasOwnShipping, type ProductShipping } from "./shipping.js";
+import { hasOwnShipping, parseShippingSteps, type ProductShipping } from "./shipping.js";
 
 /** 상품의 분류 경로 — 맨 위 분류부터 (숨긴 분류는 링크하지 않고 이름만 뺀다) */
 export async function categoryTrail(db: Db, categoryId: string | null): Promise<Array<{ slug: string; name: string }>> {
@@ -58,6 +58,15 @@ export function sectionNavHtml(reviewCount: number, inquiryCount: number): strin
  * 숫자는 설정에서, 문장은 법에서 온다. 반품 배송비가 "단순 변심이면 고객, 불량·오배송이면 판매자" 인 것은
  * 반품 계산(returns.ts 의 REASON_CODES)과 같은 규칙이다 — 안내와 실제 청구가 다르면 분쟁이 된다.
  */
+/** 금액별 차등 배송비 한 문장 — 주문서가 받는 구간 그대로 (shipping.ts) */
+function stepsGuide(s: ShopSettings): string {
+  const steps = parseShippingSteps(s.shippingSteps).steps;
+  if (!steps.length) return "";
+  return " " + t("guide.shippingSteps", {
+    steps: steps.map((x) => t("guide.stepItem", { over: won(x.over), fee: won(x.fee) })).join(", "),
+  });
+}
+
 export function purchaseGuideHtml(s: ShopSettings, product: ProductShipping | null): string {
   // 상품별 배송비 — 주문서가 받는 그대로 적는다(shipping.ts). 쇼핑몰 기본 문구를 적으면 안내와 청구가 다르다
   const own = product && hasOwnShipping(product)
@@ -73,9 +82,9 @@ export function purchaseGuideHtml(s: ShopSettings, product: ProductShipping | nu
     ? t("guide.freeShipping")
     : own !== null
       ? own
-      : s.freeShippingOver > 0
-      ? t("guide.shippingFeeOver", { fee: won(s.shippingFee), over: won(s.freeShippingOver) })
-      : t("guide.shippingFee", { fee: won(s.shippingFee) });
+      : (s.freeShippingOver > 0
+        ? t("guide.shippingFeeOver", { fee: won(s.shippingFee), over: won(s.freeShippingOver) })
+        : t("guide.shippingFee", { fee: won(s.shippingFee) })) + stepsGuide(s);
   const extra = (text: string | undefined) =>
     text && text.trim() ? `<p class="brick-guide-own">${escapeHtml(text.trim())}</p>` : "";
   return `<section id="brick-pd-guide" class="brick-pd-guide" aria-labelledby="brick-pd-guide-h">

@@ -699,6 +699,9 @@ export const SHOP_SETTINGS_RESOURCE: AdminResource = {
     { name: "shippingFee", label: "기본 배송비", type: "money", required: true },
     { name: "freeShippingOver", label: "무료배송 기준 금액", type: "money",
       help: "이 금액 이상이면 배송비를 받지 않습니다. 0 이면 무료배송이 없습니다." },
+    // 금액별 차등 (영카트 de_send_cost_case "차등") — 계산은 shipping.ts 의 baseShippingFee
+    { name: "shippingSteps", label: "금액별 차등 배송비", type: "textarea", placeholder: "20000|2500\n30000|2000",
+      help: "주문 금액이 이 금액 이상이면 기본 배송비 대신 이 배송비를 받습니다(영카트의 금액별 차등). 한 줄에 금액|배송비 — 예: 20000|2500 과 30000|2000 을 적으면 2만 원 미만은 기본 배송비, 2만 원부터 2,500원, 3만 원부터 2,000원, 무료배송 기준 금액부터 무료입니다. 무료배송 기준보다 작은 금액만 적고, 비우면 기본 배송비 하나입니다." },
     { name: "returnShippingFee", label: "반품 배송비", type: "money",
       help: "단순 변심 반품에서 고객이 부담하는 반송비입니다. 불량·오배송은 이 값을 쓰지 않습니다." },
     { name: "pageSize", label: "상품 목록 개수", type: "number", required: true,

@@ -28,6 +28,50 @@ export interface ProductShipping {
   shippingChoice: boolean;
 }
 
+/** 금액별 차등 배송비의 한 구간 — 주문 금액이 over 이상이면 fee */
+export interface ShippingStep {
+  over: number;
+  fee: number;
+}
+
+type BaseShippingSettings = Pick<ShopSettings, "shippingFee" | "freeShippingOver" | "shippingSteps">;
+
+/**
+ * "금액|배송비" 줄들 → 구간(금액 오름차순). 빈 줄은 건너뛴다.
+ * 잘못된 줄이 있으면 그 줄 번호를 준다 — 저장(설정 화면)은 거절하고, 계산은 저장된(이미 검사한) 값만 읽는다.
+ */
+export function parseShippingSteps(text: string | null | undefined): { steps: ShippingStep[]; badLine: number | null } {
+  const steps: ShippingStep[] = [];
+  const lines = String(text ?? "").split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (!line) continue;
+    const m = /^([\d,]+)\s*(?:원)?\s*[|:]\s*([\d,]+)\s*(?:원)?$/.exec(line);
+    const over = m ? Number(m[1].replace(/,/g, "")) : NaN;
+    const fee = m ? Number(m[2].replace(/,/g, "")) : NaN;
+    if (!Number.isSafeInteger(over) || !Number.isSafeInteger(fee) || over <= 0 || over > 100_000_000 || fee > 10_000_000) {
+      return { steps: [], badLine: i + 1 };
+    }
+    steps.push({ over, fee });
+  }
+  steps.sort((a, b) => a.over - b.over);
+  return { steps, badLine: null };
+}
+
+/**
+ * 쇼핑몰 기본 배송비 — 무료배송 기준 이상이면 0, 아니면 넘은 구간 중 가장 높은 구간의 배송비, 구간을 하나도
+ * 넘지 않았으면 기본 배송비. 영카트의 금액별 차등(get_sendcost)과 같은 모양이다 — 영카트 "20000;30000 / 4000;3000" 은
+ * 기본 배송비 4,000 · "20000|3000" · 무료배송 기준 30,000 이다.
+ */
+export function baseShippingFee(amount: number, s: BaseShippingSettings): number {
+  if (s.freeShippingOver > 0 && amount >= s.freeShippingOver) return 0;
+  let fee = Math.max(0, Math.floor(s.shippingFee));
+  for (const step of parseShippingSteps(s.shippingSteps).steps) {
+    if (amount >= step.over) fee = step.fee;
+  }
+  return fee;
+}
+
 /** DB 행(shop_products 의 free_shipping · shipping_*)에서 */
 export function productShipping(row: Record<string, unknown>): ProductShipping {
   const n = (v: unknown) => Math.max(0, Math.floor(Number(v ?? 0)) || 0);
@@ -82,7 +126,7 @@ export function orderShipping(
   lines: ShippingLine[],
   subtotal: number,
   discount: number,
-  settings: Pick<ShopSettings, "shippingFee" | "freeShippingOver">,
+  settings: BaseShippingSettings,
 ): ShippingResult {
   const own = new Map<string, { p: ProductShipping; amount: number; qty: number }>();
   let ownSubtotal = 0;
@@ -110,9 +154,8 @@ export function orderShipping(
   // 할인은 상품 금액에 비례해 나눈다 — 상품별 배송비 상품이 없으면 subtotal - discount 그대로다
   const rest = subtotal - ownSubtotal;
   const baseAmount = subtotal > 0 ? rest - Math.floor((discount * rest) / subtotal) : 0;
-  const baseFee = needsBase && !(settings.freeShippingOver > 0 && baseAmount >= settings.freeShippingOver)
-    ? Math.max(0, Math.floor(settings.shippingFee))
-    : 0;
+  // 기본 배송비 — 금액별 차등 구간까지 (baseShippingFee)
+  const baseFee = needsBase ? baseShippingFee(baseAmount, settings) : 0;
   return { fee: ownFee + baseFee, baseFee, baseAmount, codFee };
 }
 
@@ -123,7 +166,7 @@ export function orderShipping(
 export function singleItemShipping(
   p: ProductShipping,
   price: number,
-  settings: Pick<ShopSettings, "shippingFee" | "freeShippingOver">,
+  settings: BaseShippingSettings,
 ): number {
   const r = orderShipping([{ ...p, productId: "-", lineTotal: price, quantity: 1 }], price, 0, settings);
   return r.codFee > 0 ? -1 : r.fee;

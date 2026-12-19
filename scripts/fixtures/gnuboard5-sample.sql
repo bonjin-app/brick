@@ -419,6 +419,17 @@ INSERT INTO `g5_visit` VALUES (1,'203.0.113.45');
 --   - 금액이 맞지 않는 주문 (할인으로 흡수해야 한다)
 -- ═════════════════════════════════════════════════════
 
+-- 쇼핑몰 설정 — 배송비 금액별 차등. 상한가의 순서가 뒤섞이고 "20,000원" 처럼 적혀도 영카트는 숫자만 읽는다
+CREATE TABLE `g5_shop_default` (
+  `de_admin_company_name` varchar(255) NOT NULL DEFAULT '',
+  `de_send_cost_case` varchar(255) NOT NULL DEFAULT '',
+  `de_send_cost_limit` varchar(255) NOT NULL DEFAULT '',
+  `de_send_cost_list` varchar(255) NOT NULL DEFAULT ''
+) ENGINE=MyISAM DEFAULT CHARSET=utf8;
+
+INSERT INTO `g5_shop_default` VALUES
+('샘플상점','차등','30000;20,000원;50000','3000;4000;2000');
+
 CREATE TABLE `g5_shop_category` (
   `ca_id` varchar(10) NOT NULL DEFAULT '',
   `ca_name` varchar(255) NOT NULL DEFAULT '',

@@ -1,7 +1,7 @@
 import { infoNoticeHtml } from "./info-notice.js";
 import { pointMode, previewProductEarn } from "./product-point.js";
 import { couponExcludedSql } from "./coupon-exclusion.js";
-import { hasOwnShipping, productShipping, type ProductShipping } from "./shipping.js";
+import { hasOwnShipping, parseShippingSteps, productShipping, type ProductShipping } from "./shipping.js";
 import { sql } from "drizzle-orm";
 import { CAPTCHA_WIDGET_CSS, CAPTCHA_WIDGET_JS, STACK_TABLE_CSS, captchaFieldHtml,
          type BlockRenderContext, type PluginContext, publicUrl } from "@brick/plugin-sdk";
@@ -1878,7 +1878,10 @@ function shippingDetailHtml(p: ProductShipping, s: ShopSettings): string {
       p.shippingCod ? ` <span class="brick-cod">${escapeHtml(t("detail.cod"))}</span>` : ""}${
       p.shippingChoice ? ` <span class="brick-cod">${escapeHtml(t("detail.codChoice"))}</span>` : ""}`;
   }
-  return `${won(s.shippingFee)}${s.freeShippingOver > 0 ? escapeHtml(t("detail.freeOver", { amount: won(s.freeShippingOver) })) : ""}`;
+  // 금액별 차등 구간을 적는다 — "3,000원 · 30,000원 이상 2,000원 (50,000원 이상 무료)"
+  const steps = parseShippingSteps(s.shippingSteps).steps
+    .map((x) => escapeHtml(t("detail.stepFee", { over: won(x.over), fee: won(x.fee) }))).join("");
+  return `${won(s.shippingFee)}${steps}${s.freeShippingOver > 0 ? escapeHtml(t("detail.freeOver", { amount: won(s.freeShippingOver) })) : ""}`;
 }
 
 /** 상품 화면 수량 칸의 범위 — 최소 구매수량부터, 재고 · 최대 구매수량까지 */

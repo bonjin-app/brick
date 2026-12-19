@@ -12,6 +12,8 @@
 import { announcePaid, sweepUnannouncedPaid } from "../plugins/brick-shop/dist/order-lifecycle.js";
 import { restoreOrderPoints } from "../plugins/brick-shop/dist/orders.js";
 import { pgTaxFreeCancel } from "../plugins/brick-shop/dist/refunds.js";
+import { baseShippingFee, parseShippingSteps } from "../plugins/brick-shop/dist/shipping.js";
+import { youngcartShipping } from "../apps/api/dist/modules/migrate/youngcart-map.js";
 import { canReadSecret, canReadSecretAsMember, secretPostRef } from "../plugins/brick-board/dist/access.js";
 import { deletePosts } from "../plugins/brick-board/dist/posts.js";
 import { LIVE_NOTIFICATIONS_SCRIPT } from "../apps/api/dist/modules/pages/page-render.service.js";
@@ -443,6 +445,30 @@ console.log("── pgTaxFreeCancel");
   eq("PG 의 면세 잔액보다 많이 줄었다고 해도 잔액까지만", f(9000, 13000, 7000, 0), 7000);
   eq("남은 돈을 다 돌려주면 면세 잔액 전부", f(13000, 13000, 7000, 10000), 7000);
   eq("면세 잔액이 결제 잔액보다 크게 적혀 있어도 결제 잔액까지만", f(3000, 3000, 7000, 0), 3000);
+}
+
+// ── 금액별 차등 배송비 ─────────────────────────
+// 영카트 get_sendcost(상한가 미만인 첫 구간의 배송비, 모두 넘으면 무료)와 같은 금액에 같은 배송비가 나오는가 —
+// 이전 도구가 옮긴 설정(youngcartShipping)을 쇼핑몰의 계산(baseShippingFee)에 넣어 경계마다 견준다.
+console.log("── 금액별 차등 배송비");
+{
+  const yc = { de_send_cost_case: "차등", de_send_cost_limit: "20000;30000;50000", de_send_cost_list: "4000;3000;2000" };
+  const ref = (amount) => { const L = [20000, 30000, 50000], F = [4000, 3000, 2000]; for (let k = 0; k < L.length; k++) if (amount < L[k]) return F[k]; return 0; };
+  const moved = youngcartShipping(yc);
+  eq("영카트 차등 → 기본 4,000 · 구간 둘 · 무료 기준 50,000", moved, { shippingFee: 4000, freeShippingOver: 50000, shippingSteps: "20000|3000\n30000|2000" });
+  for (const a of [0, 19999, 20000, 29999, 30000, 49999, 50000, 120000]) eq(`  ${a}원 — 영카트와 같은 배송비`, baseShippingFee(a, moved), ref(a));
+  eq("순서가 뒤섞이고 쉼표 · 원이 붙어도 숫자만, 금액 순으로", youngcartShipping({ de_send_cost_case: "차등", de_send_cost_limit: "30000;20,000원", de_send_cost_list: "3000;4000" }),
+    { shippingFee: 4000, freeShippingOver: 30000, shippingSteps: "20000|3000" });
+  eq("상한가 · 배송비 개수가 다르면 짝이 맞는 만큼", youngcartShipping({ de_send_cost_case: "차등", de_send_cost_limit: "20000;30000", de_send_cost_list: "2500" }),
+    { shippingFee: 2500, freeShippingOver: 20000, shippingSteps: "" });
+  eq("무료배송 → 기본 배송비 0", youngcartShipping({ de_send_cost_case: "무료", de_send_cost_limit: "20000", de_send_cost_list: "3000" }),
+    { shippingFee: 0, freeShippingOver: 0, shippingSteps: "" });
+  eq("읽을 구간이 없으면 옮기지 않는다", youngcartShipping({ de_send_cost_case: "차등", de_send_cost_limit: "", de_send_cost_list: "" }), null);
+  eq("모르는 유형도", youngcartShipping({ de_send_cost_case: "" }), null);
+  eq("구간 읽기 — 빈 줄 · 쉼표 · 원 · 콜론", parseShippingSteps("30,000원:2000\n\n20000 | 2,500").steps, [{ over: 20000, fee: 2500 }, { over: 30000, fee: 2000 }]);
+  eq("  읽지 못한 줄의 번호", parseShippingSteps("20000|2500\n삼만|2000").badLine, 2);
+  eq("  0원 구간은 읽지 않는다", parseShippingSteps("0|1000").badLine, 1);
+  eq("구간이 없으면 기본 배송비 · 무료배송 기준", [baseShippingFee(49999, { shippingFee: 3000, freeShippingOver: 50000, shippingSteps: "" }), baseShippingFee(50000, { shippingFee: 3000, freeShippingOver: 50000 })], [3000, 0]);
 }
 
 console.log(bad ? `\n${bad}개 실패` : "\n모두 맞습니다.");
