@@ -152,3 +152,26 @@ export async function clearCart(db: Db, owner: CartOwner): Promise<void> {
     DELETE FROM shop_cart_items i USING shop_carts c WHERE i.cart_id = c.id AND ${where}
   `);
 }
+
+/**
+ * 장바구니 보관 기간 (영카트 de_cart_keep_term · cart_item_clean) — 담은 지 days 일이 지난 상품을 뺀다.
+ *
+ * 기준은 영카트처럼 **담은 때**(created_at)다. 같은 상품을 다시 담으면 수량만 늘고 담은 때는 그대로라, 오래 묵은 상품은
+ * 손님이 장바구니를 자주 열어도 빠진다 — 그 사이 가격 · 재고가 바뀌었을 상품을 다시 보고 담게 하는 것이 이 설정의 뜻이다.
+ * 비어서 days 일 동안 아무도 쓰지 않은 **비회원** 장바구니는 행까지 지운다(토큰만 남은 행이 쌓인다).
+ * 회원 장바구니 행은 회원마다 하나라 남긴다. 0 이면 아무것도 하지 않는다.
+ */
+export async function expireCarts(db: Db, days: number): Promise<{ items: number; carts: number }> {
+  const d = Math.floor(Number(days));
+  if (!Number.isFinite(d) || d <= 0) return { items: 0, carts: 0 };
+  const { rows: items } = await db.execute(sql`
+    DELETE FROM shop_cart_items WHERE created_at < now() - make_interval(days => ${d}) RETURNING id
+  `);
+  const { rows: carts } = await db.execute(sql`
+    DELETE FROM shop_carts c
+    WHERE c.user_id IS NULL AND c.updated_at < now() - make_interval(days => ${d})
+      AND NOT EXISTS (SELECT 1 FROM shop_cart_items i WHERE i.cart_id = c.id)
+    RETURNING id
+  `);
+  return { items: items.length, carts: carts.length };
+}

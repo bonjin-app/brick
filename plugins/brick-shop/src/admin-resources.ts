@@ -701,6 +701,8 @@ export const SHOP_SETTINGS_RESOURCE: AdminResource = {
     { name: "shippingFee", label: "기본 배송비", type: "money", required: true },
     { name: "freeShippingOver", label: "무료배송 기준 금액", type: "money",
       help: "이 금액 이상이면 배송비를 받지 않습니다. 0 이면 무료배송이 없습니다." },
+    // 장바구니 보관 기간 (영카트 de_cart_keep_term) — 정리는 cart.ts expireCarts
+    { name: "cartKeepDays", label: "장바구니 보관 기간 (일)", type: "number", help: "담은 지 이 날 수가 지난 상품은 장바구니에서 뺍니다(영카트 기본 15일). 장바구니 화면에 미리 알립니다. 0 이면 계속 보관합니다. 오래 묵은 상품을 지금 가격 · 재고로 다시 보고 담게 할 때 씁니다." },
     // 희망배송일 (영카트 de_hope_date_use · de_hope_date_after) — 범위 계산은 hope-date.ts
     { name: "hopeDateUse", label: "희망배송일을 받는다", type: "boolean", help: "켜면 주문서에서 손님이 받고 싶은 날을 꼭 고릅니다(꽃 · 케이크 · 선물). 주문 조회 · 관리자 주문 · 주문 안내 메일에 함께 적힙니다." },
     { name: "hopeDateAfter", label: "희망배송일 — 며칠 뒤부터", type: "number", help: "오늘을 0 으로 세어 이 날 수 뒤부터 고를 수 있습니다. 2 면 모레부터입니다. 날짜는 쇼핑몰 시간대로 셉니다." },

@@ -11,7 +11,7 @@ import { buildReport } from "./report-view.js";
 import { DEFAULT_SETTINGS, ORDER_STATUS, PRODUCT_STATUS_LABEL, ShopError, STATUS_LABEL, STATUS_TRANSITIONS, escapeHtml, pgArray, won,
          type Db, type OrderStatus, type ShopSettings } from "./types.js";
 import { couponTargetNameSql, couponTargetNote, quote } from "./pricing.js";
-import { addToCart, clearCart, getCartItems, updateCartItem, type CartOwner } from "./cart.js";
+import { addToCart, clearCart, expireCarts, getCartItems, updateCartItem, type CartOwner } from "./cart.js";
 import { changeOrderStatus, createOrder, type PointsPort } from "./orders.js";
 import { cancelUnpaidOrders, depositDeadline } from "./unpaid.js";
 import { formatDue } from "./order-mail.js";
@@ -2113,6 +2113,25 @@ export default definePlugin(async (ctx) => {
   });
   await ctx.queue.enqueue(UNPAID_JOB, {}, { delaySeconds: 120, maxAttempts: 3, dedupeKey: UNPAID_JOB });
 
+  // ── 장바구니 보관 기간 (cart.ts expireCarts · 영카트 de_cart_keep_term) ──
+  // 날 단위 설정이라 한 시간에 한 번이면 된다. 끈 가게(0)는 아무것도 지우지 않는다.
+  const CART_EXPIRE_JOB = "shop.carts.expire";
+  const runCartExpire = () => exclusive("cart-expire", async () => expireCarts(db, Number((await settings()).cartKeepDays ?? 0)));
+  ctx.registerRoute("POST", "/admin/carts/expire-sweep", async (req) => {
+    requireAdmin(req);
+    const result = await runCartExpire();
+    if (!result) throw new ShopError(409, "장바구니 정리가 이미 진행 중입니다. 끝난 뒤 다시 시도하세요.");
+    return result;
+  });
+  ctx.queue.process(CART_EXPIRE_JOB, async () => {
+    const result = await runCartExpire();
+    if (result && (result.items > 0 || result.carts > 0)) {
+      ctx.logger.log(`장바구니 보관 기간: 상품 ${result.items}개 · 빈 비회원 장바구니 ${result.carts}개 정리`);
+    }
+    await ctx.queue.enqueue(CART_EXPIRE_JOB, {}, { delaySeconds: 3600, maxAttempts: 3, dedupeKey: CART_EXPIRE_JOB });
+  });
+  await ctx.queue.enqueue(CART_EXPIRE_JOB, {}, { delaySeconds: 180, maxAttempts: 3, dedupeKey: CART_EXPIRE_JOB });
+
   // ════════════════════════════════════════════════════
   //  정기결제 — 카드는 PG 에, 해지는 한 클릭에 (subscriptions.ts)
   // ════════════════════════════════════════════════════
@@ -3060,6 +3079,8 @@ export default definePlugin(async (ctx) => {
       hopeDateUse: b.hopeDateUse === true,
       hopeDateAfter: Math.min(60, Math.max(0, Math.floor(Number(b.hopeDateAfter ?? DEFAULT_SETTINGS.hopeDateAfter)) || 0)),
       hopeDateDays: Math.min(60, Math.max(1, Math.floor(Number(b.hopeDateDays ?? DEFAULT_SETTINGS.hopeDateDays)) || 7)),
+      // 장바구니 보관 기간 — 0 은 끔, 1년까지
+      cartKeepDays: Math.min(365, Math.max(0, Math.floor(Number(b.cartKeepDays ?? DEFAULT_SETTINGS.cartKeepDays)) || 0)),
       bankAccount: String(b.bankAccount ?? "").slice(0, 200),
       notifyOrderMail: b.notifyOrderMail !== false,
       // 문자는 요금이 나간다 — 명시적으로 켠 경우에만 참이다(기본 꺼짐)

@@ -14,7 +14,7 @@ import { restoreOrderPoints } from "../plugins/brick-shop/dist/orders.js";
 import { pgTaxFreeCancel } from "../plugins/brick-shop/dist/refunds.js";
 import { baseShippingFee, parseShippingSteps } from "../plugins/brick-shop/dist/shipping.js";
 import { hopeDateWindow, checkHopeDate, hopeDateLabel } from "../plugins/brick-shop/dist/hope-date.js";
-import { youngcartShipping, youngcartHopeDate, youngcartOrderHopeDate } from "../apps/api/dist/modules/migrate/youngcart-map.js";
+import { youngcartShipping, youngcartHopeDate, youngcartOrderHopeDate, youngcartCartKeep } from "../apps/api/dist/modules/migrate/youngcart-map.js";
 import { canReadSecret, canReadSecretAsMember, secretPostRef } from "../plugins/brick-board/dist/access.js";
 import { deletePosts } from "../plugins/brick-board/dist/posts.js";
 import { LIVE_NOTIFICATIONS_SCRIPT } from "../apps/api/dist/modules/pages/page-render.service.js";
@@ -493,6 +493,12 @@ console.log("── 희망배송일");
   eq("영카트 주문 날짜 — 0000-00-00 · 없는 날 · 시각 붙은 값", ["2021-06-04", "0000-00-00", "2021-02-30", "2021-06-04 00:00:00", "", null].map(youngcartOrderHopeDate),
     ["2021-06-04", null, null, "2021-06-04", null, null]);
 }
+
+// ── 장바구니 보관 기간 (영카트 이전) ─────────────
+console.log("── 장바구니 보관 기간");
+eq("영카트 de_cart_keep_term — 0 · 빈칸은 15일(영카트 기본) · 1년까지 · 칸이 없는 덤프는 옮기지 않는다",
+  [youngcartCartKeep({ de_cart_keep_term: "10" }), youngcartCartKeep({ de_cart_keep_term: "0" }), youngcartCartKeep({ de_cart_keep_term: "" }), youngcartCartKeep({ de_cart_keep_term: 9999 }), youngcartCartKeep({ de_admin_company_name: "x" }), youngcartCartKeep(undefined)],
+  [{ cartKeepDays: 10 }, { cartKeepDays: 15 }, { cartKeepDays: 15 }, { cartKeepDays: 365 }, null, null]);
 
 console.log(bad ? `\n${bad}개 실패` : "\n모두 맞습니다.");
 process.exit(bad ? 1 : 0);

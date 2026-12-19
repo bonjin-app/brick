@@ -878,11 +878,16 @@ ${buyScript(`${shopBase}/cart`)}${DETAIL_EXTRAS_SCRIPT()}${GALLERY_SCRIPT}${rest
   const cartBlock: Parameters<PluginContext["registerBlock"]>[0] = {
     name: "cart",
     displayName: "장바구니",
-    render: async (_props, blockCtx) => `
+    render: async (_props, blockCtx) => {
+      // 장바구니 보관 기간을 켠 가게는 미리 알린다 — 말없이 빠지면 손님은 담은 상품이 사라졌다고 여긴다
+      const keep = Number((await settings()).cartKeepDays ?? 0);
+      return `
 <div class="brick-cart" id="brick-cart">
   <p class="brick-cart-loading">${escapeHtml(t("cart.loading"))}</p>
 </div>
-${cartScript(shopBaseOf(blockCtx))}${SHOP_BUY_CSS}${SHOP_CART_CSS}${SHOP_QTY_CSS}`,
+${keep > 0 ? `<p class="brick-cart-keep">${escapeHtml(t("cart.keepDays", { days: keep }))}</p>` : ""}
+${cartScript(shopBaseOf(blockCtx))}${SHOP_BUY_CSS}${SHOP_CART_CSS}${SHOP_QTY_CSS}`;
+    },
   };
   ctx.registerBlock(cartBlock);
 
@@ -1360,6 +1365,7 @@ const SHOP_QTY_CSS = `
 .brick-qty input::-webkit-outer-spin-button,.brick-qty input::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}</style>`;
 
 const SHOP_CART_CSS = `
+<style>.brick-cart-keep { margin: 8px 0 0; font-size: 13px; color: var(--color-muted, #71717d); }</style>
 <style>
 /* 운영자가 적은 글자도 어디서든 줄바꿈된다 — 이유는 카드 묶음(SHOP_CARD_CSS)의 같은 규칙에 적었다 */
 .brick-cart-name { word-break: keep-all; overflow-wrap: anywhere; }

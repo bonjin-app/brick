@@ -426,11 +426,12 @@ CREATE TABLE `g5_shop_default` (
   `de_send_cost_limit` varchar(255) NOT NULL DEFAULT '',
   `de_send_cost_list` varchar(255) NOT NULL DEFAULT '',
   `de_hope_date_use` int(11) NOT NULL DEFAULT '0',
-  `de_hope_date_after` int(11) NOT NULL DEFAULT '0'
+  `de_hope_date_after` int(11) NOT NULL DEFAULT '0',
+  `de_cart_keep_term` int(11) NOT NULL DEFAULT '0'
 ) ENGINE=MyISAM DEFAULT CHARSET=utf8;
 
 INSERT INTO `g5_shop_default` VALUES
-('샘플상점','차등','30000;20,000원;50000','3000;4000;2000',1,3);
+('샘플상점','차등','30000;20,000원;50000','3000;4000;2000',1,3,10);
 
 CREATE TABLE `g5_shop_category` (
   `ca_id` varchar(10) NOT NULL DEFAULT '',

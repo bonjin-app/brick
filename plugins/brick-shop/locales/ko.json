@@ -59,6 +59,7 @@
   "cart.grand": "결제 예정 금액",
   "cart.loadFail": "장바구니를 불러올 수 없습니다.",
   "cart.loading": "장바구니를 불러오는 중…",
+  "cart.keepDays": "장바구니에 담은 지 {days}일이 지난 상품은 장바구니에서 빠집니다. 오래 두고 볼 상품은 위시리스트에 담아 주세요.",
   "cart.order": "주문하기",
   "cart.shipping": "배송비",
   "cart.subtotal": "상품 금액",

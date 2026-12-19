@@ -535,6 +535,8 @@ contains "  옮겼다고 알린다" "$RUN" "영카트의 배송비를 옮겼습�
 # 희망배송일 — 픽스처는 de_hope_date_use 1 · de_hope_date_after 3. 영카트는 고를 수 있는 날이 일주일로 고정이다
 check "영카트 희망배송일 설정 → 켬 · 3일 뒤부터 · 7일" "$(psql_q "SELECT concat_ws('|', value->>'hopeDateUse', value->>'hopeDateAfter', value->>'hopeDateDays') AS x FROM site_settings WHERE key = 'plugin:brick-shop:settings'")" "true|3|7"
 contains "  옮겼다고 알린다" "$RUN" "영카트의 희망배송일(3일 뒤부터 7일)을 옮겼습니다."
+check "영카트 장바구니 보관 기간 → 10일" "$(psql_q "SELECT value->>'cartKeepDays' AS x FROM site_settings WHERE key = 'plugin:brick-shop:settings'")" "10"
+contains "  옮겼다고 알린다" "$RUN" "영카트의 장바구니 보관 기간(10일)을 옮겼습니다 — 담은 지 10일이 지난 상품은 장바구니에서 빠집니다."
 check "주문의 희망배송일을 옮긴다" "$(psql_q "SELECT hope_date FROM shop_orders WHERE order_no = '20210601-0000001'")" "2021-06-04"
 check "  고르지 않은 주문(0000-00-00) · 없는 날(2월 30일)은 비운다" "$(psql_q "SELECT count(*) AS n FROM shop_orders WHERE order_no IN ('20210602-0000002', '20210603-0000003') AND hope_date IS NULL")" "2"
 # 최소 · 최대 구매수량 — 청바지 2~5개. 티셔츠의 최소 1 은 제한이 없는 것과 같다
@@ -730,14 +732,23 @@ check "첨부 중복 없음" "$(psql_q "SELECT count(*) AS n FROM board_attachme
 contains "다시 실행하면 이미 옮긴 글은 건너뛴다" "$RUN2" '"posts":{"created":0,"skipped":6}'
 absent "다시 실행해도 같은 배송비면 조용하다" "$RUN2" "배송비를 덮지 않았습니다"
 absent "  희망배송일도" "$RUN2" "켜지 않았습니다"
+absent "  장바구니 보관 기간도" "$RUN2" "맞추지 않았습니다"
+absent "  다시 옮겼다고 하지 않는다" "$RUN2" "옮겼습니다 — 담은 지"
 # 운영자가 쇼핑몰 설정에서 배송비를 고친 뒤 다시 실행해도 덮지 않는다
-curl -s -b "$CK" "$API/api/plugins/brick-shop/admin/settings" | python3 -c "import json,sys;d=json.load(sys.stdin);d['shippingFee']=2500;d['shippingSteps']='';d['hopeDateUse']=False;print(json.dumps(d))" > "$TMP/shopset.json"
+curl -s -b "$CK" "$API/api/plugins/brick-shop/admin/settings" | python3 -c "import json,sys;d=json.load(sys.stdin);d['shippingFee']=2500;d['shippingSteps']='';d['hopeDateUse']=False;d['cartKeepDays']=7;print(json.dumps(d))" > "$TMP/shopset.json"
 curl -s -b "$CK" -X PUT "$API/api/plugins/brick-shop/admin/settings" -H 'content-type: application/json' --data-binary "@$TMP/shopset.json" -o /dev/null
 RUN4="$(curl -s -b "$CK" -X POST "$MG/run" -H 'content-type: application/json' --data-binary "@$TMP/body.json")"
 check "운영자가 고친 배송비는 다시 실행해도 그대로" "$(SHOPSET)" "2500||50000"
 contains "  덮지 않고 영카트의 값을 알린다" "$RUN4" "배송비를 덮지 않았습니다. 영카트의 배송비는 기본 4,000원"
 check "운영자가 끈 희망배송일은 다시 켜지 않는다" "$(psql_q "SELECT value->>'hopeDateUse' AS x FROM site_settings WHERE key = 'plugin:brick-shop:settings'")" "false"
 contains "  영카트는 받았다고 알린다" "$RUN4" "희망배송일(3일 뒤부터 7일)을 켜지 않았습니다"
+check "운영자가 고친 장바구니 보관 기간은 그대로" "$(psql_q "SELECT value->>'cartKeepDays' AS x FROM site_settings WHERE key = 'plugin:brick-shop:settings'")" "7"
+contains "  영카트의 값을 알린다" "$RUN4" "장바구니 보관 기간(10일)을 맞추지 않았습니다"
+# 운영자가 희망배송일을 켜 둔 채 며칠 뒤만 바꿨다면 그 가게의 선택이다 — 다시 실행해도 알리지 않는다
+curl -s -b "$CK" "$API/api/plugins/brick-shop/admin/settings" | python3 -c "import json,sys;d=json.load(sys.stdin);d['hopeDateUse']=True;d['hopeDateAfter']=1;print(json.dumps(d))" > "$TMP/shopset2.json"
+curl -s -b "$CK" -X PUT "$API/api/plugins/brick-shop/admin/settings" -H 'content-type: application/json' --data-binary "@$TMP/shopset2.json" -o /dev/null
+RUN5="$(curl -s -b "$CK" -X POST "$MG/run" -H 'content-type: application/json' --data-binary "@$TMP/body.json")"
+absent "희망배송일을 켜 둔 가게는 며칠 뒤가 달라도 조용하다" "$RUN5" "희망배송일(3일 뒤부터 7일)을 켜지 않았습니다"
 absent "다시 실행해도 지난번에 옮긴 메뉴를 '이미 있다' 고 하지 않는다" "$RUN2" "머리 메뉴가 이미 있어"
 contains "옛 주소는 지운 하나만 새로 센다 (나머지는 이미 이어져 있다)" "$RUN2" '"legacyUrls":1,'
 check "대응표가 생기기 전에 옮긴 글도 알아보고 옛 주소를 다시 잇는다" "$(psql_q "SELECT l.target_id::text = p.id::text AS same FROM legacy_urls l JOIN board_posts p ON p.title = '비밀글입니다' WHERE l.source = 'board:free:2'")" "true"

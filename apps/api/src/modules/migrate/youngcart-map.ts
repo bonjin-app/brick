@@ -404,3 +404,13 @@ export function youngcartOrderHopeDate(v: unknown): string | null {
   const real = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
   return !Number.isNaN(real.getTime()) && real.toISOString().slice(0, 10) === d ? d : null;
 }
+
+/**
+ * 장바구니 보관 기간 (g5_shop_default 의 de_cart_keep_term) — 영카트는 비우거나 0 이면 15일로 본다(cart_item_clean).
+ * 그 칸이 없는 덤프(아주 옛 영카트)는 옮기지 않는다.
+ */
+export function youngcartCartKeep(row: Record<string, unknown> | undefined): { cartKeepDays: number } | null {
+  if (!row || !("de_cart_keep_term" in row)) return null;
+  const n = Math.floor(Number(row.de_cart_keep_term)) || 0;
+  return { cartKeepDays: Math.min(365, n > 0 ? n : 15) };
+}

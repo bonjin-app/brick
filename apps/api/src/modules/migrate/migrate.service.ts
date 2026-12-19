@@ -18,7 +18,7 @@ import {
 } from "./gnuboard-map.js";
 import {
   YC_TABLES, address, categoryParentId, categorySlug, hasYoungcart, itemImages,
-  itemSlug, itemStatus, orderStatus, parseItemOption, parsePhpStringMap, paymentMethod, postcode, shippingType, itemShipping, itemPoint, YC_LIST_TYPES, youngcartShipping, youngcartHopeDate, youngcartOrderHopeDate,
+  itemSlug, itemStatus, orderStatus, parseItemOption, parsePhpStringMap, paymentMethod, postcode, shippingType, itemShipping, itemPoint, YC_LIST_TYPES, youngcartShipping, youngcartHopeDate, youngcartOrderHopeDate, youngcartCartKeep,
 } from "./youngcart-map.js";
 
 /**
@@ -2665,10 +2665,11 @@ export class MigrateService {
    * - 같은 주소의 기획전이 이미 있으면 건드리지 않는다 — 운영자가 만든 것이거나 지난번에 옮긴 것이다(다시 실행).
    */
   /**
-   * 쇼핑몰 배송비 (g5_shop_default 의 de_send_cost_*) — 옮기지 않으면 이전한 날부터 Brick 의 기본값
-   * (3,000원 · 50,000원 이상 무료)으로 받는다. 금액별 차등은 구간까지(youngcartShipping).
-   * 운영자가 이미 쇼핑몰 설정을 저장했다면 덮지 않고 영카트 값을 알린다 — 다시 실행해도 운영자가 고친 배송비를 되돌리지 않는다.
-   * 희망배송일(de_hope_date_use · de_hope_date_after)을 켠 가게면 그것도 함께 — 같은 규칙으로.
+   * 쇼핑몰 설정 (g5_shop_default) — 배송비(de_send_cost_*) · 희망배송일(de_hope_date_*) · 장바구니 보관 기간(de_cart_keep_term).
+   * 배송비를 옮기지 않으면 이전한 날부터 Brick 의 기본값(3,000원 · 50,000원 이상 무료)으로 받는다.
+   *
+   * 항목마다 같은 규칙이다: 설정에 그 항목이 아직 없으면 옮기고 알린다. 이미 있으면(운영자가 저장했거나 지난번에 옮겼다)
+   * 덮지 않는다 — 같은 값이면 조용히, 다르면 영카트의 값을 알린다. 다시 실행해도 운영자가 고친 값을 되돌리지 않는다.
    */
   private async importShopShipping(
     dump: string,
@@ -2676,50 +2677,70 @@ export class MigrateService {
     prefix: string,
     warnings: string[],
   ): Promise<void> {
-    const [row] = readRows(dump, `${prefix}${YC_TABLES.default}`, tables);
-    const shipping = youngcartShipping(row as Record<string, unknown> | undefined);
-    const hope = youngcartHopeDate(row as Record<string, unknown> | undefined);
-    if (!shipping && !hope) return;
-    const hopeSaid = hope ? `희망배송일(${hope.hopeDateAfter}일 뒤부터 ${hope.hopeDateDays}일)` : "";
+    const [raw] = readRows(dump, `${prefix}${YC_TABLES.default}`, tables);
+    const row = raw as Record<string, unknown> | undefined;
+    const won = (n: number) => `${n.toLocaleString("ko-KR")}원`;
+    type Item = {
+      patch: Record<string, unknown>; present: string; moved: string; kept: string;
+      /** 이미 있을 때 "같다" 로 볼 조건 — 기본은 옮길 값이 모두 같을 때 */
+      same?: (cur: Record<string, unknown>) => boolean;
+    };
+    const items: Item[] = [];
+
+    const shipping = youngcartShipping(row);
+    if (shipping) {
+      const steps = shipping.shippingSteps
+        ? shipping.shippingSteps.split("\n").map((l) => { const [o, f] = l.split("|").map(Number); return `${won(o)} 이상 ${won(f)}`; })
+        : [];
+      const said = shipping.shippingFee === 0 && shipping.freeShippingOver === 0
+        ? "무료배송"
+        : [`기본 ${won(shipping.shippingFee)}`, ...steps, `${won(shipping.freeShippingOver)} 이상 무료`].join(" · ");
+      items.push({
+        patch: shipping, present: "shippingFee",
+        moved: `영카트의 배송비를 옮겼습니다 — ${said}.`,
+        kept: `쇼핑몰 설정이 이미 저장되어 있어 배송비를 덮지 않았습니다. 영카트의 배송비는 ${said} 였습니다 — 관리자 → 쇼핑몰 설정에서 맞춰 주세요.`,
+      });
+    }
+    const hope = youngcartHopeDate(row);
+    if (hope) {
+      const said = `희망배송일(${hope.hopeDateAfter}일 뒤부터 ${hope.hopeDateDays}일)`;
+      items.push({
+        patch: hope, present: "hopeDateUse",
+        // 켜져 있으면 됐다 — 운영자가 며칠 뒤 · 날 수를 바꿨어도 그 가게의 선택이다
+        same: (cur) => cur.hopeDateUse === true,
+        moved: `영카트의 ${said}을 옮겼습니다.`,
+        kept: `쇼핑몰 설정이 이미 저장되어 있어 ${said}을 켜지 않았습니다 — 관리자 → 쇼핑몰 설정에서 켜 주세요.`,
+      });
+    }
+    const keep = youngcartCartKeep(row);
+    if (keep) {
+      const said = `장바구니 보관 기간(${keep.cartKeepDays}일)`;
+      items.push({
+        patch: keep, present: "cartKeepDays",
+        moved: `영카트의 ${said}을 옮겼습니다 — 담은 지 ${keep.cartKeepDays}일이 지난 상품은 장바구니에서 빠집니다.`,
+        kept: `쇼핑몰 설정이 이미 저장되어 있어 ${said}을 맞추지 않았습니다 — 관리자 → 쇼핑몰 설정에서 맞춰 주세요.`,
+      });
+    }
+    if (!items.length) return;
+
     const { rows: had } = await this.db.execute(sql`
       SELECT value FROM site_settings WHERE key = 'plugin:brick-shop:settings' LIMIT 1
     `);
-    const current = (had[0]?.value ?? null) as Record<string, unknown> | null;
-    if (!shipping) {
-      // 배송비는 옮길 것이 없고 희망배송일만 — 운영자가 이미 저장한 설정은 덮지 않는다
-      if (current && "hopeDateUse" in current) {
-        if (current.hopeDateUse !== true) warnings.push(`쇼핑몰 설정이 이미 저장되어 있어 ${hopeSaid}을 켜지 않았습니다 — 관리자 → 쇼핑몰 설정에서 켜 주세요.`);
-        return;
+    const current = (had[0]?.value ?? {}) as Record<string, unknown>;
+    const patch: Record<string, unknown> = {};
+    for (const it of items) {
+      if (it.present in current) {
+        // 이미 있다 — 같은 값이면 조용히(다시 실행), 다르면 덮지 않고 알린다
+        const same = it.same
+          ? it.same(current)
+          : Object.entries(it.patch).every(([k, v]) => String(current[k] ?? "") === String(v));
+        if (!same) warnings.push(it.kept);
+        continue;
       }
-      await this.upsertShopSettings(hope!);
-      warnings.push(`영카트의 ${hopeSaid}을 옮겼습니다.`);
-      return;
+      Object.assign(patch, it.patch);
+      warnings.push(it.moved);
     }
-    const won = (n: number) => `${n.toLocaleString("ko-KR")}원`;
-    const steps = shipping.shippingSteps
-      ? shipping.shippingSteps.split("\n").map((l) => { const [o, f] = l.split("|").map(Number); return `${won(o)} 이상 ${won(f)}`; })
-      : [];
-    const said = shipping.shippingFee === 0 && shipping.freeShippingOver === 0
-      ? "무료배송"
-      : [`기본 ${won(shipping.shippingFee)}`, ...steps, `${won(shipping.freeShippingOver)} 이상 무료`].join(" · ");
-    if (current && "shippingFee" in current) {
-      // 다시 실행 — 이미 같은 배송비면 조용히 지나간다. 운영자가 고쳤으면 덮지 않고 알린다
-      const same = Number(current.shippingFee) === shipping.shippingFee
-        && Number(current.freeShippingOver) === shipping.freeShippingOver
-        && String(current.shippingSteps ?? "") === shipping.shippingSteps;
-      if (!same) {
-        warnings.push(
-          `쇼핑몰 설정이 이미 저장되어 있어 배송비를 덮지 않았습니다. 영카트의 배송비는 ${said} 였습니다 — 관리자 → 쇼핑몰 설정에서 맞춰 주세요.`,
-        );
-      }
-      if (hope && current.hopeDateUse !== true) {
-        warnings.push(`쇼핑몰 설정이 이미 저장되어 있어 ${hopeSaid}을 켜지 않았습니다 — 관리자 → 쇼핑몰 설정에서 켜 주세요.`);
-      }
-      return;
-    }
-    await this.upsertShopSettings({ ...shipping, ...(hope ?? {}) });
-    warnings.push(`영카트의 배송비를 옮겼습니다 — ${said}.`);
-    if (hope) warnings.push(`영카트의 ${hopeSaid}을 옮겼습니다.`);
+    if (Object.keys(patch).length) await this.upsertShopSettings(patch);
   }
 
   /** 쇼핑몰 설정에 값을 더한다 (저장된 다른 값은 그대로) */

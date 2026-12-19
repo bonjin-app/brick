@@ -1992,6 +1992,52 @@ sethope true 99 0
 check "며칠 뒤는 60일까지, 날 수는 1일 이상" "$(curl -s -b "$CK" "$SHOP/admin/settings" | /usr/bin/python3 -c "import json,sys;d=json.load(sys.stdin);print(d['hopeDateAfter'],d['hopeDateDays'])")" "60 7"
 sethope false 2 7
 
+echo "── 장바구니 보관 기간 (영카트 de_cart_keep_term)"
+setkeep() { # setkeep <일>
+  curl -s -b "$CK" "$SHOP/admin/settings" | /usr/bin/python3 -c "import json,sys;d=json.load(sys.stdin);d['cartKeepDays']=int(sys.argv[1]);print(json.dumps(d))" "$1" > "$TMP/keep.json"
+  curl -s -b "$CK" -X PUT "$SHOP/admin/settings" -H 'content-type: application/json' --data-binary "@$TMP/keep.json" -o /dev/null
+}
+keepget() { curl -s -b "$CK" "$SHOP/admin/settings" | /usr/bin/python3 -c "import json,sys;print(json.load(sys.stdin)['cartKeepDays'])"; }
+carthtml() { curl -s -X POST "$API/api/blocks/render" -H 'content-type: application/json' -d '{"name":"brick-shop/cart"}' | /usr/bin/python3 -c "import sys,json;print(json.load(sys.stdin).get('html',''))"; }
+guestcart() { # 비회원 장바구니 하나 → 토큰
+  printf '{"productId":"%s","quantity":1}' "$SHD" > "$TMP/kc.json"
+  curl -s -X POST "$SHOP/cart" -H 'content-type: application/json' --data-binary "@$TMP/kc.json" | jq_get "['guestToken']"
+}
+cartn() { curl -s "$SHOP/cart?guest=$1" | /usr/bin/python3 -c "import json,sys;print(len(json.load(sys.stdin)['items']))"; }
+check "기본은 끔 (이미 돌던 가게의 장바구니를 소급해 비우지 않는다)" "$(keepget)" "0"
+absent "  끈 가게의 장바구니 화면은 보관 기간을 말하지 않는다" "$(carthtml)" 'class="brick-cart-keep"'
+KOLD="$(guestcart)"; KNEW="$(guestcart)"; KEMPTY="$(guestcart)"
+# 담은 때를 되돌린다 — 16일 전(빠진다) · 14일 전(남는다). 빈 비회원 장바구니 하나는 20일 동안 아무도 쓰지 않았다
+psql_q "UPDATE shop_cart_items i SET created_at = now() - interval '16 days' FROM shop_carts c WHERE i.cart_id = c.id AND c.guest_token = '$KOLD'" > /dev/null
+psql_q "UPDATE shop_cart_items i SET created_at = now() - interval '14 days' FROM shop_carts c WHERE i.cart_id = c.id AND c.guest_token = '$KNEW'" > /dev/null
+psql_q "DELETE FROM shop_cart_items i USING shop_carts c WHERE i.cart_id = c.id AND c.guest_token = '$KEMPTY'" > /dev/null
+psql_q "UPDATE shop_carts SET updated_at = now() - interval '20 days' WHERE guest_token = '$KEMPTY'" > /dev/null
+# 14일 된 상품이 든 장바구니 행은 오래 손대지 않았어도 남아야 한다 — 비어 있을 때만 행을 지운다
+psql_q "UPDATE shop_carts SET updated_at = now() - interval '20 days' WHERE guest_token = '$KNEW'" > /dev/null
+# 회원 장바구니 행은 회원마다 하나라 비어서 오래돼도 남긴다 — 운영자 계정으로 하나 만들고 비운 뒤 되돌린다
+printf '{"productId":"%s","quantity":1}' "$SHD" > "$TMP/kcm.json"
+curl -s -b "$CK" -X POST "$SHOP/cart" -H 'content-type: application/json' --data-binary "@$TMP/kcm.json" -o /dev/null
+psql_q "DELETE FROM shop_cart_items i USING shop_carts c WHERE i.cart_id = c.id AND c.user_id IS NOT NULL" > /dev/null
+psql_q "UPDATE shop_carts SET updated_at = now() - interval '20 days' WHERE user_id IS NOT NULL" > /dev/null
+KMEM="$(psql_q "SELECT count(*) AS n FROM shop_carts WHERE user_id IS NOT NULL")"
+contains "끈 가게는 아무것도 지우지 않는다" "$(curl -s -b "$CK" -X POST "$SHOP/admin/carts/expire-sweep")" '"items":0,"carts":0'
+check "  16일 묵은 상품도 그대로" "$(cartn "$KOLD")" "1"
+setkeep 15
+check "보관 기간 저장 (영카트 기본 15일)" "$(keepget)" "15"
+contains "장바구니 화면이 미리 알린다 (위시리스트로 안내)" "$(carthtml)" "장바구니에 담은 지 15일이 지난 상품은 장바구니에서 빠집니다."
+check "운영자만 정리를 부른다" "$(code -X POST "$SHOP/admin/carts/expire-sweep")" "403"
+KSWEEP="$(curl -s -b "$CK" -X POST "$SHOP/admin/carts/expire-sweep")"
+check "담은 지 15일이 지난 상품을 뺀다" "$(cartn "$KOLD")" "0"
+check "  14일은 남는다" "$(cartn "$KNEW")" "1"
+check "  20일 동안 비어 있던 비회원 장바구니는 행까지 지운다" "$(psql_q "SELECT count(*) AS n FROM shop_carts WHERE guest_token = '$KEMPTY'")" "0"
+check "  상품이 든 장바구니는 오래 손대지 않았어도 행을 남긴다" "$(psql_q "SELECT count(*) AS n FROM shop_carts WHERE guest_token = '$KNEW'")" "1"
+check "  비어서 오래된 회원 장바구니 행은 남긴다 (회원마다 하나)" "$(psql_q "SELECT count(*) AS n FROM shop_carts WHERE user_id IS NOT NULL")" "$KMEM"
+check "  방금 비워진 장바구니는 행을 남긴다 (손님이 바로 다시 담는다)" "$(psql_q "SELECT count(*) AS n FROM shop_carts WHERE guest_token = '$KOLD'")" "1"
+contains "  몇 개를 정리했는지 돌려준다" "$KSWEEP" '"carts":1'
+setkeep 400
+check "보관 기간은 1년까지" "$(keepget)" "365"
+setkeep 0
+
 echo "결과: ${PASS}개 통과, ${FAIL}개 실패"
 # 실측을 남긴다(설정됐을 때만) — README 의 표가 실제와 같은지 CI 가 대조한다.
 # 표의 숫자는 조용히 썩는다: 단언을 더해도 아무도 그 줄을 고치지 않는다.

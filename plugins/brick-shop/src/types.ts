@@ -97,6 +97,11 @@ export interface ShopSettings {
   hopeDateUse?: boolean;
   hopeDateAfter?: number;
   hopeDateDays?: number;
+  /**
+   * 장바구니 보관 기간 (영카트 de_cart_keep_term) — 담은 지 이 날 수가 지난 상품은 장바구니에서 뺀다(cart.ts expireCarts).
+   * 0 이면 끔(지금처럼 계속 보관). 기본이 끔인 것은 이미 돌고 있는 가게의 장바구니를 소급해 비우지 않기 위해서다.
+   */
+  cartKeepDays?: number;
   /** 무통장입금 안내 계좌 */
   bankAccount: string;
   /** 상품 목록 페이지당 개수 */
@@ -161,6 +166,7 @@ export const DEFAULT_SETTINGS: ShopSettings = {
   hopeDateUse: false,
   hopeDateAfter: 2,
   hopeDateDays: 7,
+  cartKeepDays: 0,
   bankAccount: "",
   pageSize: 20,
   notifyOrderMail: true,
