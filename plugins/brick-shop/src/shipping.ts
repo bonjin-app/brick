@@ -19,8 +19,13 @@ export interface ProductShipping {
   shippingFreeOver: number;
   /** 이 개수마다 한 번씩 받는다 (0 이면 수량과 관계없이 한 번) */
   shippingPerQty: number;
-  /** 착불 (영카트 it_sc_method 1) — 상품별 배송비를 받을 때 낸다. 주문 금액에 넣지 않고 따로 알린다 */
+  /**
+   * 착불 (영카트 it_sc_method 1) — 상품별 배송비를 받을 때 낸다. 주문 금액에 넣지 않고 따로 알린다.
+   * 손님이 고르는 상품(shippingChoice)은 견적이 손님의 선택으로 이 값을 채운다(pricing.ts) — 계산은 이것만 본다.
+   */
   shippingCod: boolean;
+  /** 손님이 선불 · 착불을 고른다 (영카트 it_sc_method 2 "사용자선택") — 고르지 않으면 선불 */
+  shippingChoice: boolean;
 }
 
 /** DB 행(shop_products 의 free_shipping · shipping_*)에서 */
@@ -32,6 +37,7 @@ export function productShipping(row: Record<string, unknown>): ProductShipping {
     shippingFreeOver: n(row.shipping_free_over),
     shippingPerQty: n(row.shipping_per_qty),
     shippingCod: row.shipping_cod === true,
+    shippingChoice: row.shipping_choice === true,
   };
 }
 

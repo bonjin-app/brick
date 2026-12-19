@@ -102,6 +102,9 @@ export const PRODUCT_RESOURCE: AdminResource = {
     // 착불 (영카트 it_sc_method 1) — 계산은 shipping.ts
     { name: "shipping_cod", label: "착불", type: "boolean",
       help: "상품별 배송비를 받을 때 냅니다(가구 · 가전처럼 기사에게 내는 배송비). 주문 금액에 넣지 않고 장바구니 · 주문서 · 주문 조회에 \"받을 때 N원\" 으로 알립니다. 상품별 배송비를 적었을 때만 씁니다." },
+    // 사용자선택 (영카트 it_sc_method 2) — 손님의 선택은 주문서에서, 계산은 pricing.ts → shipping.ts
+    { name: "shipping_choice", label: "배송비 결제를 손님이 선택", type: "boolean",
+      help: "주문서에서 손님이 상품별 배송비를 주문할 때 낼지(선불) 받을 때 낼지(착불) 고릅니다. 고르지 않으면 선불입니다. 상품별 배송비를 적었을 때만 쓰고, 착불과 함께 켤 수 없습니다." },
     // 쿠폰 적용 제외 (영카트 it_nocoupon) — 판정은 coupon-exclusion.ts
     { name: "no_coupon", label: "쿠폰 적용 제외", type: "boolean",
       help: "상품권 · 이미 할인한 상품처럼 쿠폰을 쓰면 안 되는 상품. 주문 전체 쿠폰도 이 상품은 깎지 않고, 최소 주문 금액에도 넣지 않습니다." },

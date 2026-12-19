@@ -1845,6 +1845,88 @@ curl -s -b "$CK" -X PUT "$SHOP/admin/products/$CODB" -H 'content-type: applicati
 check "  고쳐 저장해 착불을 끄면 선불로 결제에 넣는다" "$(codq "$CODB:1")" "10000|0|70000"
 check "EP: 착불 상품의 배송비는 -1 (네이버 EP 의 착불) · 선불로 바꾼 의자 · 선불 상품은 그대로" "$(EPC="$(curl -s "$SHOP/ep/naver")"; echo "$(ep_row "$EPC" "$CODA" "r['shipping']")|$(ep_row "$EPC" "$CODB" "r['shipping']")|$(ep_row "$EPC" "$SHA" "r['shipping']")")" "-1|10000|20000"
 
+echo "── 배송비 결제를 손님이 고른다 (영카트 it_sc_method 2 사용자선택)"
+# 책장: 상품별 배송비 20,000 · 손님이 선불 · 착불을 고른다. 영카트는 상품 화면에 고르는 칸을 두지만 장바구니에 담을 때
+# 그 값을 읽지 않아(cartupdate.php 의 ct_send_cost) 무엇을 골라도 선불이었다.
+CHA="$(mkprod choice-shelf '고르는 책장' 100000 ',"shipping_fee":20000,"shipping_choice":true')"
+check "관리 화면에서 다시 읽는다" "$(curl -s -b "$CK" "$SHOP/admin/products/$CHA" | jq_get "['shipping_choice']")" "True"
+check "  상품별 배송비가 없으면 켜지 않는다" "$(curl -s -b "$CK" "$SHOP/admin/products/$(mkprod choice-none '배송비 없는 선택' 1000 ',"shipping_choice":true')" | jq_get "['shipping_choice']")" "False"
+printf '{"slug":"choice-both","name":"둘 다","price":1000,"status":"selling","shipping_fee":5000,"shipping_cod":true,"shipping_choice":true}' > "$TMP/chboth.json"
+contains "  착불과 함께 켤 수 없다" "$(curl -s -b "$CK" -X POST "$SHOP/admin/products" -H 'content-type: application/json' --data-binary "@$TMP/chboth.json")" "함께 켤 수 없습니다"
+chq() { # 착불로 고른 상품ID(쉼표) 상품ID:수량 ... → 배송비|착불 배송비|합계
+  local pick="$1"; shift
+  /usr/bin/python3 -c "
+import json,sys
+print(json.dumps({'items':[{'productId':a.split(':')[0],'quantity':int(a.split(':')[1])} for a in sys.argv[2:]],
+                  'codChoice':[x for x in sys.argv[1].split(',') if x]}))" "$pick" "$@" > "$TMP/chq.json"
+  curl -s -X POST "$SHOP/quote" -H 'content-type: application/json' --data-binary "@$TMP/chq.json" \
+    | python3 -c "import sys,json;d=json.load(sys.stdin);print(str(d['shippingFee'])+'|'+str(d['codShippingFee'])+'|'+str(d['total']))"
+}
+check "고르지 않으면 선불 — 결제에 넣는다 (영카트의 첫 선택)" "$(chq "" "$CHA:1")" "20000|0|120000"
+check "  착불을 고르면 결제에서 빼고 받을 때 낸다" "$(chq "$CHA" "$CHA:1")" "0|20000|100000"
+check "  선불 상품(소파)의 id 를 보내도 착불이 되지 않는다" "$(chq "$SHA" "$SHA:1")" "20000|0|50000"
+check "  착불 상품(소파 착불)은 보내지 않아도 착불이다" "$(chq "" "$CODA:1")" "0|30000|300000"
+check "  고른 상품만 — 기본 배송비 상품(수건)은 그대로 결제에" "$(chq "$CHA" "$CHA:1" "$SHD:1")" "3000|20000|108000"
+printf '{"productId":"%s","quantity":1}' "$CHA" > "$TMP/chc.json"
+CHGT="$(curl -s -X POST "$SHOP/cart" -H 'content-type: application/json' --data-binary "@$TMP/chc.json" | jq_get "['guestToken']")"
+check "장바구니 항목이 고를 수 있는 상품이라고 알린다 (주문서가 고르는 칸을 그린다)" "$(curl -s "$SHOP/cart?guest=$CHGT" | python3 -c "import sys,json;d=json.load(sys.stdin);print(d['items'][0]['shippingChoice'],d['items'][0]['shippingCod'])")" "True False"
+chorder() { # 착불로 고른 상품ID → 주문번호
+  printf '{"items":[{"productId":"%s","quantity":1},{"productId":"%s","quantity":1}],"codChoice":[%s],"orderer":{"ordererName":"고르는손님","ordererPhone":"010-5555-7777","ordererEmail":"choice@mail.test","postcode":"06236","address1":"서울"}}' \
+    "$CHA" "$SHD" "$1" > "$TMP/cho.json"
+  curl -s -X POST "$SHOP/orders" -H 'content-type: application/json' --data-binary "@$TMP/cho.json" | jq_get "['orderNo']"
+}
+CHN1="$(chorder "\"$CHA\"")"
+check "착불을 골라 주문하면 결제금액에서 빼고 착불 배송비로 적는다" "$(psql_q "SELECT shipping_fee || '|' || cod_shipping_fee || '|' || total AS x FROM shop_orders WHERE order_no = '$CHN1'")" "3000|20000|108000"
+check "  어느 상품이 착불인지 주문 항목에 남는다 (책장만)" "$(psql_q "SELECT string_agg(product_name || '=' || shipping_cod, ',' ORDER BY product_name) AS x FROM shop_order_items i JOIN shop_orders o ON o.id = i.order_id WHERE o.order_no = '$CHN1'")" "고르는 책장=true,수건=false"
+CHN2="$(chorder "")"
+check "  고르지 않고 주문하면 선불" "$(psql_q "SELECT shipping_fee || '|' || cod_shipping_fee || '|' || total AS x FROM shop_orders WHERE order_no = '$CHN2'")|$(psql_q "SELECT bool_or(i.shipping_cod)::text AS x FROM shop_order_items i JOIN shop_orders o ON o.id = i.order_id WHERE o.order_no = '$CHN2'")" "23000|0|128000|false"
+CHTOK="$(psql_q "SELECT guest_token FROM shop_orders WHERE order_no = '$CHN1'")"
+check "  주문 조회가 착불 항목을 알린다" "$(curl -s "$SHOP/orders/$CHN1?token=$CHTOK" | python3 -c "import sys,json;print(','.join(str(i['shipping_cod']) for i in sorted(json.load(sys.stdin)['items'],key=lambda i:i['product_name'])))")" "True,False"
+contains "  관리자 주문 목록이 착불로 보낼 상품을 표시한다" "$(curl -s -b "$CK" "$SHOP/admin/orders?q=$CHN1")" "고르는 책장 x1 (착불)"
+CHPAGE="$(page_html shop/choice-shelf)"
+contains "상품 화면: 배송비 옆에 선불 · 착불 선택" "$CHPAGE" '20,000원 <span class="brick-cod">선불 · 착불 선택</span>'
+contains "  구매 안내도 고를 수 있다고 말한다" "$CHPAGE" "주문서에서 고를 수 있습니다"
+contains "주문서가 고르는 칸을 그리고 견적에 보낸다" "$CO_HTML" "data-cod-pid"
+contains "  견적에 보낸다" "$CO_HTML" "codChoice: codChoice()"
+contains "  주문에도 같은 선택을 보낸다" "$CO_HTML" "body.codChoice = cod"
+# 주문서 스크립트를 실제로 돌린다 — 고르는 칸은 고를 수 있는 상품에만, 옵션 · 추가옵션 줄이 여럿이어도 상품마다 한 번
+printf '%s' "$CO_HTML" > "$TMP/co.html"
+cat > "$TMP/co-run.cjs" <<'JS'
+const vm = require("vm"), fs = require("fs");
+const html = fs.readFileSync(process.argv[2], "utf8");
+const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
+const el = () => ({ innerHTML: "", hidden: true, value: "", textContent: "", dataset: { shopBase: "/shop", user: "0" },
+  classList: { add() {}, remove() {} }, style: {}, addEventListener() {}, querySelector: () => el(), querySelectorAll: () => [],
+  setAttribute() {}, removeAttribute() {}, getAttribute: () => null, focus() {} });
+const els = {};
+const none = new Set(["brick-co-points-row", "brick-co-addrs", "brick-co-save-addr"]);
+const document = { getElementById: (id) => (none.has(id) ? null : (els[id] ||= el())), querySelector: () => null, querySelectorAll: () => [], addEventListener() {} };
+const line = (pid, extra) => Object.assign({ productId: pid, productName: pid, quantity: 1, lineTotal: 1000, supply: false, shippingChoice: false, shippingCod: false }, extra);
+const cart = { items: [
+  line("P-CHOICE", { shippingChoice: true, optionName: "S" }), line("P-CHOICE", { shippingChoice: true, optionName: "M" }),
+  line("P-CHOICE", { shippingChoice: true, supply: true }), line("P-COD", { shippingCod: true }), line("P-PRE", {}),
+], subtotal: 5000, discount: 0, shippingFee: 0, codShippingFee: 0, total: 5000 };
+const ctx = { document, localStorage: { getItem: () => null, setItem() {} }, location: { search: "", href: "http://x/", origin: "http://x", pathname: "/" },
+  URL, URLSearchParams, crypto: { randomUUID: () => "u" }, setTimeout, clearTimeout, FormData: function () { this.get = () => null; },
+  fetch: () => Promise.resolve({ ok: true, json: () => Promise.resolve(cart) }) };
+ctx.window = ctx;
+vm.createContext(ctx);
+for (const s of scripts) { try { vm.runInContext(s, ctx); } catch (e) { if (s.includes("brick-co-items")) throw e; } }
+setTimeout(() => console.log((els["brick-co-items"].innerHTML.match(/data-cod-pid="[^"]+"/g) || []).join(",") || "없음"), 100);
+JS
+check "  주문서가 고르는 칸을 고를 수 있는 상품에만 상품마다 한 번 그린다 (스크립트를 돌려)" "$(node "$TMP/co-run.cjs" "$TMP/co.html" 2>&1)" 'data-cod-pid="P-CHOICE"'
+# 고쳐 저장해 끌 수 있다 — 끄면 착불을 보내도 선불
+curl -s -b "$CK" "$SHOP/admin/products/$CHA" | python3 -c "import sys,json;d=json.load(sys.stdin);d['shipping_choice']=False;print(json.dumps(d))" > "$TMP/chput.json"
+curl -s -b "$CK" -X PUT "$SHOP/admin/products/$CHA" -H 'content-type: application/json' --data-binary "@$TMP/chput.json" -o /dev/null
+check "  고쳐 저장해 끄면 착불을 골라 보내도 선불로 결제에 넣는다" "$(chq "$CHA" "$CHA:1")" "20000|0|120000"
+sed 's/"shipping_choice": false/"shipping_choice": true/' "$TMP/chput.json" > "$TMP/chput2.json"
+curl -s -b "$CK" -X PUT "$SHOP/admin/products/$CHA" -H 'content-type: application/json' --data-binary "@$TMP/chput2.json" -o /dev/null
+check "  다시 켜면 다시 고를 수 있다" "$(chq "$CHA" "$CHA:1")" "0|20000|100000"
+check "EP: 고르는 상품은 선불 배송비 (영카트 get_item_sendcost2 와 같다)" "$(ep_row "$(curl -s "$SHOP/ep/naver")" "$CHA" "r['shipping']")" "20000"
+imp "$(printf '주소\t상품명\t판매가\t상품별배송비\t배송비선택\nimp-choice\t붙여넣은 선택\t9000\t4000\t예')" > /dev/null
+check "붙여넣기의 배송비선택 칸" "$(psql_q "SELECT shipping_choice::text AS x FROM shop_products WHERE slug = 'imp-choice'")" "true"
+contains "  내려받기에도 같은 칸" "$(curl -s -b "$CK" "$SHOP/admin/products/export?q=imp-choice" | head -1)" '"배송비선택"'
+
 echo "결과: ${PASS}개 통과, ${FAIL}개 실패"
 # 실측을 남긴다(설정됐을 때만) — README 의 표가 실제와 같은지 CI 가 대조한다.
 # 표의 숫자는 조용히 썩는다: 단언을 더해도 아무도 그 줄을 고치지 않는다.

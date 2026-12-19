@@ -374,6 +374,8 @@ export default definePlugin(async (ctx) => {
     const body = req.body as {
       items?: Array<{ productId: string; optionId?: string; quantity: number }>;
       couponCode?: string;
+      /** 배송비를 받을 때 내기로 고른 상품 id (손님이 고르는 상품만 — pricing.ts) */
+      codChoice?: unknown;
       pointUsed?: number;
       /** 배송지 우편번호 — 지역별 추가 배송비를 계산한다 */
       postcode?: string;
@@ -395,6 +397,8 @@ export default definePlugin(async (ctx) => {
       grade: await gradeOf(db, req.user?.id ?? null),
       userId: req.user?.id ?? null,
       isAdult: adultCheck(req.user?.id ?? null),
+      // 주문서에서 고른 배송비 결제 — 주문 생성과 같은 값을 받아야 화면의 금액과 주문 금액이 같다
+      codChoice: codChoiceOf(body.codChoice),
     });
     return { ...q, pointsAvailable: Boolean(port) };
   });
@@ -407,6 +411,8 @@ export default definePlugin(async (ctx) => {
       guestToken?: string;
       idempotencyKey?: string;
       pointUsed?: number;
+      /** 배송비를 받을 때 내기로 고른 상품 id (손님이 고르는 상품만 — pricing.ts) */
+      codChoice?: unknown;
       orderer: Parameters<typeof createOrder>[1]["orderer"];
     };
     const own = req.user ? { userId: req.user.id } : { guestToken: body.guestToken ?? null };
@@ -454,6 +460,7 @@ export default definePlugin(async (ctx) => {
       pointsPort: pointsPort(),
       grade: await gradeOf(db, req.user?.id ?? null),
       isAdult: adultCheck(req.user?.id ?? null),
+      codChoice: codChoiceOf(body.codChoice),
     });
 
     // 성공한 주문만 센다 (위의 IP 제한)
@@ -496,7 +503,7 @@ export default definePlugin(async (ctx) => {
     const order = rows[0];
     if (!order) throw new ShopError(404, "주문을 찾을 수 없습니다.");
     const { rows: items } = await db.execute(sql`
-      SELECT product_name, option_name, unit_price, quantity, line_total
+      SELECT product_name, option_name, unit_price, quantity, line_total, shipping_cod
       FROM shop_order_items WHERE order_id = ${String(order.id)}::uuid
     `);
     const { rows: events } = await db.execute(sql`
@@ -874,7 +881,7 @@ export default definePlugin(async (ctx) => {
     const { rows } = await db.execute(sql`
       SELECT p.id, p.slug, p.name, p.price, p.list_price, p.stock, p.status, p.image_url,
              p.summary, p.description, p.free_shipping, p.sort_order, p.sold_count,
-             p.shipping_fee, p.shipping_free_over, p.shipping_per_qty, p.shipping_cod, p.buy_min_qty, p.buy_max_qty,
+             p.shipping_fee, p.shipping_free_over, p.shipping_per_qty, p.shipping_cod, p.shipping_choice, p.buy_min_qty, p.buy_max_qty,
              p.point_mode, p.point_value, p.no_coupon,
              p.category_id, p.tax_free, p.adult_only, p.sub_interval, p.images, p.review_count, p.rating_sum,
              p.info_notice,
@@ -962,13 +969,13 @@ export default definePlugin(async (ctx) => {
         INSERT INTO shop_products
           (id, slug, name, price, list_price, stock, status, image_url, thumb_url, summary, description,
            free_shipping, sort_order, images, category_id, tax_free, adult_only, sub_interval, info_notice,
-           shipping_fee, shipping_free_over, shipping_per_qty, shipping_cod, buy_min_qty, buy_max_qty, point_mode, point_value, no_coupon)
+           shipping_fee, shipping_free_over, shipping_per_qty, shipping_cod, shipping_choice, buy_min_qty, buy_max_qty, point_mode, point_value, no_coupon)
         VALUES
           (${id}, ${p.slug}, ${p.name}, ${p.price}, ${p.listPrice}, ${p.stock}, ${p.status},
            ${mainImage}, ${await thumbFor(mainImage)}, ${p.summary}, ${p.description},
            ${p.freeShipping}, ${p.sortOrder}, ${JSON.stringify(images)}::jsonb,
            ${p.categoryId}::uuid, ${p.taxFree}, ${p.adultOnly}, ${p.subInterval}, ${JSON.stringify(notice)}::jsonb,
-           ${p.shippingFee}, ${p.shippingFreeOver}, ${p.shippingPerQty}, ${p.shippingCod}, ${p.buyMinQty}, ${p.buyMaxQty},
+           ${p.shippingFee}, ${p.shippingFreeOver}, ${p.shippingPerQty}, ${p.shippingCod}, ${p.shippingChoice}, ${p.buyMinQty}, ${p.buyMaxQty},
            ${p.pointMode}, ${p.pointValue}, ${p.noCoupon})
       `);
     } catch (err) {
@@ -1002,7 +1009,7 @@ export default definePlugin(async (ctx) => {
           tax_free = ${p.taxFree}, adult_only = ${p.adultOnly}, sub_interval = ${p.subInterval},
           info_notice = ${JSON.stringify(notice)}::jsonb,
           shipping_fee = ${p.shippingFee}, shipping_free_over = ${p.shippingFreeOver}, shipping_per_qty = ${p.shippingPerQty},
-          shipping_cod = ${p.shippingCod},
+          shipping_cod = ${p.shippingCod}, shipping_choice = ${p.shippingChoice},
           buy_min_qty = ${p.buyMinQty}, buy_max_qty = ${p.buyMaxQty},
           point_mode = ${p.pointMode}, point_value = ${p.pointValue}, no_coupon = ${p.noCoupon},
           updated_at = now()
@@ -1182,7 +1189,9 @@ export default definePlugin(async (ctx) => {
       SELECT o.id, o.order_no, o.status, o.total, o.cod_shipping_fee, o.created_at, o.orderer_name, o.tracking_no,
              o.receiver_name, o.receiver_phone, o.delivery_memo, o.payment_method,
              o.postcode || ' ' || o.address1 || ' ' || coalesce(o.address2, '') AS address_full,
-             (SELECT string_agg(i.product_name || ' x' || i.quantity, ', ')
+             -- 착불로 보낼 상품을 표시한다 — 선불 · 착불이 섞인 주문에서 어느 상자를 착불로 보낼지(손님이 고른 것 포함)
+             (SELECT string_agg(i.product_name || ' x' || i.quantity
+                                || CASE WHEN i.shipping_cod THEN ${` (${t("detail.cod")})`} ELSE '' END, ', ')
               FROM shop_order_items i WHERE i.order_id = o.id) AS items_summary
       FROM shop_orders o ${where} ORDER BY o.created_at DESC LIMIT 30 OFFSET ${(page - 1) * 30}
     `);
@@ -3511,6 +3520,15 @@ export default definePlugin(async (ctx) => {
 /* ── 검증 헬퍼 ──────────────────────────────────────── */
 
 /** 선언한 이름을 먼저, 없으면 예전 카멜 이름을 — 둘 다 비면 undefined */
+/**
+ * 주문서가 보낸 "배송비를 받을 때 낼 상품" — 문자열 배열만 받는다. 어느 상품에 들을지는 견적이 정한다
+ * (손님이 고를 수 있는 상품만, pricing.ts) — 여기서는 모양만 본다.
+ */
+function codChoiceOf(v: unknown): string[] | null {
+  if (!Array.isArray(v)) return null;
+  return v.filter((x): x is string => typeof x === "string").slice(0, 200);
+}
+
 function pick(...vals: unknown[]): string | undefined {
   for (const v of vals) {
     const s = v === undefined || v === null ? "" : String(v).trim();

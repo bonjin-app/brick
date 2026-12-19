@@ -31,8 +31,10 @@ export interface PricedLine {
   shippingFee: number | null;
   shippingFreeOver: number;
   shippingPerQty: number;
-  /** 착불 — 상품별 배송비를 받을 때 낸다 (Quote.codShippingFee) */
+  /** 착불 — 상품별 배송비를 받을 때 낸다 (Quote.codShippingFee). 손님이 고르는 상품은 손님이 착불을 골랐을 때 */
   shippingCod: boolean;
+  /** 손님이 선불 · 착불을 고르는 상품 — 주문서가 고르는 칸을 그린다 (QuoteOptions.codChoice) */
+  shippingChoice: boolean;
   /** 상품별 구매 적립 — product-point.ts (default 면 포인트 확장의 적립률) */
   pointMode: PointMode;
   pointValue: number;
@@ -150,6 +152,13 @@ export interface QuoteOptions {
    * 조용히 팔리는 쪽이 아니라 막히는 쪽으로 틀려야 한다.
    */
   isAdult?: () => Promise<boolean>;
+  /**
+   * 손님이 배송비를 받을 때 내기로 고른 상품 id (영카트 it_sc_method 2 "사용자선택").
+   *
+   * 고를 수 있는 상품(shipping_choice)에만 듣는다 — 선불 상품의 id 를 보내도 착불이 되지 않고,
+   * 착불 상품은 보내지 않아도 착불이다. 없으면 모두 선불(영카트 상품 화면의 첫 선택과 같다).
+   */
+  codChoice?: readonly string[] | null;
 }
 
 /**
@@ -169,6 +178,9 @@ export async function quote(
   opts: QuoteOptions = {},
 ): Promise<Quote> {
   const strict = opts.enforceStock !== false;
+  const codChosen = new Set(
+    (Array.isArray(opts.codChoice) ? opts.codChoice : []).slice(0, 200).map((v) => String(v).toLowerCase()),
+  );
   if (!items.length) {
     if (strict) throw new ShopError(400, "주문할 상품이 없습니다.");
     return {
@@ -202,7 +214,7 @@ export async function quote(
 
     const { rows } = await db.execute(sql`
       SELECT p.id, p.slug, p.name, p.price, p.stock, p.status, p.free_shipping, p.tax_free,
-             p.shipping_fee, p.shipping_free_over, p.shipping_per_qty, p.shipping_cod, p.buy_min_qty, p.buy_max_qty,
+             p.shipping_fee, p.shipping_free_over, p.shipping_per_qty, p.shipping_cod, p.shipping_choice, p.buy_min_qty, p.buy_max_qty,
              p.point_mode, p.point_value, p.adult_only, coalesce(p.thumb_url, p.image_url) AS image_url,
              ${couponExcludedSql} AS coupon_excluded,
              o.id AS option_id, o.name AS option_name, o.extra_price, o.stock AS option_stock, o.is_active,
@@ -273,6 +285,8 @@ export async function quote(
       quantity: qty,
       lineTotal: unitPrice * qty,
       ...productShipping(row),
+      // 손님이 고르는 상품은 손님이 착불을 골랐을 때만 착불 — 계산(shipping.ts)은 shippingCod 하나만 본다
+      shippingCod: row.shipping_cod === true || (row.shipping_choice === true && codChosen.has(String(row.id))),
       // 상품별 적립(1개마다 N점)은 상품에 — 쇼핑백 한 장마다 쌓이지 않게 추가옵션은 쇼핑몰 적립률을 따른다
       pointMode: supply ? "default" : pointMode(row.point_mode),
       pointValue: Math.max(0, Number(row.point_value ?? 0) || 0),

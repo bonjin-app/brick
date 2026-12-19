@@ -49,6 +49,8 @@ const COLUMNS: Record<string, string> = {
   "무료배송기준": "shippingFreeOver", "배송비무료기준": "shippingFreeOver", "shipping_free_over": "shippingFreeOver",
   "몇개마다배송비": "shippingPerQty", "수량별배송": "shippingPerQty", "shipping_per_qty": "shippingPerQty",
   "착불": "shippingCod", "shipping_cod": "shippingCod",
+  // 영카트 it_sc_method 2 "사용자선택" — 손님이 주문서에서 선불 · 착불을 고른다
+  "배송비선택": "shippingChoice", "사용자선택": "shippingChoice", "shipping_choice": "shippingChoice",
 };
 
 /** 내부 필드 → 관리 화면이 보내는 이름 (validateProduct 가 읽는 이름) */
@@ -58,6 +60,7 @@ const BODY_KEY: Record<string, string> = {
   freeShipping: "free_shipping", buyMinQty: "buy_min_qty", buyMaxQty: "buy_max_qty", taxFree: "tax_free",
   noCoupon: "no_coupon", adultOnly: "adult_only", shippingFee: "shipping_fee",
   shippingFreeOver: "shipping_free_over", shippingPerQty: "shipping_per_qty", shippingCod: "shipping_cod",
+  shippingChoice: "shipping_choice",
 };
 
 /** 머리글 이름을 내부 필드로 — "최소 구매수량" 처럼 띄어 써도 된다 */
@@ -233,7 +236,7 @@ async function currentBody(db: Db, slug: string): Promise<Record<string, unknown
   const { rows } = await db.execute(sql`
     SELECT id, slug, name, price, list_price, stock, status, image_url, thumb_url, summary, description,
            free_shipping, sort_order, category_id, tax_free, adult_only, no_coupon, sub_interval,
-           shipping_fee, shipping_free_over, shipping_per_qty, shipping_cod,
+           shipping_fee, shipping_free_over, shipping_per_qty, shipping_cod, shipping_choice,
            buy_min_qty, buy_max_qty, point_mode, point_value, images
     FROM shop_products WHERE slug = ${slug} LIMIT 1
   `);
@@ -324,6 +327,7 @@ export async function importProducts(
           case "noCoupon":
           case "adultOnly":
           case "shippingCod":
+          case "shippingChoice":
             body[BODY_KEY[field]] = yesNo(v, label);
             break;
           case "point":
@@ -357,6 +361,7 @@ export async function importProducts(
             tax_free = ${p.taxFree}, adult_only = ${p.adultOnly}, no_coupon = ${p.noCoupon},
             shipping_fee = ${p.shippingFee}, shipping_free_over = ${p.shippingFreeOver},
             shipping_per_qty = ${p.shippingPerQty}, shipping_cod = ${p.shippingCod},
+            shipping_choice = ${p.shippingChoice},
             buy_min_qty = ${p.buyMinQty}, buy_max_qty = ${p.buyMaxQty},
             point_mode = ${p.pointMode}, point_value = ${p.pointValue},
             updated_at = now()
@@ -368,14 +373,14 @@ export async function importProducts(
           INSERT INTO shop_products
             (id, slug, name, price, list_price, stock, status, summary, description,
              image_url, thumb_url, images, category_id, free_shipping, sort_order, tax_free, adult_only, no_coupon,
-             shipping_fee, shipping_free_over, shipping_per_qty, shipping_cod,
+             shipping_fee, shipping_free_over, shipping_per_qty, shipping_cod, shipping_choice,
              buy_min_qty, buy_max_qty, point_mode, point_value)
           VALUES
             (${uuidv7()}, ${p.slug}, ${p.name}, ${p.price}, ${p.listPrice},
              ${p.stock}, ${p.status}, ${p.summary}, ${p.description},
              ${mainImage}, ${thumb}, ${JSON.stringify(images)}::jsonb, ${p.categoryId}::uuid, ${p.freeShipping},
              ${p.sortOrder}, ${p.taxFree}, ${p.adultOnly}, ${p.noCoupon},
-             ${p.shippingFee}, ${p.shippingFreeOver}, ${p.shippingPerQty}, ${p.shippingCod},
+             ${p.shippingFee}, ${p.shippingFreeOver}, ${p.shippingPerQty}, ${p.shippingCod}, ${p.shippingChoice},
              ${p.buyMinQty}, ${p.buyMaxQty}, ${p.pointMode}, ${p.pointValue})
         `);
         result.created++;
@@ -405,6 +410,7 @@ const EXPORT_COLUMNS: Array<[field: string, ko: string, en: string]> = [
   ["taxFree", "면세", "tax_free"], ["noCoupon", "쿠폰제외", "no_coupon"], ["adultOnly", "성인", "adult_only"],
   ["shippingFee", "상품별배송비", "shipping_fee"], ["shippingFreeOver", "무료배송기준", "shipping_free_over"],
   ["shippingPerQty", "몇개마다배송비", "shipping_per_qty"], ["shippingCod", "착불", "shipping_cod"],
+  ["shippingChoice", "배송비선택", "shipping_choice"],
 ];
 
 /**
@@ -427,7 +433,7 @@ export async function exportProducts(
     SELECT p.slug, p.name, p.price, p.list_price, p.stock, p.status, p.category_id, p.summary, p.description,
            p.image_url, p.images, p.sort_order, p.free_shipping, p.point_mode, p.point_value,
            p.buy_min_qty, p.buy_max_qty, p.tax_free, p.no_coupon, p.adult_only,
-           p.shipping_fee, p.shipping_free_over, p.shipping_per_qty, p.shipping_cod
+           p.shipping_fee, p.shipping_free_over, p.shipping_per_qty, p.shipping_cod, p.shipping_choice
     FROM shop_products p ${where}
     ORDER BY p.sort_order, p.created_at DESC
   `);
@@ -454,6 +460,7 @@ export async function exportProducts(
       case "noCoupon": return yn(r.no_coupon);
       case "adultOnly": return yn(r.adult_only);
       case "shippingCod": return yn(r.shipping_cod);
+      case "shippingChoice": return yn(r.shipping_choice);
       default: {
         const key = BODY_KEY[field] ?? field;
         return typeof r[key] === "string" ? (r[key] as string) : num(r[key]);

@@ -362,7 +362,7 @@ export function registerStorefrontBlocks(
 
       const { rows } = await db.execute(sql`
         SELECT id, slug, name, summary, description, image_url, images, price, list_price,
-               stock, status, free_shipping, shipping_fee, shipping_free_over, shipping_per_qty, shipping_cod, buy_min_qty, buy_max_qty,
+               stock, status, free_shipping, shipping_fee, shipping_free_over, shipping_per_qty, shipping_cod, shipping_choice, buy_min_qty, buy_max_qty,
                point_mode, point_value,
                sub_interval, review_count, rating_sum, inquiry_count, adult_only, category_id, info_notice,
                ${couponExcludedSql} AS coupon_excluded
@@ -1875,7 +1875,8 @@ function shippingDetailHtml(p: ProductShipping, s: ShopSettings): string {
   if (hasOwnShipping(p)) {
     return `${won(p.shippingFee ?? 0)}${p.shippingPerQty > 0 ? escapeHtml(t("detail.perQty", { n: p.shippingPerQty })) : ""}${
       p.shippingFreeOver > 0 ? escapeHtml(t("detail.freeOver", { amount: won(p.shippingFreeOver) })) : ""}${
-      p.shippingCod ? ` <span class="brick-cod">${escapeHtml(t("detail.cod"))}</span>` : ""}`;
+      p.shippingCod ? ` <span class="brick-cod">${escapeHtml(t("detail.cod"))}</span>` : ""}${
+      p.shippingChoice ? ` <span class="brick-cod">${escapeHtml(t("detail.codChoice"))}</span>` : ""}`;
   }
   return `${won(s.shippingFee)}${s.freeShippingOver > 0 ? escapeHtml(t("detail.freeOver", { amount: won(s.freeShippingOver) })) : ""}`;
 }

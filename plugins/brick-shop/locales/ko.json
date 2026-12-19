@@ -628,6 +628,11 @@
   "cart.codOnDelivery": "{amount} (받을 때 냅니다)",
   "detail.cod": "착불",
   "guide.ownCod": "배송비는 착불입니다 — 결제 금액에 넣지 않고 상품을 받을 때 냅니다.",
+  "detail.codChoice": "선불 · 착불 선택",
+  "guide.ownChoice": "배송비를 주문할 때 낼지(선불) 받을 때 낼지(착불) 주문서에서 고를 수 있습니다.",
+  "checkout.shippingPay": "배송비",
+  "checkout.payNow": "주문할 때 결제",
+  "checkout.payOnDelivery": "받을 때 지불 (착불)",
   "err.importYesNo": "{column} 칸은 예 · 아니오(1 · 0)로 적어 주세요: \"{value}\"",
   "err.importNotNumber": "{column} 칸이 숫자가 아닙니다.",
   "err.ambiguousCategory": "{name} 이라는 분류가 여럿입니다 — {example} 처럼 경로로 적어 주세요"

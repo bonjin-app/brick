@@ -65,19 +65,26 @@ export function validateProduct(b: Record<string, unknown>) {
     description: String(b.description ?? ""),
     freeShipping: b.free_shipping === true,
     // 상품별 배송비 — 비우면 쇼핑몰 기본(null). 계산은 shipping.ts
-    ...((): { shippingFee: number | null; shippingFreeOver: number; shippingPerQty: number; shippingCod: boolean } => {
+    ...((): { shippingFee: number | null; shippingFreeOver: number; shippingPerQty: number; shippingCod: boolean; shippingChoice: boolean } => {
       const amount = (v: unknown, empty: number | null) => {
         if (v === null || v === undefined || String(v).trim() === "") return empty;
         const n = Number(v);
         if (!Number.isInteger(n) || n < 0 || n > 10_000_000) throw new ShopError(400, "상품별 배송비가 올바르지 않습니다.");
         return n;
       };
+      const yes = (v: unknown) => v === true || v === "true";
+      const cod = yes(b.shipping_cod);
+      const choice = yes(b.shipping_choice);
+      if (cod && choice) throw new ShopError(400, "착불과 손님이 고르는 배송비 결제는 함께 켤 수 없습니다.");
+      const own = amount(b.shipping_fee, null) !== null;
       return {
         shippingFee: amount(b.shipping_fee, null),
         shippingFreeOver: amount(b.shipping_free_over, 0) ?? 0,
         shippingPerQty: amount(b.shipping_per_qty, 0) ?? 0,
         // 착불은 상품별 배송비에만 붙는다(영카트도 상품별 배송비일 때만 고른다) — 기본 배송비 상품은 주문에 한 번 받는다
-        shippingCod: (b.shipping_cod === true || b.shipping_cod === "true") && amount(b.shipping_fee, null) !== null,
+        shippingCod: cod && own,
+        // 사용자선택 (영카트 it_sc_method 2) — 손님이 주문서에서 고른다. 늘 착불인 상품과는 함께 켜지 않는다
+        shippingChoice: choice && own,
       };
     })(),
     sortOrder: Math.floor(Number(b.sort_order ?? 0)) || 0,

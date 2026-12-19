@@ -159,6 +159,8 @@ ${/*
 .brick-co-item { display: flex; align-items: center; gap: 12px; }
 .brick-co-item img, .brick-co-noimg { flex: none; width: 52px; height: 52px; border-radius: var(--radius, 8px); object-fit: cover; background: var(--color-bg-soft, #f7f7f9); border: 1px solid var(--color-line, #e7e7ec); }
 .brick-co-item small { display: block; color: var(--color-muted, #71717d); font-size: 12.5px; margin-top: 2px; }
+.brick-co-shipchoice { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 6px; font-size: 13px; color: var(--color-text-soft, #45454f); }
+.brick-co-shipchoice select { min-height: 36px; font-size: 14px; }
 .brick-co-agree { margin-top: 22px; padding: 14px 16px; border: 1px solid var(--color-line, #e7e7ec); border-radius: var(--radius-lg, 10px); background: var(--color-bg-soft, #f7f7f9); }
 .brick-co-check { display: flex; align-items: flex-start; gap: 9px; min-height: 40px; padding: 6px 0; font-size: 15px; cursor: pointer; }
 .brick-co-check input { margin-top: 3px; flex: none; }
@@ -287,9 +289,24 @@ const checkoutScript = (t: (k: string) => string) => `
         var ok = false; try { ok = /^https?:$/.test(new URL(u, location.href).protocol); } catch (e) { ok = false; }
         return ok ? '<img src="' + esc(u) + '" alt="" width="52" height="52" loading="lazy" />' : '<span class="brick-co-noimg" aria-hidden="true"></span>';
       }
+      /*
+       * 배송비 결제를 손님이 고르는 상품 (영카트 it_sc_method 2 "사용자선택") — 상품마다 한 번, 금액을 보며 고른다.
+       * 영카트는 상품 화면에 고르는 칸을 두지만 장바구니에 담을 때 그 값을 읽지 않아 늘 선불이었다.
+       * 고르면 견적을 다시 받아 결제 금액과 "받을 때 N원" 이 함께 바뀐다 — 주문할 때도 같은 값을 보낸다.
+       */
+      var choiceSeen = {};
+      function shipChoice(it){
+        if (!it.shippingChoice || it.supply || choiceSeen[it.productId]) return '';
+        choiceSeen[it.productId] = 1;
+        return '<label class="brick-co-shipchoice">' + ${JSON.stringify(t("checkout.shippingPay"))} +
+          ' <select data-cod-pid="' + esc(it.productId) + '">' +
+          '<option value="">' + ${JSON.stringify(t("checkout.payNow"))} + '</option>' +
+          '<option value="cod">' + ${JSON.stringify(t("checkout.payOnDelivery"))} + '</option></select></label>';
+      }
       var rows = d.items.map(function(it){
         return '<tr><td><span class="brick-co-item">' + thumb(it.imageUrl) + '<span>' + esc(it.productName) +
-               '<small>' + (it.supply ? ${JSON.stringify(t("cart.supply"))} + ' · ' : '') + (it.optionName ? esc(it.optionName) + ' · ' : '') + ${JSON.stringify(t("checkout.qtyN"))}.replace('{n}', it.quantity) + '</small></span></span></td>' +
+               '<small>' + (it.supply ? ${JSON.stringify(t("cart.supply"))} + ' · ' : '') + (it.optionName ? esc(it.optionName) + ' · ' : '') + ${JSON.stringify(t("checkout.qtyN"))}.replace('{n}', it.quantity) + '</small>' +
+               shipChoice(it) + '</span></span></td>' +
                '<td>' + fmt(it.lineTotal) + '</td></tr>';
       }).join('');
       itemsBox.innerHTML = '<table><tbody>' + rows + '</tbody></table>' + totalsHtml(d);
@@ -426,6 +443,15 @@ const checkoutScript = (t: (k: string) => string) => `
   var maxUsable = 0;
   var requoteTimer = null;
 
+  /** 배송비를 받을 때 내기로 고른 상품 — 견적과 주문이 같은 값을 보낸다 */
+  function codChoice(){
+    return Array.prototype.filter.call(itemsBox.querySelectorAll('select[data-cod-pid]'), function(el){ return el.value === 'cod'; })
+      .map(function(el){ return el.getAttribute('data-cod-pid'); });
+  }
+  itemsBox.addEventListener('change', function(e){
+    if (e.target && e.target.matches && e.target.matches('select[data-cod-pid]')) requote();
+  });
+
   function requote(){
     if (!cartData) return;
     var pointInput = form.querySelector('input[name=pointUsed]');
@@ -442,6 +468,7 @@ const checkoutScript = (t: (k: string) => string) => `
         items: cartData.items.map(function(it){ return { productId: it.productId, optionId: it.optionId || null, quantity: it.quantity }; }),
         couponCode: coupon || null,
         pointUsed: want,
+        codChoice: codChoice(),
         /*
          * 우편번호를 보낸다.
          *
@@ -580,6 +607,8 @@ const checkoutScript = (t: (k: string) => string) => `
     if (coupon) body.couponCode = coupon;
     var usedPoint = Math.max(0, Math.floor(Number(f.get('pointUsed') || 0)));
     if (usedPoint > 0) body.pointUsed = usedPoint;
+    var cod = codChoice();
+    if (cod.length) body.codChoice = cod;
     if (guest) body.guestToken = guest;
 
     fetch('/api/plugins/brick-shop/orders', {

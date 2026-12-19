@@ -2083,6 +2083,7 @@ export class MigrateService {
     const hasInfoNotice = await this.columnsExist("shop_products", ["info_notice"]);
     const hasItemShipping = await this.columnsExist("shop_products", ["shipping_fee", "shipping_free_over", "shipping_per_qty"]);
     const hasCod = await this.columnsExist("shop_products", ["shipping_cod"]);
+    const hasChoice = await this.columnsExist("shop_products", ["shipping_choice"]);
     const hasBuyQty = await this.columnsExist("shop_products", ["buy_min_qty", "buy_max_qty"]);
     const hasItemPoint = await this.columnsExist("shop_products", ["point_mode", "point_value"]);
     /** 상품별 구매 적립을 둔 상품 */
@@ -2094,7 +2095,7 @@ export class MigrateService {
     /** 상품별 배송비(조건부 무료 · 유료 · 수량별)를 쓰던 상품 · 그중 착불이던 상품 */
     let perItemShipping = 0;
     let codShipping = 0;
-    /** 사용자선택(it_sc_method 2) — 손님이 선불 · 착불을 골랐다. Brick 은 상품이 정한다 */
+    /** 사용자선택(it_sc_method 2) — 손님이 주문서에서 선불 · 착불을 고른다 (shipping_choice) */
     let choiceShipping = 0;
     for (const row of readRows(dump, `${prefix}${YC_TABLES.item}`, tables)) {
       const itId = String(row.it_id ?? "").trim();
@@ -2155,7 +2156,8 @@ export class MigrateService {
       /*
        * 상품별 배송비 — 조건부 무료(2) · 유료(3) · 수량별(4). 옮기지 않으면 가구 · 생수처럼 배송비가 큰 상품이
        * 이전한 날부터 쇼핑몰 기본 배송비(또는 무료)로 팔린다. 착불(it_sc_method 1)은 착불로 — 옮기지 않으면
-       * 받을 때 내던 배송비를 결제에 얹어 받는다. 사용자선택(2)은 선불로 두고 알린다(영카트 상품 화면의 첫 선택이 선불이다).
+       * 받을 때 내던 배송비를 결제에 얹어 받는다. 사용자선택(2)은 사용자선택으로 — 손님이 주문서에서 고르고,
+       * 고르지 않으면 선불이다(영카트 상품 화면의 첫 선택과 같다).
        */
       /*
        * 최소 · 최대 구매수량 (it_buy_min_qty · it_buy_max_qty) — 옮기지 않으면 묶음으로만 팔던 상품을 낱개로,
@@ -2204,6 +2206,9 @@ export class MigrateService {
         if (method === "1" && hasCod) {
           await this.db.execute(sql`UPDATE shop_products SET shipping_cod = true WHERE id = ${id}::uuid`);
         }
+        if (method === "2" && hasChoice) {
+          await this.db.execute(sql`UPDATE shop_products SET shipping_choice = true WHERE id = ${id}::uuid`);
+        }
       }
       shopUrls.push([legacyKey.item(itId), `/shop/${encodeURIComponent(slug)}`, id]);
       result.shop.products += 1;
@@ -2241,9 +2246,13 @@ export class MigrateService {
     if (codShipping && hasItemShipping && hasCod) {
       warnings.push(`착불로 받던 상품 ${codShipping}개를 착불로 옮겼습니다 — 배송비를 결제에 넣지 않고 받을 때 낸다고 알립니다.`);
     }
-    if (choiceShipping && hasItemShipping) {
+    if (choiceShipping && hasItemShipping && hasChoice) {
       warnings.push(
-        `배송비 결제를 손님이 고르게 한 상품(사용자선택) ${choiceShipping}개는 선불로 옮겼습니다 — Brick 은 상품마다 선불 · 착불을 정합니다. 착불로 받으려면 관리자 → 상품에서 "착불" 을 켜 주세요.`,
+        `배송비 결제를 손님이 고르게 한 상품(사용자선택) ${choiceShipping}개를 옮겼습니다 — 손님이 주문서에서 선불 · 착불을 고르고, 고르지 않으면 선불입니다.`,
+      );
+    } else if (choiceShipping && hasItemShipping) {
+      warnings.push(
+        `배송비 결제를 손님이 고르게 한 상품(사용자선택) ${choiceShipping}개는 선불로 옮겼습니다 — 쇼핑몰 플러그인을 업데이트하면 손님이 고를 수 있습니다.`,
       );
     }
     if (infoUnreadable) {

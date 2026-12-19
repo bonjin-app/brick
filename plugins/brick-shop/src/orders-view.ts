@@ -671,7 +671,10 @@ const detailScript = (t: (k: string, p?: Record<string, string | number>) => str
     var o = d.order;
     var items = (d.items || []).map(function(it){
       return '<tr><td>' + esc(it.product_name) + (it.option_name ? ' — ' + esc(it.option_name) : '') +
-        ' × ' + it.quantity + '</td><td class="brick-o-total">' + fmt(it.line_total) + '</td></tr>';
+        ' × ' + it.quantity +
+        // 배송비를 받을 때 내는 상품 — 손님이 주문서에서 고른 것도 여기서 다시 확인한다
+        (it.shipping_cod ? ' <span class="brick-cod">' + ${JSON.stringify(t("detail.cod"))} + '</span>' : '') +
+        '</td><td class="brick-o-total">' + fmt(it.line_total) + '</td></tr>';
     }).join('');
     var history = (d.events || []).map(function(ev){
       return '<li>' + new Date(ev.created_at).toLocaleString(TAG, DATE_OPTS) + ' — ' +
