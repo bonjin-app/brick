@@ -26,7 +26,7 @@ import { isUniqueViolation, publicUrl } from "@brick/plugin-sdk";
 import type { Db } from "./types.js";
 import { ShopError } from "./types.js";
 import { t } from "./i18n.js";
-import { orderRefundsJoin, orderTaxFreeSql } from "./refunds.js";
+import { orderRefundsJoin, orderTaxFreeSql, orderTaxFreeAmount } from "./refunds.js";
 
 export const RECEIPT_KINDS = ["income_deduction", "expense_proof"] as const;
 export type ReceiptKind = (typeof RECEIPT_KINDS)[number];
@@ -186,13 +186,8 @@ function resolveGateway(name: string): CashReceiptGateway {
 //  현금영수증
 // ════════════════════════════════════════════════════
 
-/** 주문의 면세 금액 — 정의는 refunds.ts 의 orderTaxFreeSql (부가세 신고와 같다) */
-async function taxFreeAmountOf(db: Db, orderId: string): Promise<number> {
-  const { rows } = await db.execute(sql`
-    SELECT ${orderTaxFreeSql} AS amount FROM shop_orders o WHERE o.id = ${orderId}::uuid
-  `);
-  return Number(rows[0]?.amount ?? 0);
-}
+/** 주문의 면세 금액 — 정의는 refunds.ts 의 orderTaxFreeSql (부가세 신고 · PG 결제와 같다) */
+const taxFreeAmountOf = orderTaxFreeAmount;
 
 /**
  * 증빙할 금액 — 실제로 받은 돈.

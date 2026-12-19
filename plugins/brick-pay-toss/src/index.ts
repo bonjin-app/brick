@@ -140,7 +140,7 @@ export default definePlugin(async (ctx) => {
           return loadSdk().then(function(){
             var toss = window.TossPayments(cfg.clientKey);
             var payment = toss.payment({ customerKey: window.TossPayments.ANONYMOUS });
-            return payment.requestPayment({
+            var req = {
               method: 'CARD',
               amount: { currency: 'KRW', value: order.amount },
               orderId: order.orderNo,
@@ -148,7 +148,12 @@ export default definePlugin(async (ctx) => {
               successUrl: order.returnUrl,
               failUrl: order.returnUrl,
               card: { flowMode: 'DEFAULT', useEscrow: false, useCardPoint: false, useAppCardOnly: false }
-            });
+            };
+            // 면세 금액 — 면세·복합과세 가맹점에만 적용되고 일반 과세 가맹점은 무시한다(토스 문서).
+            // 없으면 복합과세 가게의 카드 매출이 전부 과세로 기록된다. 0 이면 칸 자체를 싣지 않는다 —
+            // 면세 상품이 없는 가게의 결제 요청은 예전과 글자 하나 다르지 않다.
+            if (order.taxFreeAmount > 0) req.taxFreeAmount = order.taxFreeAmount;
+            return payment.requestPayment(req);
           });
         });
     };
@@ -239,6 +244,8 @@ export default definePlugin(async (ctx) => {
         ok: true,
         // PG가 확인한 실제 승인 금액. brick-shop이 이 값을 주문 총액과 대조한다.
         approvedAmount: Number(res.data.totalAmount),
+        // 토스가 기록한 면세 금액 — 일반 과세 가맹점은 0 이 온다. 부분 취소의 면세 몫이 이것을 기준으로 한다
+        approvedTaxFree: taxFreeOf(res.data),
         method: String(res.data.method ?? "카드"),
         raw: sanitize(res.data),
       };
@@ -282,6 +289,7 @@ export default definePlugin(async (ctx) => {
       customerKey: string;
       orderNo: string;
       amount: number;
+      taxFreeAmount?: number;
       orderName: string;
       idempotencyKey: string;
     }) {
@@ -294,6 +302,8 @@ export default definePlugin(async (ctx) => {
         {
           customerKey: params.customerKey,
           amount: params.amount,
+          // 면세 금액 — 비우면 토스가 0 으로 둔다(전부 과세)
+          ...(params.taxFreeAmount ? { taxFreeAmount: params.taxFreeAmount } : {}),
           orderId: params.orderNo,
           orderName: params.orderName.slice(0, 100),
         },
@@ -315,6 +325,7 @@ export default definePlugin(async (ctx) => {
         ok: true,
         providerTid: String(res.data.paymentKey),
         approvedAmount: Number(res.data.totalAmount),
+        approvedTaxFree: taxFreeOf(res.data),
         method: String(res.data.method ?? "카드"),
         raw: sanitize(res.data),
       };
@@ -323,6 +334,7 @@ export default definePlugin(async (ctx) => {
     async cancel(params: {
       providerTid: string;
       amount?: number;
+      taxFreeAmount?: number;
       reason: string;
       idempotencyKey?: string;
     }) {
@@ -334,6 +346,11 @@ export default definePlugin(async (ctx) => {
         {
           cancelReason: params.reason.slice(0, 200),
           ...(params.amount ? { cancelAmount: params.amount } : {}),
+          /*
+           * 취소 금액 중 면세 몫 — 비우면 토스는 0 으로 친다(전부 과세 취소). 면세 상품을 반품해도
+           * 토스의 카드 매출은 과세만 줄어 우리 신고와 갈라졌다. 몫은 brick-shop 이 정한다(pgTaxFreeCancel).
+           */
+          ...(params.taxFreeAmount !== undefined ? { taxFreeAmount: params.taxFreeAmount } : {}),
         },
         cfg.secretKey,
         // 호출자(brick-shop)가 준 키를 쓴다.
@@ -451,13 +468,19 @@ function customerSafe(res: { status: number; data: Record<string, unknown> }): s
   return message.slice(0, 200);
 }
 
+/** 토스 Payment 객체의 면세 금액 — 숫자가 아니면 모르는 것이다 */
+function taxFreeOf(data: Record<string, unknown>): number | undefined {
+  const v = Number(data.taxFreeAmount);
+  return data.taxFreeAmount !== undefined && data.taxFreeAmount !== null && Number.isInteger(v) && v >= 0 ? v : undefined;
+}
+
 /**
  * PG 응답에서 민감정보를 제거한다.
  * 카드번호·영수증 URL 같은 값을 그대로 DB에 남기면 유출 시 피해가 커진다.
  */
 function sanitize(data: Record<string, unknown>): Record<string, unknown> {
   const KEEP = [
-    "paymentKey", "orderId", "status", "totalAmount", "balanceAmount",
+    "paymentKey", "orderId", "status", "totalAmount", "balanceAmount", "taxFreeAmount",
     "method", "approvedAt", "requestedAt", "currency", "code", "message",
   ];
   const out: Record<string, unknown> = {};

@@ -83,7 +83,8 @@ const server = createServer((req, res) => {
           ? { type: "PaymentMethodVirtualAccount", bank: "SHINHAN", accountNumber: String(body.virtualAccount.accountNumber ?? "56211234567890"),
               remitteeName: "브릭상점", expiredAt: String(body.virtualAccount.expiredAt ?? "2026-09-27T05:00:00Z") }
           : { type: "PaymentMethodCard" },
-        amount: { total: Number(body.total), paid: Number(body.total), cancelled: 0 },
+        // taxFree — 결제창(requestPayment)이 실어 보낸 면세 금액. 포트원이 결제마다 기록한다
+        amount: { total: Number(body.total), taxFree: Number(body.taxFree ?? 0), paid: Number(body.total), cancelled: 0, cancelledTaxFree: 0 },
         paidAt: "2026-09-24T00:00:00Z",
       };
       payments.set(p.id, p);
@@ -171,8 +172,9 @@ const server = createServer((req, res) => {
     if (req.method === "POST" && chargeMatch) {
       const id = decodeURIComponent(chargeMatch[1]);
       const total = Number(body.amount?.total);
+      const taxFree = body.amount?.taxFree === undefined ? null : Number(body.amount.taxFree);
       record({ kind: "billing-charge", paymentId: id, authOk, billingKey: body.billingKey ?? null,
-               customerId: body.customer?.id ?? null, total, currency: body.currency ?? null });
+               customerId: body.customer?.id ?? null, total, taxFree, currency: body.currency ?? null });
       if (!authOk) return send(res, 401, { type: "UNAUTHORIZED", message: "인증 정보가 올바르지 않습니다." });
       const k = billingKeys.get(String(body.billingKey ?? ""));
       if (!k || k.status !== "ISSUED") return send(res, 404, { type: "BILLING_KEY_NOT_FOUND", message: "빌링키 정보를 찾을 수 없습니다." });
@@ -192,7 +194,7 @@ const server = createServer((req, res) => {
         id, transactionId: `tx-${payments.size + 1}`, storeId: k.storeId, status: "PAID",
         orderName: String(body.orderName ?? ""), currency: "KRW", billingKey: k.billingKey,
         method: { type: "PaymentMethodCard" },
-        amount: { total, paid: total, cancelled: 0 }, paidAt: "2026-09-24T00:00:00Z",
+        amount: { total, taxFree: taxFree ?? 0, paid: total, cancelled: 0, cancelledTaxFree: 0 }, paidAt: "2026-09-24T00:00:00Z",
       };
       payments.set(id, p);
       if (loseCharges > 0) {
@@ -230,7 +232,7 @@ const server = createServer((req, res) => {
     const cancelMatch = /^\/payments\/([^/]+)\/cancel$/.exec(path);
     if (req.method === "POST" && cancelMatch) {
       const id = decodeURIComponent(cancelMatch[1]);
-      record({ kind: "cancel", paymentId: id, authOk, amount: body.amount ?? null,
+      record({ kind: "cancel", paymentId: id, authOk, amount: body.amount ?? null, taxFreeAmount: body.taxFreeAmount ?? null,
                currentCancellableAmount: body.currentCancellableAmount ?? null, reason: body.reason ?? "",
                refundAccount: body.refundAccount ?? null });
       if (!authOk) return send(res, 401, { type: "UNAUTHORIZED", message: "인증 정보가 올바르지 않습니다." });
@@ -249,7 +251,20 @@ const server = createServer((req, res) => {
       if (amount <= 0 || amount > remaining) {
         return send(res, 400, { type: "CANCEL_AMOUNT_EXCEEDS_CANCELLABLE_AMOUNT", message: "취소 금액이 취소 가능 금액을 초과합니다." });
       }
+      // 실제처럼: 면세 몫이 면세 잔액을, 과세 몫이 과세 잔액을 넘으면 거절한다
+      const taxFreeCancel = Number(body.taxFreeAmount ?? 0);
+      const taxFreeLeft = (p.amount.taxFree ?? 0) - (p.amount.cancelledTaxFree ?? 0);
+      if (taxFreeCancel > amount) {
+        return send(res, 400, { type: "SUM_OF_PARTS_EXCEEDS_CANCEL_AMOUNT", message: "면세 금액 등 하위 항목들의 합이 전체 취소 금액을 초과합니다." });
+      }
+      if (taxFreeCancel > taxFreeLeft) {
+        return send(res, 400, { type: "CANCEL_TAX_FREE_AMOUNT_EXCEEDS_CANCELLABLE_TAX_FREE_AMOUNT", message: "취소 면세 금액이 취소 가능한 면세 금액을 초과합니다." });
+      }
+      if (amount - taxFreeCancel > remaining - taxFreeLeft) {
+        return send(res, 400, { type: "CANCEL_TAX_AMOUNT_EXCEEDS_CANCELLABLE_TAX_AMOUNT", message: "취소 과세 금액이 취소 가능한 과세 금액을 초과합니다." });
+      }
       p.amount.cancelled += amount;
+      p.amount.cancelledTaxFree = (p.amount.cancelledTaxFree ?? 0) + taxFreeCancel;
       p.status = p.amount.cancelled >= p.amount.total ? "CANCELLED" : "PARTIAL_CANCELLED";
       cancelSeq += 1;
       return send(res, 200, { cancellation: { id: `cancel-${cancelSeq}`, status: "SUCCEEDED", totalAmount: amount, cancelledAt: "2026-09-24T00:00:00Z" } });

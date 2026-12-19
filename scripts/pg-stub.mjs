@@ -21,6 +21,10 @@
  *     brick-shop 이 PG 응답 금액을 주문 금액과 대조하는지 검증하는 데 쓴다.
  *   - **누적 취소 금액이 승인 금액을 넘으면 거절한다** (실제 PG 와 같다).
  *   - 멱등키가 같은 요청은 **저장된 응답을 그대로 돌려준다.**
+ *   - **면세 금액을 결제마다 따로 센다.** 결제창(requestPayment)의 taxFreeAmount 는 손님 브라우저가
+ *     토스에 보내므로 승인 API 에는 없다 — `/__control` 의 `taxFree: { 주문번호: 금액 }` 으로 "결제창이
+ *     실어 보낸 값" 을 정해 두면 승인 응답의 taxFreeAmount 로 돌려준다. 취소의 taxFreeAmount 가 면세
+ *     잔액을 넘거나 과세 몫이 과세 잔액을 넘으면 거절한다 — 우리 쪽 면세 몫 계산이 틀리면 여기서 드러난다.
  *
  * 사용법:
  *   node scripts/pg-stub.mjs --port 42625 --out /tmp/pg.jsonl
@@ -58,6 +62,8 @@ const inflight = new Set();
 let chargeDelayMs = 0;
 /** 테스트 제어: 결제 승인 응답을 늦춘다 — 그 사이 주문이 취소되는 상황을 만든다 */
 let confirmDelayMs = 0;
+/** 테스트 제어: 주문번호 → 결제창이 실어 보낸 면세 금액 (없으면 0 — 일반 과세 가맹점과 같다) */
+const taxFreeByOrder = new Map();
 
 function record(entry) {
   appendFileSync(OUT, `${JSON.stringify(entry)}\n`);
@@ -118,13 +124,15 @@ const server = createServer((req, res) => {
       }
       if (confirmDelayMs) await new Promise((r) => setTimeout(r, confirmDelayMs));
 
-      payments.set(paymentKey, { approved, cancelled: 0 });
+      const taxFree = taxFreeByOrder.get(String(body.orderId ?? "")) ?? 0;
+      payments.set(paymentKey, { approved, cancelled: 0, taxFree, taxFreeCancelled: 0 });
       const response = {
         paymentKey,
         orderId: body.orderId,
         status: "DONE",
         totalAmount: approved,
         balanceAmount: approved,
+        taxFreeAmount: taxFree,
         method: "카드",
         approvedAt: "2026-01-01T00:00:00+09:00",
       };
@@ -150,6 +158,8 @@ const server = createServer((req, res) => {
         paymentKey,
         // null 이면 전액 취소 요청이라는 뜻이다 — 이 구분이 검증의 핵심이다
         cancelAmount,
+        // null 이면 보내지 않았다는 뜻이다 (토스는 0 으로 친다)
+        taxFreeAmount: body.taxFreeAmount === undefined || body.taxFreeAmount === null ? null : Number(body.taxFreeAmount),
         cancelReason: String(body.cancelReason ?? ""),
       });
 
@@ -176,7 +186,18 @@ const server = createServer((req, res) => {
         });
       }
 
+      // 면세 잔액 — 면세 몫이 면세 잔액을, 과세 몫이 과세 잔액을 넘으면 거절한다
+      const taxFreeCancel = Number(body.taxFreeAmount ?? 0);
+      const taxFreeLeft = (state.taxFree ?? 0) - (state.taxFreeCancelled ?? 0);
+      if (taxFreeCancel < 0 || taxFreeCancel > amount || taxFreeCancel > taxFreeLeft) {
+        return send(res, 400, { code: "EXCEED_TAX_FREE_AMOUNT", message: `취소 가능한 면세 금액을 초과했습니다. (가능: ${taxFreeLeft})` });
+      }
+      if (amount - taxFreeCancel > remaining - taxFreeLeft) {
+        return send(res, 400, { code: "EXCEED_TAXABLE_AMOUNT", message: `취소 가능한 과세 금액을 초과했습니다. (가능: ${remaining - taxFreeLeft})` });
+      }
+
       state.cancelled += amount;
+      state.taxFreeCancelled = (state.taxFreeCancelled ?? 0) + taxFreeCancel;
       const response = {
         paymentKey,
         status: state.cancelled >= state.approved ? "CANCELED" : "PARTIAL_CANCELED",
@@ -193,6 +214,9 @@ const server = createServer((req, res) => {
       if (body.failNextCharges !== undefined) failNextCharges = Math.max(0, Number(body.failNextCharges));
       if (body.chargeDelayMs !== undefined) chargeDelayMs = Math.max(0, Number(body.chargeDelayMs));
       if (body.confirmDelayMs !== undefined) confirmDelayMs = Math.max(0, Number(body.confirmDelayMs));
+      if (body.taxFree && typeof body.taxFree === "object") {
+        for (const [orderId, v] of Object.entries(body.taxFree)) taxFreeByOrder.set(orderId, Math.max(0, Number(v)));
+      }
       return send(res, 200, { ok: true, failNextCharges, chargeDelayMs, confirmDelayMs });
     }
 
@@ -234,6 +258,7 @@ const server = createServer((req, res) => {
         kind: "billing-charge", path, hasAuth, idemKey,
         billingKey, customerKey, orderId: String(body.orderId ?? ""),
         orderName: String(body.orderName ?? ""), amount,
+        taxFreeAmount: body.taxFreeAmount === undefined || body.taxFreeAmount === null ? null : Number(body.taxFreeAmount),
       });
 
       if (idemKey && idempotent.has(idemKey)) {
@@ -262,13 +287,15 @@ const server = createServer((req, res) => {
         return send(res, 400, { code: "REJECT_CARD_PAYMENT", message: "한도 초과입니다." });
       }
       const paymentKey = `bp-${String(body.orderId ?? "")}`;
-      payments.set(paymentKey, { approved: amount, cancelled: 0 });
+      const taxFree = Number(body.taxFreeAmount ?? 0);
+      payments.set(paymentKey, { approved: amount, cancelled: 0, taxFree, taxFreeCancelled: 0 });
       const response = {
         paymentKey,
         orderId: body.orderId,
         status: "DONE",
         totalAmount: amount,
         balanceAmount: amount,
+        taxFreeAmount: taxFree,
         method: "카드",
         approvedAt: "2026-01-01T00:00:00+09:00",
       };

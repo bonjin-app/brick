@@ -729,7 +729,7 @@ const detailScript = (t: (k: string, p?: Record<string, string | number>) => str
         payMsg.textContent = ${JSON.stringify(t("checkout.payRedirect"))};
         var back = location.origin + location.pathname + '?brickPay=' + encodeURIComponent(o.payment_method) +
           '&orderNo=' + encodeURIComponent(o.order_no);
-        Promise.resolve(pay({ orderNo: o.order_no, amount: Number(o.total), orderName: d.orderName || o.order_no, returnUrl: back }))
+        Promise.resolve(pay({ orderNo: o.order_no, amount: Number(o.total), taxFreeAmount: Number(d.taxFreeAmount || 0), orderName: d.orderName || o.order_no, returnUrl: back }))
           .catch(function(){ payMsg.textContent = ${JSON.stringify(t("checkout.payFail"))}; payBox.querySelector('[data-pay-again]').disabled = false; });
       });
     }

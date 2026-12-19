@@ -6,6 +6,7 @@ import { changeOrderStatus, type PointsPort } from "./orders.js";
 import { isUniqueViolation } from "@brick/plugin-sdk";
 import { t, money, label } from "./i18n.js";
 import { gateways, registerGateway } from "./gateway-registry.js";
+import { orderTaxFreeAmount, pgTaxFreeCancel } from "./refunds.js";
 
 /**
  * 결제 게이트웨이 추상화.
@@ -31,6 +32,14 @@ export interface PaymentGateway {
     ok: boolean;
     /** PG가 확인한 실제 승인 금액 */
     approvedAmount?: number;
+    /**
+     * PG 가 이 결제에 **기록한** 면세 금액 (토스 taxFreeAmount, 포트원 amount.taxFree).
+     *
+     * 결제창은 손님 브라우저가 열므로 우리가 실은 면세 금액이 그대로 갔는지 서버는 모른다 — PG 가 기록한
+     * 값을 받아 둔다. 뒤의 부분 취소가 이 값을 기준으로 면세 몫을 나눈다(PG 의 잔액과 어긋나면 PG 가
+     * 취소를 거절한다). 알려 주지 않으면 비운다 — 그러면 취소에도 면세 몫을 싣지 않는다.
+     */
+    approvedTaxFree?: number;
     method?: string;
     raw?: unknown;
     /**
@@ -103,7 +112,9 @@ export interface PaymentGateway {
    *
    * ```js
    * window.brickPay["toss"] = async function (order) {
-   *   // order: { orderNo, amount, orderName, returnUrl }
+   *   // order: { orderNo, amount, taxFreeAmount, orderName, returnUrl }
+   *   // taxFreeAmount 는 amount 중 면세 금액이다(refunds.ts 의 orderTaxFreeSql) — PG 에 함께 넘긴다.
+   *   // 넘기지 않으면 복합과세 가게의 카드 매출이 전부 과세로 기록된다.
    *   // PG 화면으로 보낸다(리다이렉트해도 된다). 돌아온 뒤의 승인은
    *   // 주문서가 returnUrl 의 조회 문자열을 보고 /payments/confirm 으로 마친다.
    * };
@@ -153,6 +164,8 @@ export interface PaymentGateway {
     customerKey: string;
     orderNo: string;
     amount: number;
+    /** amount 중 면세 금액 (orderTaxFreeSql) — PG 에 함께 넘긴다 */
+    taxFreeAmount?: number;
     orderName: string;
     idempotencyKey: string;
   }): Promise<{
@@ -160,6 +173,8 @@ export interface PaymentGateway {
     /** PG 가 발급한 거래 키 — 환불에 필요하다 */
     providerTid?: string;
     approvedAmount?: number;
+    /** PG 가 기록한 면세 금액 (confirm 과 같은 규칙) */
+    approvedTaxFree?: number;
     method?: string;
     raw?: unknown;
     /** 기록·운영자용 (confirm 과 같은 규칙) */
@@ -179,6 +194,11 @@ export interface PaymentGateway {
   cancel(params: {
     providerTid: string;
     amount?: number;
+    /**
+     * 이번 취소 금액 중 면세 몫 (refunds.ts 의 pgTaxFreeCancel). 비우면 PG 의 기본(토스는 0 — 전부 과세 취소)이다.
+     * PG 가 승인 때 면세 금액을 알려 준 결제에만 온다.
+     */
+    taxFreeAmount?: number;
     reason: string;
     idempotencyKey?: string;
     /**
@@ -396,11 +416,13 @@ export async function confirmPayment(
   }
 
   // ── 5. 승인 확정 ───────────────────────────────────
+  const taxFree = approvedTaxFreeOf(result);
   await db.execute(sql`
-    UPDATE shop_payments SET status = 'paid', method = ${result.method ?? null},
+    UPDATE shop_payments SET status = 'paid', method = ${result.method ?? null}, tax_free_amount = ${taxFree},
       raw = ${JSON.stringify(result.raw ?? null)}::jsonb, approved_at = now(), updated_at = now()
     WHERE id = ${paymentId}
   `);
+  await noteTaxFreeMismatch(db, String(order.id), String(order.status), taxFree);
   await db.execute(sql`
     UPDATE shop_orders SET payment_method = ${params.provider}, updated_at = now()
     WHERE id = ${String(order.id)}::uuid
@@ -453,6 +475,32 @@ export async function confirmPayment(
   return { ok: true, orderNo: params.orderNo, amount: approved };
 }
 
+/** PG 가 알려 준 면세 금액 — 0 이상의 정수가 아니면 모르는 것이다(NULL) */
+export function approvedTaxFreeOf(result: { approvedTaxFree?: number }): number | null {
+  const v = result.approvedTaxFree;
+  return typeof v === "number" && Number.isInteger(v) && v >= 0 ? v : null;
+}
+
+/**
+ * PG 가 기록한 면세 금액이 주문의 면세 금액과 다르면 주문 이력에 남긴다.
+ *
+ * 결제창은 손님 브라우저가 열므로 면세 금액을 바꿔 보낼 수 있다(결제 금액은 서버가 대조하지만 면세 몫은
+ * PG 가 승인 응답에만 알려 준다). 결제를 되돌릴 일은 아니다 — 손님이 내는 돈은 같다. 다만 PG 의 카드 매출과
+ * 우리의 신고가 갈라지므로 운영자가 알아야 한다. PG 가 0 을 알려 주면 비교하지 않는다: 일반 과세 가맹점은
+ * 면세 금액을 무시하고 0 을 돌려준다(토스 문서) — 계약의 문제이지 위조가 아니다.
+ */
+export async function noteTaxFreeMismatch(db: Db, orderId: string, status: string, approvedTaxFree: number | null): Promise<void> {
+  if (!approvedTaxFree) return;
+  const expected = await orderTaxFreeAmount(db, orderId);
+  if (expected === approvedTaxFree) return;
+  // 이력 note 는 저장되는 데이터다 — 번역하지 않는다
+  await db.execute(sql`
+    INSERT INTO shop_order_events (id, order_id, from_status, to_status, note)
+    VALUES (${uuidv7()}, ${orderId}::uuid, ${status}, ${status},
+            ${`PG 에 기록된 면세 금액 ${approvedTaxFree.toLocaleString("ko-KR")}원이 주문의 면세 금액 ${expected.toLocaleString("ko-KR")}원과 다릅니다`})
+  `);
+}
+
 /**
  * 환불.
  * 부분 환불을 지원하되 누적 환불액이 결제액을 넘지 못하게 한다 (DB CHECK + 코드 이중 방어).
@@ -484,7 +532,8 @@ export async function refundPayment(
   remaining: number;
 }> {
   const { rows } = await db.execute(sql`
-    SELECT p.id, p.provider, p.provider_tid, p.amount, p.refunded_amount, p.va_account, o.id AS order_id, o.status
+    SELECT p.id, p.provider, p.provider_tid, p.amount, p.refunded_amount, p.va_account,
+           p.tax_free_amount, p.tax_free_refunded, o.id AS order_id, o.status
     FROM shop_payments p JOIN shop_orders o ON o.id = p.order_id
     WHERE o.order_no = ${params.orderNo} AND p.status IN ('paid', 'partial_refunded')
     ORDER BY p.created_at DESC LIMIT 1
@@ -521,9 +570,24 @@ export async function refundPayment(
   // 되어 PG 가 한 번만 처리한다 — 멱등성의 목적이 정확히 그것이다.
   const idempotencyKey = `cancel-${String(payment.id)}-${already}-${amount}`;
 
+  /*
+   * 면세 몫 — PG 가 승인 때 면세 금액을 알려 준 결제에만 싣는다(모르면 예전처럼 비운다).
+   * 정의는 refunds.ts 의 pgTaxFreeCancel: 주문의 면세 금액(orderTaxFreeSql)이 PG 의 면세 잔액보다 줄어든 만큼.
+   */
+  const taxFreeKnown = payment.tax_free_amount !== null && payment.tax_free_amount !== undefined;
+  const taxFreeCancel = taxFreeKnown
+    ? pgTaxFreeCancel({
+        amount,
+        remaining,
+        taxFreeBalance: Number(payment.tax_free_amount) - Number(payment.tax_free_refunded ?? 0),
+        orderTaxFreeNow: await orderTaxFreeAmount(db, String(payment.order_id)),
+      })
+    : 0;
+
   const result = await gateway.cancel({
     providerTid: String(payment.provider_tid),
     ...(amount < remaining ? { amount } : {}),
+    ...(taxFreeKnown ? { taxFreeAmount: taxFreeCancel } : {}),
     reason: params.reason,
     idempotencyKey,
     currentCancellable: remaining,
@@ -534,7 +598,7 @@ export async function refundPayment(
   const totalRefunded = already + amount;
   const fullyRefunded = totalRefunded >= paid;
   await db.execute(sql`
-    UPDATE shop_payments SET refunded_amount = ${totalRefunded},
+    UPDATE shop_payments SET refunded_amount = ${totalRefunded}, tax_free_refunded = tax_free_refunded + ${taxFreeCancel},
       status = ${fullyRefunded ? "refunded" : "partial_refunded"}, updated_at = now()
     WHERE id = ${String(payment.id)}
   `);

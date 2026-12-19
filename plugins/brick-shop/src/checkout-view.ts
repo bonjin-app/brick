@@ -656,7 +656,7 @@ const checkoutScript = (t: (k: string) => string) => `
           }
           msg.textContent = ${JSON.stringify(t("checkout.payRedirect"))};
           var back = location.origin + location.pathname + '?brickPay=' + encodeURIComponent(chosen) + '&orderNo=' + encodeURIComponent(d.orderNo);
-          Promise.resolve(pay({ orderNo: d.orderNo, amount: d.total, orderName: d.orderName || d.orderNo, returnUrl: back }))
+          Promise.resolve(pay({ orderNo: d.orderNo, amount: d.total, taxFreeAmount: Number(d.taxFreeAmount || 0), orderName: d.orderName || d.orderNo, returnUrl: back }))
             .catch(function(){
               msg.classList.add('is-error');
               msg.textContent = ${JSON.stringify(t("checkout.payFail"))};

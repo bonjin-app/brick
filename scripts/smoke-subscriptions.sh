@@ -195,6 +195,7 @@ check "청구액 = 주문 총액" "$(echo "$SUB" | jq_get "['total']")" "12000"
 check "첫 주문이 결제 완료다" "$(psql_q "SELECT status FROM shop_orders WHERE order_no='$ORDER1'")" "paid"
 check "재고 차감" "$(psql_q "SELECT stock FROM shop_products WHERE slug='milk'")" "49"
 check "스텁 PG 에 나간 청구 금액" "$(pg_last_charge amount)" "12000"
+check "과세 상품이면 면세 금액을 싣지 않는다" "$(pg_last_charge taxFreeAmount)" "None"
 contains "회차 멱등키가 PG 로 간다" "$(pg_last_charge idemKey)" "sub-${SUB_ID}-c1"
 check "고객 키 짝이 맞는다" "$(pg_last_charge customerKey)" "$CUST_A"
 MY="$(curl -s -b "$A" "$SHOP/me/subscriptions")"
@@ -384,6 +385,19 @@ check "실제로 빠져나간 금액이 가입 견적과 같다" \
   "$(psql_q "SELECT agreed_total FROM shop_subscriptions WHERE id='$GSUB_ID'")" "24000"
 check "PG 로 간 청구액도 같다" "$(pg_last_charge amount)" "24000"
 curl -s -b "$A" -X POST "$SHOP/me/subscriptions/$GSUB_ID/cancel" >/dev/null
+
+echo "── 면세 상품의 정기배송은 청구에 면세 금액을 싣는다 (복합과세)"
+# 일반 결제와 같은 정의(orderTaxFreeSql)로 PG 에 알린다 — 없으면 PG 는 전부 과세로 기록한다
+curl -s -b "$CK" -X POST "$SHOP/admin/products" -H 'content-type: application/json' \
+  -d '{"slug":"paper","name":"신문 구독","price":9000,"stock":50,"status":"selling","free_shipping":true,"sub_interval":"month","tax_free":true}' >/dev/null
+printf '{"productSlug":"paper","billingKeyId":"%s","orderer":%s}' "$KEY_A_ID" "$ORDERER" > "$TMP/paper.json"
+PAPER="$(curl -s -b "$A" -X POST "$SHOP/subscriptions" -H 'content-type: application/json' --data-binary "@$TMP/paper.json")"
+PAPER_ID="$(echo "$PAPER" | jq_get "['id']")"
+[[ -n "$PAPER_ID" ]] && ok "면세 상품 가입" || bad "면세 상품 가입 (${PAPER:0:200})"
+check "PG 로 간 청구 · 면세 금액" "$(pg_last_charge amount)|$(pg_last_charge taxFreeAmount)" "9000|9000"
+check "결제 기록에 PG 가 기록한 면세 금액" \
+  "$(psql_q "SELECT p.tax_free_amount FROM shop_payments p JOIN shop_orders o ON o.id=p.order_id WHERE o.order_no='$(echo "$PAPER" | jq_get "['orderNo']")' AND p.status='paid'")" "9000"
+curl -s -b "$A" -X POST "$SHOP/me/subscriptions/$PAPER_ID/cancel" >/dev/null
 
 echo "── PG 가 닿지 않을 때 손님에게 무엇을 보여주는가"
 #

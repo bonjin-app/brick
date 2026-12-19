@@ -675,6 +675,109 @@ check "비관리자는 목록을 볼 수 없다" "$(code "$SHOP/admin/payment-re
 PAID_ONLY="$(curl -s -b "$CK" "$SHOP/admin/payment-requests?status=paid")"
 check "상태 필터" "$(echo "$PAID_ONLY" | jq_get "['total']")" "1"
 
+echo "══ 면세 금액을 PG 에 알린다 (복합과세 · 영카트 od_free_mny) ══"
+# 결제창 · 취소 요청에 면세 금액이 없어서, 복합과세 가맹점이라도 PG 는 카드 매출 전체를 과세로 받았다 —
+# 우리가 현금영수증 · 부가세 신고에 적는 면세 금액(orderTaxFreeSql)과 갈라졌다.
+BOOK="$(curl -s -b "$CK" -X POST "$SHOP/admin/products" -H 'content-type: application/json' \
+  -d '{"slug":"pay-book","name":"면세 도서","price":10000,"stock":100,"status":"selling","tax_free":true}' | jq_get "['id']")"
+tforder() {  # tforder <도서 수량> <과세 상품 수량> → 주문 응답
+  if [[ "$2" == "0" ]]; then
+    printf '{"items":[{"productId":"%s","quantity":%s}],"orderer":{"ordererName":"구매자","ordererPhone":"010-1111-2222","postcode":"06236","address1":"서울","paymentMethod":"toss"}}' "$BOOK" "$1" > "$TMP/tf.json"
+  else
+    printf '{"items":[{"productId":"%s","quantity":%s},{"productId":"%s","quantity":%s}],"orderer":{"ordererName":"구매자","ordererPhone":"010-1111-2222","postcode":"06236","address1":"서울","paymentMethod":"toss"}}' "$BOOK" "$1" "$PM" "$2" > "$TMP/tf.json"
+  fi
+  curl -s -b "$B" -X POST "$SHOP/orders" -H 'content-type: application/json' --data-binary "@$TMP/tf.json"
+}
+tfpay() {  # tfpay <주문번호> <결제창이 실어 보낸 면세 금액> <거래 키> — 결제창 흉내 뒤 승인
+  printf '{"taxFree":{"%s":%s}}' "$1" "$2" > "$TMP/tfc.json"
+  curl -s -X POST "http://127.0.0.1:$PG_PORT/__control" -H 'content-type: application/json' --data-binary "@$TMP/tfc.json" >/dev/null
+  local total; total="$(psql_q "SELECT total FROM shop_orders WHERE order_no='$1'")"
+  curl -s -b "$B" -X POST "$SHOP/payments/confirm" -H 'content-type: application/json' \
+    -d "{\"orderNo\":\"$1\",\"provider\":\"toss\",\"providerTid\":\"$3\",\"amount\":$total}"
+}
+
+echo "── 주문서 · 다시 결제가 결제창에 면세 금액을 넘긴다"
+TF1_RES="$(tforder 1 1)"
+contains "주문 응답에 면세 금액 (도서 10,000)" "$TF1_RES" '"taxFreeAmount":10000'
+TF1="$(printf '%s' "$TF1_RES" | jq_get "['orderNo']")"
+contains "주문 상세(다시 결제)에도 같은 면세 금액" "$(curl -s -b "$B" "$SHOP/orders/$TF1")" '"taxFreeAmount":10000'
+# 토스 결제창 스크립트를 실제로 돌려 requestPayment 에 무엇이 실리는지 본다 (SDK 와 설정 조회는 흉내)
+curl -s -b "$CK" -X POST "$API/api/pages" -H 'content-type: application/json' \
+  -d '{"slug":"shop","title":"쇼핑몰","status":"published","blocks":[{"block":"brick-shop/storefront","props":{}}]}' >/dev/null
+CHECKOUT_HTML="$(curl -s -b "$B" "$API/api/render/page?path=shop/checkout&_=$RANDOM" | python3 -c 'import sys,json;print(json.load(sys.stdin).get("html",""))')"
+contains "주문서가 주문 응답의 면세 금액을 결제창에 넘긴다" "$CHECKOUT_HTML" "taxFreeAmount: Number(d.taxFreeAmount || 0)"
+TOSS_REQ="$(node -e '
+  const html = process.argv[1];
+  const at = html.indexOf("js.tosspayments.com/v2/standard");
+  const i = html.lastIndexOf("<script>", at) + 8, j = html.indexOf("</script>", at);
+  const vm = require("node:vm");
+  const seen = [];
+  const TossPayments = () => ({ payment: () => ({ requestPayment: (a) => { seen.push("taxFreeAmount" in a ? a.taxFreeAmount : "none"); return Promise.resolve(); } }) });
+  const window = { TossPayments };
+  const fetch = () => Promise.resolve({ json: () => ({ enabled: true, clientKey: "ck" }) });
+  vm.runInNewContext(html.slice(i, j), { window, fetch, document: {}, Promise });
+  const o = (tf) => ({ orderNo: "1", amount: 24000, taxFreeAmount: tf, orderName: "x", returnUrl: "/" });
+  Promise.all([window.brickPay.toss(o(10000)), window.brickPay.toss(o(0))]).then(() => console.log(seen.join(",")));
+' "$CHECKOUT_HTML")"
+check "토스 결제창에 면세 금액이 실린다 (0 이면 칸 자체를 싣지 않는다)" "$TOSS_REQ" "10000,none"
+
+echo "── 승인: PG 가 기록한 면세 금액을 남긴다"
+contains "승인" "$(tfpay "$TF1" 10000 pk_tf1)" '"ok":true'
+check "결제 기록에 PG 의 면세 금액" "$(psql_q "SELECT tax_free_amount, tax_free_refunded FROM shop_payments WHERE provider_tid='pk_tf1'")" "10000|0"
+absent "값이 같으면 이력에 아무것도 남기지 않는다" \
+  "$(psql_q "SELECT string_agg(note, ' / ') FROM shop_order_events e JOIN shop_orders o ON o.id=e.order_id WHERE o.order_no='$TF1'")" "면세 금액"
+
+echo "── 면세 상품 반품 → 취소 요청에 면세 몫"
+psql_q "UPDATE shop_orders SET status='delivered', delivered_at=now() WHERE order_no='$TF1'" >/dev/null
+BOOK_ITEM="$(psql_q "SELECT oi.id FROM shop_order_items oi JOIN shop_orders o ON o.id=oi.order_id WHERE o.order_no='$TF1' AND oi.tax_free")"
+printf '{"kind":"return","reasonCode":"defect","items":[{"orderItemId":"%s","quantity":1}]}' "$BOOK_ITEM" > "$TMP/tfret.json"
+TF_RID="$(curl -s -b "$B" -X POST "$SHOP/orders/$TF1/returns" -H 'content-type: application/json' --data-binary "@$TMP/tfret.json" | jq_get "['id']")"
+for st in approved picked_up received completed; do
+  curl -s -b "$CK" -X PUT "$SHOP/admin/returns/$TF_RID" -H 'content-type: application/json' -d "{\"status\":\"$st\"}" >/dev/null
+done
+check "반품 환불 10000 이 PG 로 갔다" "$(pg_last cancel cancelAmount)" "10000"
+# 예전에는 이 칸이 없었다 — 토스는 0 으로 쳐서 도서 반품을 과세 취소로 기록했다
+check "그중 면세 몫 10000" "$(pg_last cancel taxFreeAmount)" "10000"
+check "누적 면세 취소를 남긴다" "$(psql_q "SELECT refunded_amount, tax_free_refunded FROM shop_payments WHERE provider_tid='pk_tf1'")" "10000|10000"
+
+echo "── 상품과 묶이지 않은 환불(금액만)은 과세 몫이다 — 부가세 신고도 같게 센다"
+# 본문은 파일로 넘긴다 — 단언의 인자 속 "{…,…}" 는 bash 3.2 가 중괄호 확장해 요청이 쪼개지고 단언이 헛통과한다
+printf '{"orderNo":"%s","amount":2000,"reason":"배송 지연 보상"}' "$TF1" > "$TMP/tfr.json"
+contains "부분 환불" "$(curl -s -b "$CK" -X POST "$SHOP/admin/payments/refund" -H 'content-type: application/json' \
+  --data-binary "@$TMP/tfr.json")" '"refundedNow":2000'
+check "면세 몫 0" "$(pg_last cancel taxFreeAmount)" "0"
+
+echo "── 결제된 주문을 통째로 취소하면 면세 잔액도 전부"
+TF2="$(tforder 2 0 | jq_get "['orderNo']")"
+contains "승인" "$(tfpay "$TF2" 20000 pk_tf2)" '"ok":true'
+TF2_ID="$(psql_q "SELECT id FROM shop_orders WHERE order_no='$TF2'")"
+contains "관리자 취소" "$(curl -s -b "$CK" -X PUT "$SHOP/admin/orders/$TF2_ID" -H 'content-type: application/json' -d '{"status":"cancelled"}')" '"ok":true'
+check "전액 취소 (금액 없이)" "$(pg_last cancel cancelAmount)" "None"
+check "면세 잔액 20000 을 함께 취소" "$(pg_last cancel taxFreeAmount)" "20000"
+
+echo "── 결제창이 다른 면세 금액을 실었다면 PG 의 값을 따르고 운영자에게 남긴다"
+# 결제창은 손님 브라우저가 연다 — 면세 금액을 바꿔 보낼 수 있다. 손님이 내는 돈은 같으므로 결제를 되돌리지는
+# 않는다. 다만 뒤의 취소는 PG 의 잔액을 넘으면 거절되므로 PG 가 기록한 값을 기준으로 삼아야 한다.
+TF3="$(tforder 1 0 | jq_get "['orderNo']")"
+contains "승인" "$(tfpay "$TF3" 7000 pk_tf3)" '"ok":true'
+check "PG 가 기록한 7000 을 남긴다" "$(psql_q "SELECT tax_free_amount FROM shop_payments WHERE provider_tid='pk_tf3'")" "7000"
+contains "주문 이력에 어긋남을 남긴다" \
+  "$(psql_q "SELECT string_agg(note, ' / ') FROM shop_order_events e JOIN shop_orders o ON o.id=e.order_id WHERE o.order_no='$TF3'")" \
+  "PG 에 기록된 면세 금액 7,000원이 주문의 면세 금액 10,000원과 다릅니다"
+printf '{"orderNo":"%s","reason":"전액"}' "$TF3" > "$TMP/tfr.json"
+contains "전액 환불" "$(curl -s -b "$CK" -X POST "$SHOP/admin/payments/refund" -H 'content-type: application/json' \
+  --data-binary "@$TMP/tfr.json")" '"remaining":0'
+check "PG 의 면세 잔액 7000 으로 취소한다 (10000 이면 PG 가 거절한다)" "$(pg_last cancel taxFreeAmount)" "7000"
+
+echo "── 면세 금액을 모르는 옛 결제는 예전처럼 싣지 않는다"
+TF4="$(tforder 1 0 | jq_get "['orderNo']")"
+tfpay "$TF4" 10000 pk_tf4 >/dev/null
+psql_q "UPDATE shop_payments SET tax_free_amount = NULL WHERE provider_tid='pk_tf4'" >/dev/null
+curl -s -b "$CK" -X POST "$SHOP/admin/payments/refund" -H 'content-type: application/json' \
+  -d "{\"orderNo\":\"$TF4\",\"amount\":1000,\"reason\":\"옛 결제\"}" >/dev/null
+check "취소 금액은 간다" "$(pg_last cancel cancelAmount)" "1000"
+check "면세 몫 칸은 보내지 않는다" "$(pg_last cancel taxFreeAmount)" "None"
+
 echo "── 개인결제 손님도 결제 안내를 받는다 (**맨 끝** — 청구를 하나 더 만들므로)"
 # 앞 절의 리포트·상태 필터가 청구 건수를 세므로 여기서 만든다 — 앞에 두면 그 숫자가
 # 어긋난다(이 세션에서 두 번 겪은 순서 의존성이다).

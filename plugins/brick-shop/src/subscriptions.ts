@@ -20,7 +20,8 @@ import { isUniqueViolation } from "@brick/plugin-sdk";
 import type { Db, ShopSettings } from "./types.js";
 import { ShopError } from "./types.js";
 import { createOrder, changeOrderStatus, type OrdererInput, type PointsPort } from "./orders.js";
-import { gateways, type PaymentGateway } from "./payments.js";
+import { gateways, approvedTaxFreeOf, type PaymentGateway } from "./payments.js";
+import { orderTaxFreeAmount } from "./refunds.js";
 import { quote } from "./pricing.js";
 // 메일 문구도 사이트 언어를 따른다 — 메일은 사이트 밖에서 혼자 읽힌다
 import { t, money } from "./i18n.js";
@@ -220,6 +221,8 @@ async function chargeOrder(
     customerKey: params.customerKey,
     orderNo: params.orderNo,
     amount: params.amount,
+    // 면세 상품의 정기배송 — 일반 결제와 같은 정의로 PG 에 알린다 (refunds.ts 의 orderTaxFreeSql)
+    taxFreeAmount: await orderTaxFreeAmount(db, params.orderId),
     orderName: params.orderName,
     idempotencyKey: params.idempotencyKey,
   });
@@ -271,7 +274,7 @@ async function chargeOrder(
   try {
     await db.execute(sql`
       UPDATE shop_payments SET status = 'paid', provider_tid = ${result.providerTid},
-        method = ${result.method ?? "카드"},
+        method = ${result.method ?? "카드"}, tax_free_amount = ${approvedTaxFreeOf(result)},
         raw = ${JSON.stringify(result.raw ?? null)}::jsonb, approved_at = now(), updated_at = now()
       WHERE id = ${paymentId}
     `);
@@ -301,6 +304,7 @@ async function chargeOrder(
     paymentId = String(other.id);
     await db.execute(sql`
       UPDATE shop_payments SET status = 'paid', method = ${result.method ?? "카드"}, failure_reason = NULL,
+        tax_free_amount = ${approvedTaxFreeOf(result)},
         raw = ${JSON.stringify(result.raw ?? null)}::jsonb, approved_at = now(), updated_at = now()
       WHERE id = ${paymentId}
     `);

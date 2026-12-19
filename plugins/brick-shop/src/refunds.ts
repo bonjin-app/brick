@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import { STOCK_RESTORING } from "./types.js";
+import type { Db } from "./types.js";
 
 /**
  * "이 주문에서 돌려준 돈" — 매출 리포트 · 대시보드 · 부가세 신고 · 회원 등급 실적이 **이 정의 하나**를 쓴다.
@@ -74,6 +75,49 @@ export const orderTaxFreeSql = sql`coalesce((
   FROM shop_order_items oi
   WHERE oi.order_id = o.id AND oi.tax_free = true
 ), 0)`;
+
+/** 주문 하나의 면세 금액 — orderTaxFreeSql 을 그대로 읽는다 (현금영수증 · 세금계산서 · PG 결제가 같이 쓴다) */
+export async function orderTaxFreeAmount(db: Db, orderId: string): Promise<number> {
+  const { rows } = await db.execute(sql`
+    SELECT ${orderTaxFreeSql} AS amount FROM shop_orders o WHERE o.id = ${orderId}::uuid
+  `);
+  return Number(rows[0]?.amount ?? 0);
+}
+
+/**
+ * PG 취소 한 번에 담을 **면세 몫**.
+ *
+ * PG 는 결제마다 면세 잔액을 따로 들고 있다(토스 taxFreeAmount, 포트원 amount.taxFree). 부분 취소에
+ * 면세 몫을 적지 않으면 PG 는 전부 과세 취소로 친다 — 면세 상품을 반품해도 PG 의 카드 매출은
+ * "과세가 줄고 면세는 그대로" 가 되어 우리가 신고하는 금액(orderTaxFreeSql)과 갈라진다.
+ *
+ * 몫은 새로 계산하지 않는다. **orderTaxFreeSql 이 얼마나 줄었는가** 다:
+ * PG 가 아는 면세 잔액(승인 때 면세 − 지금까지 취소한 면세) 에서 지금 주문의 면세 금액을 뺀 것.
+ * 반품은 상품의 환불액을 먼저 기록하고(트랜잭션) PG 를 나중에 부르므로, 이 시점의 orderTaxFreeSql 은
+ * 이미 반품을 반영한다. 상품과 묶이지 않은 환불(운영자가 금액만 넣는 부분 환불)은 orderTaxFreeSql 을
+ * 바꾸지 않으므로 과세 몫이 된다 — 부가세 신고도 같게 센다.
+ *
+ * 경계: 몫은 이번 취소 금액을 넘지 못하고, 과세 잔액이 모자라면 그만큼은 면세에서 나와야 한다
+ * (PG 는 과세·면세 잔액을 넘는 취소를 거절한다). 남은 돈을 전부 돌려주면 면세 잔액도 전부다 — 따로 가르지
+ * 않아도 이 하한이 그렇게 만든다(금액 − 과세 잔액 = 면세 잔액).
+ */
+export function pgTaxFreeCancel(p: {
+  /** 이번 취소 금액 */
+  amount: number;
+  /** 취소 전 PG 잔액 (결제액 − 누적 환불액) */
+  remaining: number;
+  /** 취소 전 PG 면세 잔액 (승인 때 면세 − 누적 면세 취소) */
+  taxFreeBalance: number;
+  /** 지금 주문의 면세 금액 (orderTaxFreeSql) */
+  orderTaxFreeNow: number;
+}): number {
+  const balance = Math.max(0, Math.min(p.taxFreeBalance, p.remaining));
+  const taxableBalance = p.remaining - balance;
+  const lo = Math.max(0, p.amount - taxableBalance);
+  const hi = Math.min(p.amount, balance);
+  const dropped = balance - Math.max(0, p.orderTaxFreeNow);
+  return Math.min(hi, Math.max(lo, dropped));
+}
 
 /**
  * 같은 정의를 반품 계산에서 — 항목의 일부 수량만 돌려줄 때는 그 수량만큼. 두 몫을 각각 내림한다

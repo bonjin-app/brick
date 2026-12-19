@@ -11,6 +11,7 @@
  */
 import { announcePaid, sweepUnannouncedPaid } from "../plugins/brick-shop/dist/order-lifecycle.js";
 import { restoreOrderPoints } from "../plugins/brick-shop/dist/orders.js";
+import { pgTaxFreeCancel } from "../plugins/brick-shop/dist/refunds.js";
 import { canReadSecret, canReadSecretAsMember, secretPostRef } from "../plugins/brick-board/dist/access.js";
 import { deletePosts } from "../plugins/brick-board/dist/posts.js";
 import { LIVE_NOTIFICATIONS_SCRIPT } from "../apps/api/dist/modules/pages/page-render.service.js";
@@ -427,6 +428,21 @@ console.log("── 테마 틀 (splitThemeFrame)");
   eq("</main> 이 없으면 null", splitThemeFrame("<html><head></head><body><main>x</body></html>"), null);
   eq("순서가 뒤집히면 null", splitThemeFrame("<html><head></head><body></main><main></body></html>"), null);
   eq("<head> 가 없으면 null", splitThemeFrame("<body><main>x</main></body>"), null);
+}
+
+// ── PG 취소의 면세 몫 ─────────────────────────
+// 스모크(토스 · 포트원 스텁)가 반품 · 금액만 환불 · 전액을 끝에서 끝까지 본다. 여기서는 스모크로 만들기 번거로운
+// 경계 — 과세 잔액이 모자라 면세에서 나와야 하는 부분 환불, 면세 잔액보다 큰 줄어듦 — 를 직접 부른다.
+console.log("── pgTaxFreeCancel");
+{
+  const f = (amount, remaining, taxFreeBalance, orderTaxFreeNow) => pgTaxFreeCancel({ amount, remaining, taxFreeBalance, orderTaxFreeNow });
+  eq("면세 상품 반품 — 주문의 면세 금액이 줄어든 만큼", f(10000, 22000, 10000, 0), 10000);
+  eq("상품과 묶이지 않은 환불 — 면세 금액이 그대로면 과세", f(2000, 12000, 0, 0), 0);
+  eq("과세 잔액(3,000)보다 큰 금액만 환불 — 넘는 2,000 은 면세에서", f(5000, 13000, 10000, 10000), 2000);
+  eq("줄어든 면세가 이번 취소보다 크면 취소 금액까지만", f(4000, 22000, 10000, 0), 4000);
+  eq("PG 의 면세 잔액보다 많이 줄었다고 해도 잔액까지만", f(9000, 13000, 7000, 0), 7000);
+  eq("남은 돈을 다 돌려주면 면세 잔액 전부", f(13000, 13000, 7000, 10000), 7000);
+  eq("면세 잔액이 결제 잔액보다 크게 적혀 있어도 결제 잔액까지만", f(3000, 3000, 7000, 0), 3000);
 }
 
 console.log(bad ? `\n${bad}개 실패` : "\n모두 맞습니다.");

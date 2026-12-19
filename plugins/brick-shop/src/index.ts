@@ -61,7 +61,7 @@ import {
   salesByProduct, salesSummary, toCsv,
 } from "./reports.js";
 import { assertCouponTargetAllowed } from "./coupon-exclusion.js";
-import { orderRefundsJoin } from "./refunds.js";
+import { orderRefundsJoin, orderTaxFreeAmount } from "./refunds.js";
 import { naverFullEp, naverSummaryEp } from "./ep.js";
 import { registerOrderLifecycle, sweepUnannouncedPaid, PAID_SWEEP_QUEUE_JOB } from "./order-lifecycle.js";
 import {
@@ -477,7 +477,12 @@ export default definePlugin(async (ctx) => {
      * 보여 주면 한 번 더 보내는 사람이 나온다.
      */
     const method = String(body.orderer?.paymentMethod ?? "bank_transfer");
-    return { ...result, bankAccount: method === "bank_transfer" ? s.bankAccount : undefined };
+    return {
+      ...result,
+      // 결제창에 함께 넘길 면세 금액 — 정의는 refunds.ts 의 orderTaxFreeSql (현금영수증 · 부가세 신고와 같다)
+      taxFreeAmount: await orderTaxFreeAmount(db, result.id),
+      bankAccount: method === "bank_transfer" ? s.bankAccount : undefined,
+    };
   });
 
   /** 주문 조회 — 회원은 자기 주문, 비회원은 주문번호+토큰 */
@@ -570,6 +575,8 @@ export default definePlugin(async (ctx) => {
       cashReceipt,
       taxInvoice,
       payable,
+      // 다시 결제할 때 결제창에 함께 넘길 면세 금액 (주문서와 같은 정의)
+      ...(payable ? { taxFreeAmount: await orderTaxFreeAmount(db, String(order.id)) } : {}),
       // 결제창에 뜨는 이름 — 주문번호만 보내면 손님은 무엇을 사는지 알 수 없다
       orderName: items[0]
         ? items.length > 1

@@ -71,6 +71,14 @@ interface PortOneSettings {
   billingEnabled: boolean;
   /** 빌링키 발급 채널 키 (카드 정기결제를 계약한 PG 의 채널) */
   billingChannelKey: string;
+  /**
+   * 면세·복합과세 가맹점 계약 — 켜면 결제창 · 정기결제 청구에 면세 금액을 싣는다 (영카트 de_tax_flag_use).
+   *
+   * 토스는 일반 과세 가맹점이 보낸 면세 금액을 무시한다고 적혀 있어 늘 싣는다. 포트원은 그 뒤의 PG 가 여럿이고
+   * 계약하지 않은 가맹점의 면세 금액을 어떻게 받는지 PG 마다 다르다 — 결제가 거절되면 가게가 멈춘다.
+   * 그래서 운영자가 계약을 확인하고 켠다. 꺼 두면 예전처럼 전부 과세로 결제된다.
+   */
+  taxFreeContract: boolean;
   /** 본인인증 사용 — 결제와 따로 켠다 */
   identityEnabled: boolean;
   /** 본인인증 채널 키 (다날·KCP·이니시스 본인인증 채널) */
@@ -87,6 +95,7 @@ export default definePlugin(async (ctx) => {
     vaHours: 72,
     billingEnabled: false,
     billingChannelKey: "",
+    taxFreeContract: false,
     identityEnabled: false,
     identityChannelKey: "",
     ...((await ctx.settings.get<Partial<PortOneSettings>>("config")) ?? {}),
@@ -170,6 +179,9 @@ export default definePlugin(async (ctx) => {
               paymentId: paymentId,
               orderName: order.orderName,
               totalAmount: order.amount,
+              // 면세 금액 — 면세·복합과세 계약을 켠 가게만 싣는다(설정 참고). 0 이면 싣지 않는다
+              // (바로 아래 가상계좌 칸과 같이 undefined 로 둔다 — 이 결제창은 그 모양으로 이미 쓰이고 있다)
+              taxFreeAmount: cfg.taxFreeContract && order.taxFreeAmount > 0 ? order.taxFreeAmount : undefined,
               currency: 'CURRENCY_KRW',
               payMethod: cfg.payMethod || 'CARD',
               // 가상계좌는 입금 기한을 함께 넘긴다 — 기한이 지나면 계좌가 닫히고 주문이 자동 취소된다
@@ -323,6 +335,8 @@ export default definePlugin(async (ctx) => {
         ok: true,
         // PG 가 확인한 실제 결제 금액 — brick-shop 이 주문 총액과 대조한다
         approvedAmount: Number(amount.total),
+        // 포트원이 기록한 면세 금액 — 부분 취소의 면세 몫이 이것을 기준으로 한다
+        approvedTaxFree: taxFreeOf(amount),
         method: methodLabel(method),
         raw: sanitize(res.data),
       };
@@ -331,6 +345,7 @@ export default definePlugin(async (ctx) => {
     async cancel(params: {
       providerTid: string;
       amount?: number;
+      taxFreeAmount?: number;
       reason: string;
       idempotencyKey?: string;
       currentCancellable?: number;
@@ -345,6 +360,11 @@ export default definePlugin(async (ctx) => {
         {
           reason: params.reason.slice(0, 200),
           ...(params.amount ? { amount: params.amount } : {}),
+          /*
+           * 취소 금액 중 면세 몫 — 결제에 면세 금액이 기록된 경우에만 온다(brick-shop 의 pgTaxFreeCancel).
+           * 포트원은 면세 잔액을 넘는 면세 취소를 거절한다(CancelTaxFreeAmountExceedsCancellableTaxFreeAmountError).
+           */
+          ...(params.taxFreeAmount ? { taxFreeAmount: params.taxFreeAmount } : {}),
           /*
            * 취소 전 잔액 — 포트원은 이것이 실제 잔액과 다르면 취소를 거절한다. 커밋되지 않은
            * 재시도로 같은 부분환불이 두 번 나가는 것을 PG 쪽에서도 막는다(포트원 V2 는 멱등키
@@ -405,7 +425,7 @@ export default definePlugin(async (ctx) => {
      * 결제된 ID 를 거절하면 그것은 **먼저 간 시도가 성공한 것**이다(조회로 확인해 성공으로 돌려준다).
      */
     async chargeBillingKey(params: {
-      billingKey: string; customerKey: string; orderNo: string; amount: number; orderName: string; idempotencyKey: string;
+      billingKey: string; customerKey: string; orderNo: string; amount: number; taxFreeAmount?: number; orderName: string; idempotencyKey: string;
     }) {
       const cfg = await load();
       if (!billingReady(cfg)) return { ok: false, failureReason: "포트원 정기결제가 설정되지 않았습니다." };
@@ -415,7 +435,8 @@ export default definePlugin(async (ctx) => {
         billingKey: params.billingKey,
         orderName: params.orderName.slice(0, 100),
         customer: { id: params.customerKey },
-        amount: { total: params.amount },
+        // 면세 금액 — 계약을 켠 가게만 (결제창과 같은 규칙)
+        amount: { total: params.amount, ...(cfg.taxFreeContract && params.taxFreeAmount ? { taxFree: params.taxFreeAmount } : {}) },
         currency: "KRW",
       });
       const type = String(res.data.type ?? "");
@@ -433,7 +454,10 @@ export default definePlugin(async (ctx) => {
         const s = await settle();
         if (s?.paid) {
           const amt = (s.data.amount ?? {}) as Record<string, unknown>;
-          return { ok: true, providerTid: paymentId, approvedAmount: Number(amt.total), method: "카드(정기결제)", raw: sanitize(s.data) };
+          return {
+            ok: true, providerTid: paymentId, approvedAmount: Number(amt.total), approvedTaxFree: taxFreeOf(amt),
+            method: "카드(정기결제)", raw: sanitize(s.data),
+          };
         }
         // 청구했는지 모른다 — 실패로 단정하지 않는다. 다음 청구가 같은 결제 ID 로 다시 묻는다
         if (!s) return { ok: false, pending: true, failureReason: "포트원 청구 결과를 확인하지 못했습니다." };
@@ -566,6 +590,7 @@ export default definePlugin(async (ctx) => {
     const ready = cfg.enabled && Boolean(cfg.storeId && cfg.channelKey && cfg.apiSecret);
     return {
       enabled: ready, storeId: cfg.storeId, channelKey: cfg.channelKey, payMethod: cfg.payMethod, vaHours: cfg.vaHours,
+      taxFreeContract: cfg.taxFreeContract,
       billingEnabled: billingReady(cfg), billingChannelKey: cfg.billingChannelKey,
       identityEnabled: identityReady(cfg), identityChannelKey: cfg.identityChannelKey,
     };
@@ -605,6 +630,7 @@ export default definePlugin(async (ctx) => {
     vaHours: cfg.vaHours,
     billingEnabled: cfg.billingEnabled,
     billingChannelKey: cfg.billingChannelKey,
+    taxFreeContract: cfg.taxFreeContract,
     identityEnabled: cfg.identityEnabled,
     identityChannelKey: cfg.identityChannelKey,
     // 시크릿은 내려보내지 않는다 — 비워 둔 채 저장하면 기존 값이 유지된다
@@ -629,6 +655,7 @@ export default definePlugin(async (ctx) => {
       vaHours: b.vaHours === undefined ? current.vaHours : Math.floor(Number(b.vaHours)),
       billingEnabled: b.billingEnabled ?? current.billingEnabled,
       billingChannelKey: String(b.billingChannelKey ?? current.billingChannelKey).trim(),
+      taxFreeContract: b.taxFreeContract ?? current.taxFreeContract,
       identityEnabled: b.identityEnabled ?? current.identityEnabled,
       identityChannelKey: String(b.identityChannelKey ?? current.identityChannelKey).trim(),
     };
@@ -700,11 +727,19 @@ export default definePlugin(async (ctx) => {
         help: "포트원 콘솔에 빌링키(정기결제) 채널을 등록하고 그 채널 키를 넣으세요. 일반 결제 채널 키와 다릅니다." },
       { name: "vaHours", label: "가상계좌 입금 기한 (시간)", type: "number",
         help: "기한이 지나면 계좌가 닫히고 주문이 자동으로 취소됩니다. 1~720시간 (기본 72)." },
+      { name: "taxFreeContract", label: "면세·복합과세 결제", type: "boolean",
+        help: "면세 상품(도서·농산물 등)을 팔고 PG 와 면세 또는 복합과세로 계약했다면 켜세요. 결제와 취소에 면세 금액이 함께 전달됩니다. 계약 없이 켜면 PG 가 결제를 거절할 수 있습니다." },
     ],
   });
 
   return {};
 });
+
+/** 포트원 amount 객체의 면세 금액 — 숫자가 아니면 모르는 것이다 */
+function taxFreeOf(amount: Record<string, unknown>): number | undefined {
+  const v = Number(amount.taxFree);
+  return amount.taxFree !== undefined && amount.taxFree !== null && Number.isInteger(v) && v >= 0 ? v : undefined;
+}
 
 /** 정기결제를 받을 수 있는가 — 결제·본인인증과 따로 판정한다 */
 function billingReady(cfg: PortOneSettings): boolean {
@@ -738,7 +773,7 @@ function sanitize(data: Record<string, unknown>): Record<string, unknown> {
   for (const key of KEEP) if (key in data) out[key] = data[key];
   if (data.amount && typeof data.amount === "object") {
     const a = data.amount as Record<string, unknown>;
-    out.amount = { total: a.total, paid: a.paid, cancelled: a.cancelled };
+    out.amount = { total: a.total, taxFree: a.taxFree, paid: a.paid, cancelled: a.cancelled };
   }
   if (data.cancellation && typeof data.cancellation === "object") {
     const c = data.cancellation as Record<string, unknown>;

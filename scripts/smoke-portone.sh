@@ -646,6 +646,62 @@ CHARGES_BEFORE="$(po_count billing-charge)"
 contains "스윕이 탈퇴한 회원의 구독을 집지 않는다" "$(sweep)" '"due":0'
 check "포트원에 청구가 나가지 않았다" "$(po_count billing-charge)" "$CHARGES_BEFORE"
 
+echo "── 면세·복합과세 — 계약을 켠 가게만 결제창 · 청구에 면세 금액을 싣는다"
+# 토스와 달리 포트원 뒤의 PG 는 여럿이고, 계약하지 않은 가맹점의 면세 금액을 어떻게 받는지 PG 마다 다르다 —
+# 결제가 거절되면 가게가 멈춘다. 그래서 운영자가 켠다(영카트 de_tax_flag_use 와 같다).
+check "기본은 꺼짐" "$(curl -s "$PO/config" | jq_get "['taxFreeContract']")" "False"
+PO_REQ="$(node -e '
+  const html = process.argv[1];
+  const at = html.indexOf("cdn.portone.io/v2/browser-sdk.js");
+  const i = html.lastIndexOf("<script>", at) + 8, j = html.indexOf("</script>", at);
+  const vm = require("node:vm");
+  const run = (contract) => {
+    const seen = [];
+    const window = { PortOne: { requestPayment: (a) => { seen.push(a.taxFreeAmount === undefined ? "none" : a.taxFreeAmount); return Promise.resolve(); } } };
+    const fetch = () => Promise.resolve({ json: () => ({ enabled: true, storeId: "s", channelKey: "c", taxFreeContract: contract }) });
+    vm.runInNewContext(html.slice(i, j), { window, fetch, document: {}, Promise, Date, location: { href: "http://x/" }, URL });
+    return window.brickPay.portone({ orderNo: "1", amount: 13000, taxFreeAmount: 10000, orderName: "x", returnUrl: "/" }).then(() => seen[0]);
+  };
+  Promise.all([run(false), run(true)]).then((r) => console.log(r.join(",")));
+' "$CHECKOUT_HTML")"
+check "결제창의 면세 금액 — 꺼져 있으면 싣지 않고, 켜면 싣는다" "$PO_REQ" "none,10000"
+check "켠다" "$(curl -s -b "$CK" -X PUT "$PO/admin/config" -H 'content-type: application/json' -d '{"taxFreeContract":true}' | jq_get "['taxFreeContract']")" "True"
+check "공개 설정이 결제창에 알린다" "$(curl -s "$PO/config" | jq_get "['taxFreeContract']")" "True"
+curl -s -o /dev/null -b "$CK" -X PUT "$PO/admin/config" -H 'content-type: application/json' -d '{"payMethod":"CARD"}'
+
+PO_BOOK="$(curl -s -b "$CK" -X POST "$SHOP/admin/products" -H 'content-type: application/json' \
+  -d '{"slug":"po-book","name":"포트원 면세 도서","price":10000,"stock":50,"status":"selling","tax_free":true}' | jq_get "['id']")"
+printf '{"items":[{"productId":"%s","quantity":1}],"orderer":{"ordererName":"구매자","ordererPhone":"010-1111-2222","postcode":"06236","address1":"서울","paymentMethod":"portone"}}' "$PO_BOOK" > "$TMP/pobook.json"
+PO_TF_RES="$(curl -s -b "$C" -X POST "$SHOP/orders" -H 'content-type: application/json' --data-binary "@$TMP/pobook.json")"
+contains "주문 응답의 면세 금액" "$PO_TF_RES" '"taxFreeAmount":10000'
+PO_TF="$(echo "$PO_TF_RES" | jq_get "['orderNo']")"
+printf '{"paymentId":"%s-tf","total":13000,"taxFree":10000,"status":"PAID","storeId":"store-brick-test"}' "$PO_TF" > "$TMP/potf.json"
+curl -s -o /dev/null -X POST "http://127.0.0.1:$PO_PORT/__control/payments" -H 'content-type: application/json' --data-binary "@$TMP/potf.json"
+printf '{"orderNo":"%s","provider":"portone","providerTid":"%s-tf","amount":0}' "$PO_TF" "$PO_TF" > "$TMP/potfc.json"
+contains "결제 완료" "$(curl -s -b "$C" -X POST "$SHOP/payments/confirm" -H 'content-type: application/json' --data-binary "@$TMP/potfc.json")" '"ok":true'
+check "포트원이 기록한 면세 금액(amount.taxFree)을 남긴다" "$(psql_q "SELECT tax_free_amount FROM shop_payments WHERE provider_tid='$PO_TF-tf'")" "10000"
+printf '{"orderNo":"%s","amount":3000,"reason":"배송비 환불"}' "$PO_TF" > "$TMP/potfr.json"
+contains "배송비 부분 환불" "$(curl -s -b "$CK" -X POST "$SHOP/admin/payments/refund" -H 'content-type: application/json' --data-binary "@$TMP/potfr.json")" '"refundedNow":3000'
+check "상품과 묶이지 않은 환불은 면세 몫 없이" "$(po_last cancel amount)|$(po_last cancel taxFreeAmount)" "3000|None"
+printf '{"orderNo":"%s","reason":"전액"}' "$PO_TF" > "$TMP/potfr.json"
+contains "나머지 전액 환불" "$(curl -s -b "$CK" -X POST "$SHOP/admin/payments/refund" -H 'content-type: application/json' --data-binary "@$TMP/potfr.json")" '"remaining":0'
+# 면세 몫이 빠지면 과세 잔액(0)을 넘는 과세 취소가 되어 포트원이 거절한다
+check "남은 면세 잔액 10000 을 면세로 취소한다" "$(po_last cancel taxFreeAmount)" "10000"
+
+echo "── 면세 상품의 정기결제 청구 (amount.taxFree)"
+curl -s -o /dev/null -b "$CK" -X POST "$SHOP/admin/products" -H 'content-type: application/json' \
+  -d '{"slug":"po-paper","name":"포트원 신문 구독","price":9000,"stock":50,"status":"selling","free_shipping":true,"sub_interval":"month","tax_free":true}'
+CUST_C="$(prepare "$C")"
+bk_issued "bk-c" "$CUST_C"
+BK_C="$(register_card "$C" "bk-c" "$CUST_C")"
+BK_C_ID="$(echo "${BK_C% *}" | jq_get "['id']")"
+printf '{"productSlug":"po-paper","billingKeyId":"%s","orderer":{"ordererName":"다른 회원","ordererPhone":"010-1111-2222","postcode":"06236","address1":"서울"}}' "$BK_C_ID" > "$TMP/posub.json"
+PO_SUB="$(curl -s -b "$C" -X POST "$SHOP/subscriptions" -H 'content-type: application/json' --data-binary "@$TMP/posub.json")"
+[[ -n "$(echo "$PO_SUB" | jq_get "['id']")" ]] && ok "면세 상품 정기배송 가입" || bad "면세 상품 정기배송 가입 (${PO_SUB:0:200})"
+check "청구의 금액 · 면세 금액" "$(po_last billing-charge total)|$(po_last billing-charge taxFree)" "9000|9000"
+check "결제 기록에 포트원이 기록한 면세 금액" \
+  "$(psql_q "SELECT tax_free_amount FROM shop_payments WHERE provider_tid='$(po_last billing-charge paymentId)'")" "9000"
+
 echo "── 시크릿이 새지 않는다"
 absent "서버 로그에 시크릿이 없다" "$(cat "$TMP/api.log")" "SECRET_VALUE_DO_NOT_LEAK"
 absent "결제 기록(raw)에 시크릿이 없다" "$(psql_q "SELECT raw::text FROM shop_payments")" "SECRET_VALUE_DO_NOT_LEAK"
